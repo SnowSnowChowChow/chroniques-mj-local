@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Chroniques — Maître du Jeu IA Local</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- Barre supérieure -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-sigil">✦</span>
+        <div>
+          <h1>CHRONIQUES</h1>
+          <span class="brand-sub" id="modeBadge">Table MJ Locale</span>
+        </div>
+      </div>
+
+      <div class="campaign-picker">
+        <select id="campaignSelect" title="Changer de campagne"></select>
+        <button class="btn btn-gold btn-sm" id="openStudioBtn" title="Créer un nouvel univers libre">✨ Nouvel Univers</button>
+      </div>
+    </div>
+
+    <div class="topbar-center">
+      <div class="world-clock" id="worldClock">
+        <span id="clockDay">Jour 1</span> · <span id="clockTime">Crépuscule</span> · <span id="clockWeather">Brume</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="status-pills" id="statusPills">
+        <span class="pill" id="pillOllama" title="Statut Ollama">LLM: ...</span>
+        <span class="pill" id="pillTts" title="Statut Qwen3-TTS GPU">Voix: ...</span>
+        <span class="pill" id="pillVram" title="Mémoire RTX 5070">GPU: ...</span>
+      </div>
+      <button class="btn btn-outline btn-sm" id="warmupBtn" title="Précharger Whisper CPU et Qwen3-TTS GPU">⚡ Charger IA</button>
+      <button class="btn btn-outline btn-sm" id="openQrBtn" title="Connecter des téléphones en Wi-Fi">📱 Wi-Fi</button>
+      <button class="btn btn-outline btn-sm" id="openSettingsBtn" title="Réglages IA, RTX 5070 et Voix">⚙️</button>
+    </div>
+  </header>
+
+  <!-- Alerte HTTPS si un téléphone ouvre HTTP -->
+  <div class="https-banner hidden" id="httpsBanner">
+    <span>⚠️ Pour utiliser le microphone depuis votre téléphone Wi-Fi, ouvrez la version sécurisée HTTPS :</span>
+    <a id="httpsRedirectLink" href="#" class="btn btn-gold btn-sm">Passer en HTTPS</a>
+  </div>
+
+  <!-- Écran principal 3 colonnes (Desktop) / Onglets (Mobile) -->
+  <main class="layout" id="mainLayout">
+    <!-- COLONNE GAUCHE : Groupe & Ma Fiche -->
+    <aside class="panel panel-left" data-mobile-tab="sheet">
+      <div class="panel-header">
+        <h2>🛡️ Aventuriers</h2>
+        <button class="btn btn-sm btn-outline" id="openCreatePlayerBtn">+ PJ</button>
+      </div>
+
+      <div class="party-list" id="partyList"></div>
+
+      <div class="sheet-box" id="activeSheetBox">
+        <div class="empty-hint">Sélectionnez ou créez un personnage pour voir sa fiche.</div>
+      </div>
+
+      <div class="online-box">
+        <div class="section-mini-title">Appareils connectés (<span id="onlineCount">0</span>)</div>
+        <div class="online-chips" id="onlineChips"></div>
+      </div>
+    </aside>
+
+    <!-- COLONNE CENTRALE : Scène, Narration Multi-Voix & Micro -->
+    <section class="panel panel-center" data-mobile-tab="story">
+      <!-- Bandeau lieu actuel -->
+      <div class="scene-banner" id="sceneBanner">
+        <div class="scene-banner-top">
+          <div>
+            <div class="scene-location-name" id="locName">Chargement...</div>
+            <div class="scene-location-atmo" id="locAtmo"></div>
+          </div>
+          <div class="scene-banner-actions">
+            <span class="danger-badge" id="locDanger">Danger 1/5</span>
+            <button class="btn btn-sm btn-outline" id="narrateSceneBtn" title="Lire les dernières répliques à voix haute">🔊 Voix</button>
+          </div>
+        </div>
+        <div class="scene-exits" id="sceneExits"></div>
+      </div>
+
+      <!-- Barre audio & statut MJ -->
+      <div class="audio-bar">
+        <div class="gm-live-status" id="gmLiveStatus">
+          <span class="dot idle" id="gmStatusDot"></span>
+          <span id="gmStatusText">Prêt — parlez au micro ou écrivez votre action</span>
+        </div>
+        <div class="audio-controls">
+          <span class="now-speaking hidden" id="nowSpeaking">
+            <span class="wave"><i></i><i></i><i></i></span>
+            <span id="nowSpeakingName"></span>
+          </span>
+          <button class="btn-icon" id="toggleAudioBtn" title="Activer/Couper le son sur cet appareil">🔊</button>
+          <button class="btn-icon" id="skipAudioBtn" title="Passer la réplique en cours">⏭️</button>
+        </div>
+      </div>
+
+      <!-- Flux de l'histoire -->
+      <div class="story-feed" id="storyFeed"></div>
+
+      <!-- Suggestions d'actions rapides -->
+      <div class="suggestions-bar" id="suggestionsBar"></div>
+
+      <!-- Zone de contrôle vocal + texte -->
+      <div class="input-dock">
+        <div class="active-speaker-row">
+          <label for="actingPlayerSelect">Vous jouez :</label>
+          <select id="actingPlayerSelect"></select>
+          <label class="toggle-chip" title="Écoute automatique quand quelqu'un parle au micro">
+            <input type="checkbox" id="handsFreeToggle" />
+            <span>🎙️ Mains-libres</span>
+          </label>
+        </div>
+
+        <div class="controls-row">
+          <button class="mic-btn" id="micBtn" title="Maintenez pour parler (ou appuyez sur Espace)">
+            <span class="mic-icon">🎙️</span>
+            <span class="mic-label" id="micLabel">Maintenir pour parler</span>
+          </button>
+
+          <form class="text-form" id="textActionForm">
+            <input
+              type="text"
+              id="actionInput"
+              placeholder="Ou écrivez votre action / parole..."
+              autocomplete="off"
+            />
+            <button type="submit" class="btn btn-gold" id="sendActionBtn">Envoyer</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- COLONNE DROITE : Combat, PNJ & Voix, Monde & Quêtes -->
+    <aside class="panel panel-right" data-mobile-tab="world">
+      <div class="right-tabs">
+        <button class="tab-btn active" data-rtab="combat" id="tabBtnCombat">⚔️ Combat</button>
+        <button class="tab-btn" data-rtab="npcs" id="tabBtnNpcs">🎭 PNJ & Voix</button>
+        <button class="tab-btn" data-rtab="world" id="tabBtnWorld">🗺️ Monde</button>
+      </div>
+
+      <!-- Onglet Combat -->
+      <div class="rtab-pane active" id="rtab-combat">
+        <div id="combatPanelContent"></div>
+      </div>
+
+      <!-- Onglet PNJ & Voix -->
+      <div class="rtab-pane" id="rtab-npcs">
+        <div class="narrator-voice-card" id="narratorVoiceCard"></div>
+        <div class="section-mini-title" style="margin-top:12px;">Personnages dans la scène & connus</div>
+        <div id="npcListContent"></div>
+      </div>
+
+      <!-- Onglet Monde & Quêtes -->
+      <div class="rtab-pane" id="rtab-world">
+        <div class="section-mini-title">📜 Quêtes</div>
+        <div id="questsListContent"></div>
+        <div class="section-mini-title" style="margin-top:14px;">🗺️ Lieux découverts</div>
+        <div id="locationsListContent"></div>
+        <div class="section-mini-title" style="margin-top:14px;">📖 Lore de l'univers</div>
+        <div class="lore-box" id="worldLoreBox"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Barre de navigation Mobile -->
+  <nav class="mobile-nav" id="mobileNav">
+    <button class="mnav-btn active" data-mtab="story">🎙️ Scène</button>
+    <button class="mnav-btn" data-mtab="sheet">🛡️ Ma Fiche</button>
+    <button class="mnav-btn" data-mtab="combat" id="mobileCombatBtn">⚔️ Combat</button>
+    <button class="mnav-btn" data-mtab="world">🎭 Monde</button>
+  </nav>
+
+  <!-- ==================== MODALES ==================== -->
+
+  <!-- Modal Connexion Joueur Mobile (choix PJ) -->
+  <div class="modal hidden" id="playerJoinModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>🎲 Rejoindre la table</h3>
+        <button class="btn-icon close-modal" data-close="playerJoinModal">✕</button>
+      </div>
+      <p class="muted">Choisissez votre personnage pour jouer et parler au MJ depuis votre appareil :</p>
+      <div class="join-player-grid" id="joinPlayerGrid"></div>
+      <div class="modal-footer">
+        <button class="btn btn-gold" id="joinCreateNewBtn">✨ Créer un nouveau personnage</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal QR Code Wi-Fi -->
+  <div class="modal hidden" id="qrModal">
+    <div class="modal-card modal-narrow">
+      <div class="modal-head">
+        <h3>📱 Connecter des téléphones (Wi-Fi)</h3>
+        <button class="btn-icon close-modal" data-close="qrModal">✕</button>
+      </div>
+      <div class="qr-wrap">
+        <img id="qrImage" src="" alt="QR Code Wi-Fi" />
+      </div>
+      <div class="qr-url-box">
+        <code id="qrUrlText">https://...</code>
+        <button class="btn btn-sm btn-outline" id="copyQrUrlBtn">Copier</button>
+      </div>
+      <ol class="qr-steps">
+        <li>Connectez les téléphones au <strong>même Wi-Fi</strong> que ce PC.</li>
+        <li>Scannez le QR code ci-dessus (ou ouvrez l'adresse HTTPS).</li>
+        <li>À l'alerte certificat local (1re fois), touchez <em>Paramètres avancés → Continuer</em> : cela active le <strong>microphone</strong> sur iOS/Android.</li>
+        <li>Choisissez votre personnage et appuyez sur <strong>Maintenir pour parler</strong> !</li>
+      </ol>
+      <div class="qr-audio-note">
+        <strong>Astuce son autour d'une table :</strong> par défaut, seules les enceintes du PC hôte jouent la voix du MJ (pour éviter l'écho). Vous pouvez activer/couper le son sur n'importe quel appareil via 🔊.
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Créateur d'Univers Libre -->
+  <div class="modal hidden" id="studioModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>✨ Studio Créateur d'Univers Libre</h3>
+        <button class="btn-icon close-modal" data-close="studioModal">✕</button>
+      </div>
+      <p class="muted">Choisissez un préréglage ou inventez votre propre monde : votre IA locale génère les lieux, PNJ avec voix distinctes, quêtes et trame secrète.</p>
+
+      <div class="preset-chips" id="universePresets">
+        <button type="button" class="chip" data-preset="fantasy">⚔️ Dark Fantasy</button>
+        <button type="button" class="chip" data-preset="cyberpunk">🌃 Cyberpunk 2099</button>
+        <button type="button" class="chip" data-preset="scifi">🚀 Space Opera</button>
+        <button type="button" class="chip" data-preset="lovecraft">🕯️ Horreur 1925</button>
+        <button type="button" class="chip" data-preset="pirates">🏴‍☠️ Pirates Maudits</button>
+      </div>
+
+      <form id="createCampaignForm" class="stack-form">
+        <label>
+          Titre de la campagne
+          <input type="text" id="campTitleInput" required placeholder="Ex : Les Ombres de Néo-Lutèce" />
+        </label>
+        <div class="form-row-2">
+          <label>
+            Genre
+            <input type="text" id="campGenreInput" required value="Fantasy Médiévale" />
+          </label>
+          <label>
+            Ton / Ambiance
+            <input type="text" id="campToneInput" required value="Sombre, immersif et héroïque" />
+          </label>
+        </div>
+        <label>
+          Pitch & éléments souhaités (factions, mystères, début d'histoire...)
+          <textarea id="campPitchInput" rows="4" required placeholder="Décrivez votre idée d'univers, la menace principale et où commencent les joueurs..."></textarea>
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline close-modal" data-close="studioModal">Annuler</button>
+          <button type="submit" class="btn btn-gold" id="submitCampaignBtn">✨ Générer la campagne avec l'IA</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Création de Personnage -->
+  <div class="modal hidden" id="createPlayerModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>🧙 Créer un Personnage</h3>
+        <button class="btn-icon close-modal" data-close="createPlayerModal">✕</button>
+      </div>
+      <div class="section-mini-title">Archétypes prêts à jouer (1 clic)</div>
+      <div class="template-grid" id="templateGrid"></div>
+
+      <form id="createPlayerForm" class="stack-form" style="margin-top:12px;">
+        <div class="form-row-2">
+          <label>
+            Nom du personnage
+            <input type="text" id="pjNameInput" required placeholder="Ex : Kael, Nyx..." />
+          </label>
+          <label>
+            Classe / Archétype
+            <input type="text" id="pjArchInput" value="Aventurier" />
+          </label>
+        </div>
+        <div class="form-row-3">
+          <label>
+            Espèce / Origine
+            <input type="text" id="pjRaceInput" value="Humain" />
+          </label>
+          <label>
+            PV Max
+            <input type="number" id="pjHpInput" value="24" min="10" max="60" />
+          </label>
+          <label>
+            CA (Armure)
+            <input type="number" id="pjAcInput" value="14" min="8" max="22" />
+          </label>
+        </div>
+        <div class="stats-edit-grid">
+          <label>FOR <input type="number" id="statFOR" value="14" min="6" max="20" /></label>
+          <label>DEX <input type="number" id="statDEX" value="13" min="6" max="20" /></label>
+          <label>CON <input type="number" id="statCON" value="14" min="6" max="20" /></label>
+          <label>INT <input type="number" id="statINT" value="12" min="6" max="20" /></label>
+          <label>SAG <input type="number" id="statSAG" value="12" min="6" max="20" /></label>
+          <label>CHA <input type="number" id="statCHA" value="12" min="6" max="20" /></label>
+        </div>
+        <label>
+          Histoire personnelle (Backstory)
+          <textarea id="pjBackstoryInput" rows="2" placeholder="Origines, motivation, secret..."></textarea>
+        </label>
+        <input type="hidden" id="pjTemplateId" value="" />
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline close-modal" data-close="createPlayerModal">Annuler</button>
+          <button type="submit" class="btn btn-gold">Créer & Rejoindre</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Réglages IA & Voix -->
+  <div class="modal hidden" id="settingsModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>⚙️ Réglages IA, RTX 5070 & Audio</h3>
+        <button class="btn-icon close-modal" data-close="settingsModal">✕</button>
+      </div>
+      <form id="settingsForm" class="stack-form">
+        <div class="form-row-2">
+          <label>
+            Modèle MJ (Ollama)
+            <select id="setLlmModel"></select>
+          </label>
+          <label>
+            Moteur Voix Multi-PNJ (TTS)
+            <select id="setTtsEngine">
+              <option value="qwen3_custom">Qwen3-TTS 0.6B CustomVoice (GPU ~2.8 Go, 9 voix + émotions)</option>
+              <option value="qwen3_clone">Qwen3-TTS 0.6B Clonage Vocal (GPU, samples .wav par PNJ)</option>
+              <option value="browser">Voix navigateur secours (0 Go VRAM)</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row-2">
+          <label>
+            Reconnaissance vocale (Whisper CPU)
+            <select id="setSttModel">
+              <option value="small">small (rapide, ~0.4s sur Ryzen)</option>
+              <option value="medium">medium (très précis, ~0.9s)</option>
+              <option value="base">base (ultra rapide)</option>
+            </select>
+          </label>
+          <label>
+            Diffusion audio sur le Wi-Fi
+            <select id="setAudioBroadcast">
+              <option value="host_only">PC Hôte uniquement (idéal autour d'une table)</option>
+              <option value="all_clients">Tous les appareils (PC + téléphones)</option>
+            </select>
+          </label>
+        </div>
+        <label class="toggle-row">
+          <input type="checkbox" id="setTtsEnabled" checked />
+          <span>Activer la synthèse vocale automatique du MJ et des PNJ</span>
+        </label>
+
+        <div class="voice-tester-box">
+          <div class="section-mini-title">🎙️ Tester les voix Qwen3-TTS sur votre RTX 5070</div>
+          <div class="form-row-2">
+            <select id="testVoiceSpeaker"></select>
+            <select id="testVoiceFx"></select>
+          </div>
+          <input type="text" id="testVoiceStyle" value="Voix grave, cinématique et expressive en français" placeholder="Direction vocale / émotion" />
+          <div class="form-row-2">
+            <input type="text" id="testVoiceText" value="La brume se lève sur Val-d'Ombre. Préparez vos armes, aventuriers !" />
+            <button type="button" class="btn btn-outline" id="runVoiceTestBtn">🔊 Tester cette voix</button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline close-modal" data-close="settingsModal">Fermer</button>
+          <button type="submit" class="btn btn-gold">Enregistrer</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast notifications -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

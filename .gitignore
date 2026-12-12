@@ -1,0 +1,23 @@
+# Python & virtual environment
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local runtime data (DB, audio cache, TLS certs, custom voice samples, user settings)
+data/
+*.db
+*.db-shm
+*.db-wal
+*.wav
+*.mp3
+*.webm
+*.pem
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

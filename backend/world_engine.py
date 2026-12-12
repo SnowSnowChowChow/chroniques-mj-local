@@ -1,0 +1,889 @@
+"""Moteur de Monde déterministe (World Engine façon Voyage.io).
+
+Toute la mécanique (PV, CA, jets D20, initiative, tours de combat, inventaire,
+or, relations PNJ, déplacements, quêtes) est exécutée de manière impartiale ici.
+Le LLM propose des intentions structurées, jamais des résultats truqués.
+"""
+from __future__ import annotations
+
+import copy
+import random
+from typing import Any
+
+from .config import VOICE_SPEAKERS
+from .database import Database, new_id
+from .dice import (
+    SKILL_TO_STAT,
+    STAT_NAMES,
+    proficiency_bonus,
+    roll_d20_check,
+    roll_expression,
+    stat_modifier,
+)
+
+TIME_CYCLE = ["Aube", "Matin", "Midi", "Après-midi", "Crépuscule", "Nuit"]
+AVATAR_PALETTE = [
+    "#d4a853",
+    "#c96b5a",
+    "#6da38c",
+    "#7b9acc",
+    "#a87bc7",
+    "#d48a53",
+    "#5ba8a0",
+    "#c77b9a",
+]
+
+
+def relation_label(score: int) -> str:
+    if score <= -60:
+        return "Ennemi juré"
+    if score <= -25:
+        return "Hostile"
+    if score <= -8:
+        return "Méfiant"
+    if score < 12:
+        return "Neutre"
+    if score < 35:
+        return "Favorable"
+    if score < 65:
+        return "Allié"
+    return "Dévoué"
+
+
+class WorldEngine:
+    """Exécute les règles D20, combats et mutations d'état sur SQLite."""
+
+    def __init__(self, db: Database, rng: random.Random | None = None) -> None:
+        self.db = db
+        self.rng = rng or random.Random()
+
+    # ---------- État complet ----------
+    def get_snapshot(self, campaign_id: str) -> dict[str, Any]:
+        camp = self.db.get_campaign(campaign_id)
+        if not camp:
+            raise ValueError(f"Campagne introuvable: {campaign_id}")
+        locations = self.db.list_locations(campaign_id)
+        players = self.db.list_players(campaign_id)
+        npcs = self.db.list_npcs(campaign_id)
+        quests = self.db.list_quests(campaign_id)
+        messages = self.db.list_messages(campaign_id, limit=80)
+
+        for n in npcs:
+            n["relation_label"] = relation_label(int(n.get("relation", 0)))
+
+        loc_map = {l["id"]: l for l in locations}
+        current_loc = loc_map.get(camp["current_location_id"]) or (locations[0] if locations else None)
+        present_npcs = [
+            n for n in npcs if current_loc and n["location_id"] == current_loc["id"] and n["is_alive"]
+        ]
+
+        return {
+            "campaign": camp,
+            "current_location": current_loc,
+            "locations": locations,
+            "players": players,
+            "npcs": npcs,
+            "present_npcs": present_npcs,
+            "quests": quests,
+            "combat": camp.get("combat") or {"active": False},
+            "messages": messages,
+        }
+
+    # ---------- Choix de voix unique pour nouveaux PNJ ----------
+    def pick_voice_for_npc(self, campaign_id: str, hint: str = "") -> tuple[str, str, str]:
+        """Choisit une voix Qwen3-TTS peu utilisée dans la campagne."""
+        npcs = self.db.list_npcs(campaign_id)
+        usage: dict[str, int] = {v["id"]: 0 for v in VOICE_SPEAKERS}
+        # Réserver légèrement Ryan au narrateur
+        usage["Ryan"] = 2
+        for n in npcs:
+            sp = n.get("voice_speaker", "")
+            if sp in usage:
+                usage[sp] += 1
+
+        low = (hint or "").lower()
+        want_f = any(w in low for w in ("femme", "reine", "dame", "elfe", "fille", "prêtresse", "sorcière", "voleuse", "fée", "marchande", "herboriste"))
+        want_m = any(w in low for w in ("homme", "roi", "nain", "forgeron", "garde", "aubergiste", "vieux", "guerrier", "capitaine", "gobelin", "orque", "bandit"))
+
+        candidates = list(VOICE_SPEAKERS)
+        if want_f and not want_m:
+            candidates = [v for v in VOICE_SPEAKERS if v["gender"] == "F"]
+        elif want_m and not want_f:
+            candidates = [v for v in VOICE_SPEAKERS if v["gender"] == "M"]
+
+        candidates.sort(key=lambda v: usage.get(v["id"], 0))
+        chosen = candidates[0]["id"]
+
+        fx = "none"
+        if any(w in low for w in ("gobelin", "lutin", "imp", "kobold")):
+            fx = "goblin"
+        elif any(w in low for w in ("dragon", "démon", "monstre", "troll", "ogre", "golem")):
+            fx = "monster"
+        elif any(w in low for w in ("nain", "géant", "colosse", "forgeron")):
+            fx = "deep"
+        elif any(w in low for w in ("spectre", "fantôme", "esprit", "dieu", "oracle", "ombre")):
+            fx = "ethereal"
+        elif any(w in low for w in ("androïde", "robot", "ia", "radio", "pilote", "cyborg")):
+            fx = "radio"
+
+        style = f"Voix expressive et naturelle en français correspondant au rôle : {hint or 'personnage de jeu de rôle'}."
+        return chosen, style, fx
+
+    # ---------- Jets de compétences ----------
+    def execute_skill_check(
+        self,
+        campaign_id: str,
+        player_id: str | None,
+        stat: str = "DEX",
+        skill: str = "",
+        dc: int = 12,
+        mode: str = "normal",
+        reason: str = "",
+    ) -> tuple[dict[str, Any], str]:
+        player = self.db.get_player(player_id) if player_id else None
+        if not player:
+            players = self.db.list_players(campaign_id)
+            player = players[0] if players else None
+
+        skill_clean = (skill or "").strip()
+        stat_key = (stat or "").upper().strip()
+        if stat_key not in STAT_NAMES:
+            stat_key = SKILL_TO_STAT.get(skill_clean.lower(), "DEX")
+
+        score = 10
+        level = 1
+        proficient = False
+        pname = "Aventurier"
+        if player:
+            pname = player["name"]
+            score = int((player.get("stats") or {}).get(stat_key, 10))
+            level = int(player.get("level", 1))
+            prof_list = [s.lower() for s in (player.get("proficient_skills") or [])]
+            proficient = skill_clean.lower() in prof_list if skill_clean else False
+
+        dc_clamped = max(5, min(25, int(dc or 12)))
+        mode_safe = mode if mode in ("normal", "advantage", "disadvantage") else "normal"
+        label = f"{pname} — {skill_clean or STAT_NAMES.get(stat_key, stat_key)}"
+        if reason:
+            label = f"{label} ({reason})"
+
+        res = roll_d20_check(
+            stat_score=score,
+            proficient=proficient,
+            level=level,
+            dc=dc_clamped,
+            mode=mode_safe,  # type: ignore[arg-type]
+            label=label,
+            rng=self.rng,
+        )
+        roll_dict = res.to_dict()
+        roll_dict["player_id"] = player["id"] if player else ""
+        roll_dict["player_name"] = pname
+        roll_dict["stat"] = stat_key
+        roll_dict["skill"] = skill_clean
+
+        verdict = "RÉUSSITE CRITIQUE !" if res.is_critical_success else (
+            "ÉCHEC CRITIQUE !" if res.is_critical_failure else (
+                "RÉUSSITE" if res.success else "ÉCHEC"
+            )
+        )
+        summary = (
+            f"Jet de {skill_clean or stat_key} pour {pname} : "
+            f"d20({res.kept[0]}) {'+' if res.modifier >= 0 else ''}{res.modifier} = {res.total} "
+            f"contre DD {dc_clamped} → {verdict}."
+        )
+        return roll_dict, summary
+
+    # ---------- Gestion du combat ----------
+    def start_combat(
+        self,
+        campaign_id: str,
+        enemies: list[dict[str, Any]],
+        reason: str = "Combat engagé",
+    ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+        camp = self.db.get_campaign(campaign_id)
+        if not camp:
+            raise ValueError("Campagne introuvable")
+        players = self.db.list_players(campaign_id)
+        loc_id = camp.get("current_location_id", "")
+
+        combatants: list[dict[str, Any]] = []
+        rolls: list[dict[str, Any]] = []
+        notes: list[str] = [f"⚔️ {reason} ! Jets d'initiative :"]
+
+        for p in players:
+            if int(p["hp"]) <= 0:
+                continue
+            dex = int((p.get("stats") or {}).get("DEX", 10))
+            init_roll = roll_d20_check(dex, label=f"Initiative — {p['name']}", rng=self.rng)
+            rolls.append(init_roll.to_dict())
+            combatants.append(
+                {
+                    "id": p["id"],
+                    "kind": "player",
+                    "name": p["name"],
+                    "initiative": init_roll.total,
+                    "hp": int(p["hp"]),
+                    "hp_max": int(p["hp_max"]),
+                    "ac": int(p["ac"]),
+                    "defending": False,
+                    "alive": True,
+                }
+            )
+            notes.append(f"- {p['name']} : initiative {init_roll.total}")
+
+        for idx, e in enumerate(enemies or []):
+            ename = e.get("name") or f"Adversaire {idx + 1}"
+            hp_max = max(4, int(e.get("hp_max", e.get("hp", 14))))
+            ac = max(8, min(22, int(e.get("ac", 12))))
+            atk = max(0, min(12, int(e.get("attack_bonus", 3))))
+            dmg = e.get("damage_dice", "1d6+1") or "1d6+1"
+            dex_bonus = int(e.get("dex_bonus", 1))
+            init_roll = roll_expression(f"1d20+{dex_bonus}", label=f"Initiative — {ename}", rng=self.rng)
+            rolls.append(init_roll.to_dict())
+
+            # Si l'ennemi correspond à un PNJ existant, on garde son ID et sa voix
+            eid = e.get("npc_id") or new_id("enemy")
+            voice_speaker = e.get("voice_speaker", "")
+            voice_fx = e.get("voice_fx", "none")
+            if not voice_speaker:
+                voice_speaker, _, voice_fx = self.pick_voice_for_npc(campaign_id, ename + " " + e.get("role", ""))
+
+            combatants.append(
+                {
+                    "id": eid,
+                    "kind": "enemy",
+                    "name": ename,
+                    "role": e.get("role", "Ennemi"),
+                    "initiative": init_roll.total,
+                    "hp": hp_max,
+                    "hp_max": hp_max,
+                    "ac": ac,
+                    "attack_bonus": atk,
+                    "damage_dice": dmg,
+                    "xp_reward": max(15, int(e.get("xp_reward", 40))),
+                    "gold_reward": max(0, int(e.get("gold_reward", 10))),
+                    "loot": e.get("loot", []),
+                    "voice_speaker": voice_speaker,
+                    "voice_fx": voice_fx,
+                    "defending": False,
+                    "alive": True,
+                    "location_id": loc_id,
+                }
+            )
+            notes.append(f"- {ename} (PV {hp_max}, CA {ac}) : initiative {init_roll.total}")
+
+        combatants.sort(key=lambda c: c["initiative"], reverse=True)
+        combat_state = {
+            "active": True,
+            "round": 1,
+            "turn_index": 0,
+            "reason": reason,
+            "combatants": combatants,
+            "log": list(notes),
+        }
+        self.db.update_campaign(campaign_id, {"combat": combat_state})
+
+        # Si les premiers dans l'ordre d'initiative sont des ennemis, on les résout tout de suite jusqu'au premier PJ
+        enemy_rolls, enemy_notes = self._run_leading_enemy_turns(campaign_id)
+        rolls.extend(enemy_rolls)
+        notes.extend(enemy_notes)
+        camp_fresh = self.db.get_campaign(campaign_id)
+        return (camp_fresh["combat"] if camp_fresh else combat_state), rolls, notes
+
+    def _find_weapon(self, player: dict[str, Any], preferred_name: str = "") -> dict[str, Any]:
+        inv = player.get("inventory") or []
+        weapons = [i for i in inv if i.get("kind") == "weapon"]
+        if preferred_name:
+            low = preferred_name.lower()
+            for w in weapons:
+                if low in (w.get("name") or "").lower():
+                    return w
+        for w in weapons:
+            if w.get("equipped"):
+                return w
+        if weapons:
+            return weapons[0]
+        return {"name": "Attaque à mains nues", "damage": "1d4", "stat": "FOR"}
+
+    def _sync_combat_player_hp(self, campaign_id: str, combat: dict[str, Any]) -> None:
+        players = {p["id"]: p for p in self.db.list_players(campaign_id)}
+        for c in combat.get("combatants", []):
+            if c["kind"] == "player" and c["id"] in players:
+                c["hp"] = int(players[c["id"]]["hp"])
+                c["hp_max"] = int(players[c["id"]]["hp_max"])
+                c["ac"] = int(players[c["id"]]["ac"])
+                c["alive"] = c["hp"] > 0
+
+    def _find_combat_target(self, combat: dict[str, Any], target_hint: str | None) -> dict[str, Any] | None:
+        living_enemies = [c for c in combat.get("combatants", []) if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
+        if not living_enemies:
+            return None
+        if target_hint:
+            low = target_hint.lower().strip()
+            for e in living_enemies:
+                if e["id"].lower() == low or low in e["name"].lower():
+                    return e
+        return living_enemies[0]
+
+    def execute_player_combat_action(
+        self,
+        campaign_id: str,
+        player_id: str,
+        action: str = "attack",
+        target_hint: str | None = None,
+        weapon_or_item: str = "",
+        mode: str = "normal",
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        camp = self.db.get_campaign(campaign_id)
+        if not camp:
+            return [], []
+        combat = copy.deepcopy(camp.get("combat") or {"active": False})
+        if not combat.get("active"):
+            return [], ["Aucun combat actif actuellement."]
+
+        self._sync_combat_player_hp(campaign_id, combat)
+        player = self.db.get_player(player_id)
+        if not player:
+            players = self.db.list_players(campaign_id)
+            player = players[0] if players else None
+        if not player:
+            return [], ["Aucun personnage joueur trouvé."]
+
+        rolls: list[dict[str, Any]] = []
+        notes: list[str] = []
+
+        # Retirer le bonus défense du tour précédent de ce joueur
+        for c in combat["combatants"]:
+            if c["id"] == player["id"]:
+                c["defending"] = False
+
+        if int(player["hp"]) <= 0:
+            notes.append(f"{player['name']} est inconscient(e) (0 PV) et ne peut pas agir sans soins.")
+        elif action == "defend":
+            for c in combat["combatants"]:
+                if c["id"] == player["id"]:
+                    c["defending"] = True
+            notes.append(f"🛡️ {player['name']} adopte une posture défensive (+2 CA jusqu'au prochain tour).")
+        elif action == "item":
+            r_list, n_list = self.use_consumable(campaign_id, player["id"], weapon_or_item)
+            rolls.extend(r_list)
+            notes.extend(n_list)
+            self._sync_combat_player_hp(campaign_id, combat)
+        elif action == "flee":
+            roll_dict, summary = self.execute_skill_check(
+                campaign_id, player["id"], stat="DEX", skill="Acrobaties", dc=13, reason="Fuite du combat"
+            )
+            rolls.append(roll_dict)
+            notes.append(summary)
+            if roll_dict.get("success"):
+                combat["active"] = False
+                notes.append("🏃 Le groupe réussit à rompre le combat et à battre en retraite !")
+                self.db.update_campaign(campaign_id, {"combat": combat})
+                return rolls, notes
+        else:
+            # Attaque déterministe
+            target = self._find_combat_target(combat, target_hint)
+            if not target:
+                notes.append("Plus aucun adversaire debout.")
+            else:
+                weapon = self._find_weapon(player, weapon_or_item)
+                w_stat = (weapon.get("stat") or "FOR").upper()
+                stat_score = int((player.get("stats") or {}).get(w_stat, 12))
+                atk_mod = stat_modifier(stat_score) + proficiency_bonus(int(player.get("level", 1)))
+                mode_safe = mode if mode in ("normal", "advantage", "disadvantage") else "normal"
+
+                atk_roll = roll_expression(
+                    f"1d20{'+' if atk_mod >= 0 else ''}{atk_mod}",
+                    mode=mode_safe,  # type: ignore[arg-type]
+                    label=f"Attaque ({weapon['name']}) — {player['name']} → {target['name']}",
+                    dc=int(target["ac"]),
+                    rng=self.rng,
+                )
+                rolls.append(atk_roll.to_dict())
+
+                if atk_roll.is_critical_failure:
+                    notes.append(
+                        f"💥 ÉCHEC CRITIQUE ! {player['name']} attaque {target['name']} avec {weapon['name']} "
+                        f"(d20=1) et manque complètement sa cible."
+                    )
+                elif atk_roll.success:
+                    dmg_expr = weapon.get("damage") or "1d6"
+                    dmg_bonus = stat_modifier(stat_score)
+                    dmg_roll = roll_expression(
+                        dmg_expr,
+                        label=f"Dégâts ({weapon['name']})",
+                        rng=self.rng,
+                    )
+                    total_dmg = max(1, dmg_roll.total + max(0, dmg_bonus))
+                    if atk_roll.is_critical_success:
+                        crit_extra = roll_expression(dmg_expr, label="Dés critiques !", rng=self.rng)
+                        total_dmg += crit_extra.total
+                        rolls.append(crit_extra.to_dict())
+                    dmg_dict = dmg_roll.to_dict()
+                    dmg_dict["total"] = total_dmg
+                    rolls.append(dmg_dict)
+
+                    old_hp = int(target["hp"])
+                    target["hp"] = max(0, old_hp - total_dmg)
+                    if target["hp"] == 0:
+                        target["alive"] = False
+                        # Mettre à jour aussi la table PNJ si c'était un PNJ nommé
+                        if self.db.get_npc(target["id"]):
+                            self.db.update_npc(target["id"], {"hp": 0, "is_alive": False})
+
+                    crit_tag = "COUP CRITIQUE ! " if atk_roll.is_critical_success else ""
+                    state_tag = " — VAINCU !" if target["hp"] == 0 else f" ({target['hp']}/{target['hp_max']} PV restants)"
+                    notes.append(
+                        f"⚔️ {crit_tag}{player['name']} touche {target['name']} avec {weapon['name']} "
+                        f"(jet {atk_roll.total} vs CA {target['ac']}) et inflige {total_dmg} dégâts{state_tag}."
+                    )
+                else:
+                    notes.append(
+                        f"🛡️ {player['name']} attaque {target['name']} avec {weapon['name']} "
+                        f"(jet {atk_roll.total} vs CA {target['ac']}) mais le coup est paré ou esquivé."
+                    )
+
+        # Vérifier fin de combat (tous ennemis vaincus)
+        ended, end_notes = self._check_combat_victory_or_defeat(campaign_id, combat)
+        notes.extend(end_notes)
+        if ended:
+            combat["log"] = (combat.get("log") or [])[-20:] + notes
+            self.db.update_campaign(campaign_id, {"combat": combat})
+            return rolls, notes
+
+        # Avancer au tour suivant et exécuter les tours ennemis intermédiaires
+        self._advance_turn_index(combat)
+        combat["log"] = (combat.get("log") or [])[-20:] + notes
+        self.db.update_campaign(campaign_id, {"combat": combat})
+
+        e_rolls, e_notes = self._run_leading_enemy_turns(campaign_id)
+        rolls.extend(e_rolls)
+        notes.extend(e_notes)
+        return rolls, notes
+
+    def _advance_turn_index(self, combat: dict[str, Any]) -> None:
+        combatants = combat.get("combatants") or []
+        if not combatants:
+            return
+        n = len(combatants)
+        idx = int(combat.get("turn_index", 0))
+        for _ in range(n):
+            idx += 1
+            if idx >= n:
+                idx = 0
+                combat["round"] = int(combat.get("round", 1)) + 1
+            if combatants[idx].get("alive", True) and combatants[idx].get("hp", 0) > 0:
+                combat["turn_index"] = idx
+                return
+
+    def _run_leading_enemy_turns(self, campaign_id: str) -> tuple[list[dict[str, Any]], list[str]]:
+        """Exécute automatiquement les tours des ennemis jusqu'au prochain joueur vivant."""
+        camp = self.db.get_campaign(campaign_id)
+        if not camp:
+            return [], []
+        combat = copy.deepcopy(camp.get("combat") or {"active": False})
+        if not combat.get("active"):
+            return [], []
+
+        rolls: list[dict[str, Any]] = []
+        notes: list[str] = []
+        combatants = combat.get("combatants") or []
+        if not combatants:
+            return [], []
+
+        safety = len(combatants) + 2
+        while combat.get("active") and safety > 0:
+            safety -= 1
+            idx = int(combat.get("turn_index", 0)) % len(combatants)
+            actor = combatants[idx]
+            if not actor.get("alive", True) or actor.get("hp", 0) <= 0:
+                self._advance_turn_index(combat)
+                continue
+            if actor["kind"] == "player":
+                break
+
+            # C'est le tour d'un ennemi : choisir un PJ vivant
+            living_players = [c for c in combatants if c["kind"] == "player" and c.get("alive", True) and c["hp"] > 0]
+            if not living_players:
+                break
+            target_c = self.rng.choice(living_players)
+            target_player = self.db.get_player(target_c["id"])
+            if not target_player:
+                break
+
+            eff_ac = int(target_player["ac"]) + (2 if target_c.get("defending") else 0)
+            atk_bonus = int(actor.get("attack_bonus", 3))
+            atk_roll = roll_expression(
+                f"1d20+{atk_bonus}",
+                label=f"Attaque ennemie — {actor['name']} → {target_player['name']}",
+                dc=eff_ac,
+                rng=self.rng,
+            )
+            rolls.append(atk_roll.to_dict())
+
+            if atk_roll.success and not atk_roll.is_critical_failure:
+                dmg_roll = roll_expression(
+                    actor.get("damage_dice", "1d6+1"),
+                    label=f"Dégâts — {actor['name']}",
+                    rng=self.rng,
+                )
+                dmg = max(1, dmg_roll.total * (2 if atk_roll.is_critical_success else 1))
+                dmg_dict = dmg_roll.to_dict()
+                dmg_dict["total"] = dmg
+                rolls.append(dmg_dict)
+
+                new_hp = max(0, int(target_player["hp"]) - dmg)
+                conditions = list(target_player.get("conditions") or [])
+                if new_hp == 0 and "Inconscient" not in conditions:
+                    conditions.append("Inconscient")
+                self.db.update_player(target_player["id"], {"hp": new_hp, "conditions": conditions})
+                target_c["hp"] = new_hp
+                target_c["alive"] = new_hp > 0
+
+                status = " — TOMBE INCONSCIENT !" if new_hp == 0 else f" ({new_hp}/{target_player['hp_max']} PV)"
+                notes.append(
+                    f"🩸 {actor['name']} frappe {target_player['name']} "
+                    f"(jet {atk_roll.total} vs CA {eff_ac}) et inflige {dmg} dégâts{status}."
+                )
+            else:
+                notes.append(
+                    f"💨 {actor['name']} attaque {target_player['name']} "
+                    f"(jet {atk_roll.total} vs CA {eff_ac}) mais manque son coup !"
+                )
+
+            ended, end_notes = self._check_combat_victory_or_defeat(campaign_id, combat)
+            notes.extend(end_notes)
+            if ended:
+                break
+            self._advance_turn_index(combat)
+
+        combat["log"] = (combat.get("log") or [])[-20:] + notes
+        self.db.update_campaign(campaign_id, {"combat": combat})
+        return rolls, notes
+
+    def _check_combat_victory_or_defeat(self, campaign_id: str, combat: dict[str, Any]) -> tuple[bool, list[str]]:
+        combatants = combat.get("combatants") or []
+        living_enemies = [c for c in combatants if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
+        living_players = [c for c in combatants if c["kind"] == "player" and c.get("alive", True) and c["hp"] > 0]
+
+        if not living_enemies:
+            combat["active"] = False
+            total_xp = sum(int(c.get("xp_reward", 35)) for c in combatants if c["kind"] == "enemy")
+            total_gold = sum(int(c.get("gold_reward", 8)) for c in combatants if c["kind"] == "enemy")
+            players = self.db.list_players(campaign_id)
+            notes = [f"🏆 VICTOIRE ! Tous les ennemis sont vaincus (+{total_xp} XP et +{total_gold} pièces d'or partagés)."]
+            if players:
+                xp_each = max(10, total_xp // len(players))
+                gold_each = total_gold // len(players)
+                for p in players:
+                    new_xp = int(p["xp"]) + xp_each
+                    new_lvl = int(p["level"])
+                    new_hp_max = int(p["hp_max"])
+                    new_hp = int(p["hp"])
+                    # Montée de niveau tous les 150 XP * niveau
+                    while new_xp >= new_lvl * 150:
+                        new_xp -= new_lvl * 150
+                        new_lvl += 1
+                        new_hp_max += 6
+                        new_hp = new_hp_max
+                        notes.append(f"✨ {p['name']} passe au Niveau {new_lvl} ! (PV max : {new_hp_max})")
+                    self.db.update_player(
+                        p["id"],
+                        {
+                            "xp": new_xp,
+                            "level": new_lvl,
+                            "hp_max": new_hp_max,
+                            "hp": new_hp,
+                            "gold": int(p["gold"]) + gold_each,
+                        },
+                    )
+            return True, notes
+
+        if not living_players:
+            combat["active"] = False
+            return True, ["☠️ Tous les aventuriers ont sombré dans l'inconscience ! Le combat s'interrompt (le MJ détermine votre sort : capturés, secourus ou laissés pour morts)."]
+
+        return False, []
+
+    # ---------- Objets / Consommables ----------
+    def use_consumable(self, campaign_id: str, player_id: str, item_hint: str = "") -> tuple[list[dict[str, Any]], list[str]]:
+        player = self.db.get_player(player_id)
+        if not player:
+            return [], []
+        inv = copy.deepcopy(player.get("inventory") or [])
+        target_idx = -1
+        low = (item_hint or "").lower().strip()
+        for i, item in enumerate(inv):
+            if item.get("kind") == "consumable" and int(item.get("quantity", 1)) > 0:
+                if not low or low in (item.get("name") or "").lower():
+                    target_idx = i
+                    break
+        if target_idx == -1:
+            return [], [f"{player['name']} ne possède pas de consommable correspondant ({item_hint or 'potion'})."]
+
+        item = inv[target_idx]
+        rolls: list[dict[str, Any]] = []
+        notes: list[str] = []
+
+        if item.get("heal"):
+            heal_roll = roll_expression(item["heal"], label=f"Soin — {item['name']}", rng=self.rng)
+            rolls.append(heal_roll.to_dict())
+            old_hp = int(player["hp"])
+            new_hp = min(int(player["hp_max"]), old_hp + heal_roll.total)
+            conds = [c for c in (player.get("conditions") or []) if c != "Inconscient"]
+            self.db.update_player(player["id"], {"hp": new_hp, "conditions": conds})
+            notes.append(f"🧪 {player['name']} utilise {item['name']} et récupère {new_hp - old_hp} PV ({new_hp}/{player['hp_max']} PV).")
+        else:
+            notes.append(f"🎒 {player['name']} utilise {item['name']}.")
+
+        item["quantity"] = int(item.get("quantity", 1)) - 1
+        if item["quantity"] <= 0:
+            inv.pop(target_idx)
+        self.db.update_player(player["id"], {"inventory": inv})
+        return rolls, notes
+
+    # ---------- Mutations d'état issues de la Phase 1 du MJ ----------
+    def apply_gm_intents(
+        self,
+        campaign_id: str,
+        actor_player_id: str | None,
+        plan: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Applique de manière déterministe les intentions du MJ Phase 1."""
+        rolls: list[dict[str, Any]] = []
+        facts: list[str] = []
+
+        camp = self.db.get_campaign(campaign_id)
+        if not camp:
+            return rolls, facts
+
+        # 1. Jets de compétence demandés
+        for chk in plan.get("skill_checks") or []:
+            if not isinstance(chk, dict):
+                continue
+            pid = chk.get("player_id") or actor_player_id
+            r, txt = self.execute_skill_check(
+                campaign_id=campaign_id,
+                player_id=pid,
+                stat=chk.get("stat", "DEX"),
+                skill=chk.get("skill", ""),
+                dc=int(chk.get("dc", 12)),
+                mode=chk.get("mode", "normal"),
+                reason=chk.get("reason", ""),
+            )
+            rolls.append(r)
+            facts.append(txt)
+
+        # 2. Actions de combat si combat actif
+        combat = camp.get("combat") or {"active": False}
+        combat_action = plan.get("combat_action")
+        if combat.get("active") and isinstance(combat_action, dict) and combat_action.get("type"):
+            pid = combat_action.get("player_id") or actor_player_id
+            if pid:
+                c_rolls, c_notes = self.execute_player_combat_action(
+                    campaign_id=campaign_id,
+                    player_id=pid,
+                    action=combat_action.get("type", "attack"),
+                    target_hint=combat_action.get("target"),
+                    weapon_or_item=combat_action.get("weapon_or_item", ""),
+                    mode=combat_action.get("mode", "normal"),
+                )
+                rolls.extend(c_rolls)
+                facts.extend(c_notes)
+
+        # 3. Déclenchement d'un nouveau combat
+        start_c = plan.get("start_combat")
+        if not combat.get("active") and isinstance(start_c, dict) and start_c.get("enemies"):
+            _, c_rolls, c_notes = self.start_combat(
+                campaign_id=campaign_id,
+                enemies=start_c.get("enemies", []),
+                reason=start_c.get("reason", "Embuscade !"),
+            )
+            rolls.extend(c_rolls)
+            facts.extend(c_notes)
+
+        # 4. Déplacement de lieu
+        move_to = plan.get("move_to_location")
+        if isinstance(move_to, str) and move_to.strip():
+            locs = self.db.list_locations(campaign_id)
+            low = move_to.strip().lower()
+            found = next((l for l in locs if l["id"].lower() == low or low in l["name"].lower()), None)
+            if found:
+                self.db.update_campaign(campaign_id, {"current_location_id": found["id"]})
+                self.db.upsert_location(campaign_id, {**found, "discovered": True})
+                facts.append(f"🗺️ Le groupe se rend à : {found['name']}.")
+
+        # 5. Nouveaux lieux découverts
+        for nloc in plan.get("new_locations") or []:
+            if isinstance(nloc, dict) and nloc.get("name"):
+                created = self.db.upsert_location(
+                    campaign_id,
+                    {
+                        "name": nloc["name"],
+                        "description": nloc.get("description", ""),
+                        "atmosphere": nloc.get("atmosphere", ""),
+                        "danger_level": int(nloc.get("danger_level", 2)),
+                        "connections": nloc.get("connections") or [camp.get("current_location_id", "")],
+                        "discovered": True,
+                    },
+                )
+                facts.append(f"🧭 Nouveau lieu découvert : {created['name']}.")
+
+        # 6. Nouveaux PNJ rencontrés (voix assignée automatiquement !)
+        cur_loc_id = (self.db.get_campaign(campaign_id) or camp).get("current_location_id", "")
+        existing_npcs = self.db.list_npcs(campaign_id)
+        for nnpc in plan.get("new_npcs") or []:
+            if not isinstance(nnpc, dict) or not nnpc.get("name"):
+                continue
+            already = next((x for x in existing_npcs if x["name"].lower() == nnpc["name"].lower()), None)
+            if already:
+                self.db.update_npc(already["id"], {"location_id": cur_loc_id, "met_by_party": True})
+                continue
+            sp, style, fx = self.pick_voice_for_npc(
+                campaign_id, f"{nnpc['name']} {nnpc.get('role', '')} {nnpc.get('personality', '')}"
+            )
+            created_npc = self.db.upsert_npc(
+                campaign_id,
+                {
+                    "name": nnpc["name"],
+                    "role": nnpc.get("role", "Inconnu"),
+                    "location_id": cur_loc_id,
+                    "personality": nnpc.get("personality", ""),
+                    "motivations": nnpc.get("motivations", ""),
+                    "secrets": nnpc.get("secrets", ""),
+                    "relation": int(nnpc.get("relation", 0)),
+                    "mood": nnpc.get("mood", "Neutre"),
+                    "met_by_party": True,
+                    "voice_speaker": sp,
+                    "voice_style": nnpc.get("voice_style") or style,
+                    "voice_fx": fx,
+                    "avatar_color": self.rng.choice(AVATAR_PALETTE),
+                },
+            )
+            existing_npcs.append(created_npc)
+            facts.append(f"👤 Nouveau PNJ en scène : {created_npc['name']} ({created_npc['role']}).")
+
+        # 7. Changements de relation / humeur PNJ
+        for rchg in plan.get("npc_updates") or []:
+            if not isinstance(rchg, dict):
+                continue
+            hint = (rchg.get("npc_id") or rchg.get("name") or "").lower().strip()
+            target_npc = next(
+                (n for n in existing_npcs if n["id"].lower() == hint or (hint and hint in n["name"].lower())),
+                None,
+            )
+            if not target_npc:
+                continue
+            patch: dict[str, Any] = {"met_by_party": True}
+            if "relation_delta" in rchg:
+                delta = max(-30, min(30, int(rchg["relation_delta"])))
+                new_rel = max(-100, min(100, int(target_npc["relation"]) + delta))
+                patch["relation"] = new_rel
+                if delta != 0:
+                    facts.append(
+                        f"💬 Relation avec {target_npc['name']} : {'+' if delta > 0 else ''}{delta} "
+                        f"({new_rel}, {relation_label(new_rel)})."
+                    )
+            if rchg.get("mood"):
+                patch["mood"] = str(rchg["mood"])[:40]
+            self.db.update_npc(target_npc["id"], patch)
+
+        # 8. Variations PV / Or / Inventaire hors combat
+        for pchg in plan.get("player_updates") or []:
+            if not isinstance(pchg, dict):
+                continue
+            pid = pchg.get("player_id") or actor_player_id
+            p = self.db.get_player(pid) if pid else None
+            if not p:
+                continue
+            patch = {}
+            if pchg.get("hp_delta"):
+                delta = max(-30, min(30, int(pchg["hp_delta"])))
+                new_hp = max(0, min(int(p["hp_max"]), int(p["hp"]) + delta))
+                patch["hp"] = new_hp
+                facts.append(f"❤️ {p['name']} : {'+' if delta > 0 else ''}{delta} PV ({new_hp}/{p['hp_max']}).")
+            if pchg.get("gold_delta"):
+                delta = int(pchg["gold_delta"])
+                new_gold = max(0, int(p["gold"]) + delta)
+                patch["gold"] = new_gold
+                facts.append(f"🪙 {p['name']} : {'+' if delta > 0 else ''}{delta} or (total : {new_gold}).")
+            inv = copy.deepcopy(p.get("inventory") or [])
+            inv_changed = False
+            if isinstance(pchg.get("add_item"), dict) and pchg["add_item"].get("name"):
+                it = pchg["add_item"]
+                inv.append(
+                    {
+                        "id": new_id("item"),
+                        "name": it["name"],
+                        "kind": it.get("kind", "misc"),
+                        "quantity": max(1, int(it.get("quantity", 1))),
+                        "damage": it.get("damage", ""),
+                        "stat": it.get("stat", "FOR"),
+                        "heal": it.get("heal", ""),
+                        "description": it.get("description", ""),
+                        "equipped": False,
+                    }
+                )
+                inv_changed = True
+                facts.append(f"🎒 {p['name']} obtient : {it['name']}.")
+            if isinstance(pchg.get("remove_item"), str) and pchg["remove_item"].strip():
+                rem = pchg["remove_item"].strip().lower()
+                for idx_i, it in enumerate(inv):
+                    if rem in (it.get("name") or "").lower():
+                        it["quantity"] = int(it.get("quantity", 1)) - 1
+                        if it["quantity"] <= 0:
+                            inv.pop(idx_i)
+                        inv_changed = True
+                        facts.append(f"🎒 {p['name']} perd/utilise : {it['name']}.")
+                        break
+            if inv_changed:
+                patch["inventory"] = inv
+            if patch:
+                self.db.update_player(p["id"], patch)
+
+        # 9. Quêtes
+        for qu in plan.get("quest_updates") or []:
+            if not isinstance(qu, dict) or not qu.get("title"):
+                continue
+            existing_q = self.db.list_quests(campaign_id)
+            match_q = next((q for q in existing_q if q["title"].lower() == qu["title"].lower()), None)
+            if match_q:
+                self.db.upsert_quest(
+                    campaign_id,
+                    {
+                        **match_q,
+                        "status": qu.get("status", match_q["status"]),
+                        "description": qu.get("description") or match_q["description"],
+                        "objectives": qu.get("objectives") or match_q["objectives"],
+                    },
+                )
+                facts.append(f"📜 Quête mise à jour : {match_q['title']} ({qu.get('status', match_q['status'])}).")
+            else:
+                created_q = self.db.upsert_quest(
+                    campaign_id,
+                    {
+                        "title": qu["title"],
+                        "description": qu.get("description", ""),
+                        "status": qu.get("status", "active"),
+                        "objectives": qu.get("objectives", []),
+                        "reward": qu.get("reward", ""),
+                    },
+                )
+                facts.append(f"📜 Nouvelle quête : {created_q['title']}.")
+
+        # 10. Horloge du monde
+        if plan.get("advance_time"):
+            cur_time = camp.get("time_of_day", "Crépuscule")
+            day = int(camp.get("day", 1))
+            try:
+                t_idx = TIME_CYCLE.index(cur_time)
+            except ValueError:
+                t_idx = 0
+            next_idx = (t_idx + 1) % len(TIME_CYCLE)
+            if next_idx == 0:
+                day += 1
+            self.db.update_campaign(campaign_id, {"day": day, "time_of_day": TIME_CYCLE[next_idx]})
+            facts.append(f"⏳ Le temps passe : Jour {day}, {TIME_CYCLE[next_idx]}.")
+
+        return rolls, facts

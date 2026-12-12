@@ -1,0 +1,99 @@
+"""Modèles Pydantic pour les API REST et WebSockets de Chroniques."""
+from __future__ import annotations
+
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+
+class ItemModel(BaseModel):
+    id: str = ""
+    name: str
+    kind: Literal["weapon", "armor", "consumable", "quest", "misc"] = "misc"
+    quantity: int = 1
+    damage: str = ""          # ex: "1d8"
+    stat: str = "FOR"         # stat d'attaque si arme ("FOR" ou "DEX" ou "INT")
+    heal: str = ""            # ex: "2d4+2" si potion
+    ac_bonus: int = 0
+    description: str = ""
+    equipped: bool = False
+
+
+class CreatePlayerRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    archetype: str = "Aventurier"
+    race: str = "Humain"
+    backstory: str = ""
+    avatar_color: str = "#d4a853"
+    stats: dict[str, int] | None = None
+    proficient_skills: list[str] | None = None
+    hp_max: int | None = None
+    ac: int | None = None
+    gold: int | None = None
+    inventory: list[dict[str, Any]] | None = None
+    template_id: str | None = None
+
+
+class UpdatePlayerRequest(BaseModel):
+    name: str | None = None
+    hp: int | None = None
+    hp_max: int | None = None
+    ac: int | None = None
+    gold: int | None = None
+    xp: int | None = None
+    conditions: list[str] | None = None
+    backstory: str | None = None
+
+
+class CreateCampaignRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=100)
+    genre: str = "Fantasy Médiévale"
+    tone: str = "Sombre, immersif et héroïque"
+    pitch: str = Field(..., min_length=10, max_length=4000)
+    starting_players_count: int = 2
+    generate_with_ai: bool = True
+
+
+class PlayerActionRequest(BaseModel):
+    player_id: str | None = None
+    player_name: str = "Joueur"
+    text: str = Field(..., min_length=1, max_length=2000)
+    action_type: Literal["narrative", "combat_attack", "combat_item", "combat_defend", "combat_flee", "ooc"] = "narrative"
+    target_id: str | None = None
+    item_name: str | None = None
+
+
+class ManualRollRequest(BaseModel):
+    player_id: str | None = None
+    player_name: str = "Joueur"
+    expression: str = "1d20"
+    label: str = "Jet libre"
+    mode: Literal["normal", "advantage", "disadvantage"] = "normal"
+    dc: int | None = None
+
+
+class MoveLocationRequest(BaseModel):
+    location_id: str
+
+
+class UpdateNpcVoiceRequest(BaseModel):
+    voice_speaker: str
+    voice_style: str = ""
+    voice_fx: str = "none"
+
+
+class VoicePreviewRequest(BaseModel):
+    speaker: str = "Ryan"
+    style: str = "Ton grave, posé et cinématique"
+    fx: str = "none"
+    text: str = "Les torches vacillent tandis que la porte ancienne s'ouvre lentement devant vous."
+
+
+class SettingsPatchRequest(BaseModel):
+    llm_model: str | None = None
+    embed_model: str | None = None
+    llm_temperature: float | None = None
+    tts_engine: str | None = None
+    tts_enabled: bool | None = None
+    stt_model: str | None = None
+    stt_device: str | None = None
+    audio_broadcast_mode: str | None = None

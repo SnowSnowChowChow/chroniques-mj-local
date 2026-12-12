@@ -1,0 +1,658 @@
+"""Serveur FastAPI + WebSockets temps réel multi-appareils pour Chroniques (MJ IA Local)."""
+from __future__ import annotations
+
+import asyncio
+import io
+import logging
+import subprocess
+import tempfile
+from collections import defaultdict
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import httpx
+import qrcode
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from .config import (
+    AUDIO_CACHE_DIR,
+    FRONTEND_DIR,
+    VOICE_FX_PRESETS,
+    VOICE_SPEAKERS,
+    VOICES_DIR,
+    get_lan_ip,
+    settings,
+)
+from .database import Database, new_id
+from .default_campaign import PLAYER_TEMPLATES, seed_default_fantasy_campaign
+from .dice import roll_expression
+from .gm_orchestrator import GMOrchestrator
+from .memory import MemoryManager
+from .models import (
+    CreateCampaignRequest,
+    CreatePlayerRequest,
+    ManualRollRequest,
+    MoveLocationRequest,
+    PlayerActionRequest,
+    SettingsPatchRequest,
+    UpdateNpcVoiceRequest,
+    UpdatePlayerRequest,
+    VoicePreviewRequest,
+)
+from .stt_service import stt_service
+from .tts_service import tts_service
+from .universe_generator import generate_custom_campaign
+from .world_engine import AVATAR_PALETTE, WorldEngine
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("chroniques.server")
+
+db = Database()
+engine = WorldEngine(db)
+memory = MemoryManager(db)
+gm = GMOrchestrator(db, engine, memory)
+
+
+class ConnectionHub:
+    """Gère les connexions WebSocket par campagne (PC Table + Téléphones Wi-Fi)."""
+
+    def __init__(self) -> None:
+        self._rooms: dict[str, dict[WebSocket, dict[str, Any]]] = defaultdict(dict)
+        self._turn_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    def get_turn_lock(self, campaign_id: str) -> asyncio.Lock:
+        return self._turn_locks[campaign_id]
+
+    async def connect(self, campaign_id: str, ws: WebSocket, meta: dict[str, Any]) -> None:
+        await ws.accept()
+        self._rooms[campaign_id][ws] = meta
+        await self.broadcast_presence(campaign_id)
+
+    async def disconnect(self, campaign_id: str, ws: WebSocket) -> None:
+        if campaign_id in self._rooms and ws in self._rooms[campaign_id]:
+            del self._rooms[campaign_id][ws]
+            await self.broadcast_presence(campaign_id)
+
+    async def update_meta(self, campaign_id: str, ws: WebSocket, patch: dict[str, Any]) -> None:
+        if campaign_id in self._rooms and ws in self._rooms[campaign_id]:
+            self._rooms[campaign_id][ws].update(patch)
+            await self.broadcast_presence(campaign_id)
+
+    def presence_list(self, campaign_id: str) -> list[dict[str, Any]]:
+        return list(self._rooms.get(campaign_id, {}).values())
+
+    async def broadcast_presence(self, campaign_id: str) -> None:
+        await self.broadcast(campaign_id, {"type": "presence", "clients": self.presence_list(campaign_id)})
+
+    async def broadcast(self, campaign_id: str, payload: dict[str, Any]) -> None:
+        room = self._rooms.get(campaign_id)
+        if not room:
+            return
+        dead: list[WebSocket] = []
+        for ws in list(room.keys()):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        for ws in dead:
+            room.pop(ws, None)
+
+
+hub = ConnectionHub()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    seed_default_fantasy_campaign(db)
+    logger.info("Base SQLite initialisée et campagne par défaut prête.")
+    yield
+
+
+app = FastAPI(title="Chroniques — MJ IA Local", version="1.0.0", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Fichiers audio générés (WAV) et frontend statique
+app.mount("/audio", StaticFiles(directory=str(AUDIO_CACHE_DIR)), name="audio")
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/")
+async def serve_index() -> FileResponse:
+    index_file = FRONTEND_DIR / "index.html"
+    if not index_file.exists():
+        raise HTTPException(status_code=404, detail="Interface frontend introuvable.")
+    return FileResponse(str(index_file))
+
+
+# ===================== SYSTÈME, GPU, OLLAMA & QR CODE =====================
+
+
+async def _check_ollama() -> dict[str, Any]:
+    url = f"{settings.get('ollama_url').rstrip('/')}/api/tags"
+    try:
+        async with httpx.AsyncClient(timeout=3.5) as client:
+            resp = await client.get(url)
+            if resp.status_code == 200:
+                models = [m.get("name", "") for m in resp.json().get("models", [])]
+                return {"online": True, "models": models}
+    except Exception as exc:
+        return {"online": False, "models": [], "error": str(exc)}
+    return {"online": False, "models": []}
+
+
+def _gpu_info() -> dict[str, Any]:
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            props = torch.cuda.get_device_properties(0)
+            free_b, total_b = torch.cuda.mem_get_info(0)
+            return {
+                "available": True,
+                "name": props.name,
+                "total_vram_gb": round(total_b / (1024**3), 2),
+                "free_vram_gb": round(free_b / (1024**3), 2),
+                "used_vram_gb": round((total_b - free_b) / (1024**3), 2),
+            }
+    except Exception:
+        pass
+    return {"available": False, "name": "CPU", "total_vram_gb": 0, "free_vram_gb": 0, "used_vram_gb": 0}
+
+
+@app.get("/api/system/info")
+async def get_system_info() -> dict[str, Any]:
+    lan_ip = get_lan_ip()
+    https_port = settings.get("https_port", 8443)
+    http_port = settings.get("http_port", 8000)
+    ollama_info = await _check_ollama()
+    return {
+        "lan_ip": lan_ip,
+        "https_url": f"https://{lan_ip}:{https_port}",
+        "player_join_url": f"https://{lan_ip}:{https_port}/?mode=player",
+        "local_http_url": f"http://localhost:{http_port}",
+        "gpu": _gpu_info(),
+        "ollama": ollama_info,
+        "stt": stt_service.status(),
+        "tts": tts_service.status(),
+        "settings": settings.all(),
+        "voice_speakers": VOICE_SPEAKERS,
+        "voice_fx_presets": VOICE_FX_PRESETS,
+        "voice_samples": tts_service.list_voice_samples(),
+        "player_templates": PLAYER_TEMPLATES,
+    }
+
+
+@app.get("/api/system/qrcode")
+async def get_join_qrcode(campaign_id: str = "") -> Response:
+    lan_ip = get_lan_ip()
+    https_port = settings.get("https_port", 8443)
+    url = f"https://{lan_ip}:{https_port}/?mode=player"
+    if campaign_id:
+        url += f"&campaign={campaign_id}"
+    qr = qrcode.QRCode(version=1, box_size=8, border=2)
+    qr.add_data(url)
+    qr.make(fit=True)
+    img = qr.make_image(fill_color="#f5e6c8", back_color="#12141c")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png")
+
+
+@app.patch("/api/system/settings")
+async def patch_settings(req: SettingsPatchRequest) -> dict[str, Any]:
+    patch = {k: v for k, v in req.model_dump().items() if v is not None}
+    old_tts = settings.get("tts_engine")
+    updated = settings.update(patch)
+    if "tts_engine" in patch and patch["tts_engine"] != old_tts and patch["tts_engine"] == "browser":
+        tts_service.unload()
+    return {"settings": updated, "tts": tts_service.status(), "stt": stt_service.status()}
+
+
+@app.post("/api/system/warmup")
+async def warmup_models() -> dict[str, Any]:
+    """Préchauffe faster-whisper (CPU) et Qwen3-TTS (GPU) en tâche de fond."""
+    async def _run():
+        try:
+            await stt_service.warmup()
+        except Exception as e:
+            logger.warning("Warmup STT échoué: %s", e)
+        try:
+            if settings.get("tts_enabled", True) and settings.get("tts_engine") != "browser":
+                await tts_service.warmup()
+        except Exception as e:
+            logger.warning("Warmup TTS échoué: %s", e)
+
+    asyncio.create_task(_run())
+    return {"started": True, "stt": stt_service.status(), "tts": tts_service.status()}
+
+
+@app.post("/api/voices/preview")
+async def preview_voice(req: VoicePreviewRequest) -> dict[str, Any]:
+    res = await tts_service.synthesize(
+        text=req.text,
+        speaker=req.speaker,
+        instruct=req.style,
+        fx=req.fx,
+    )
+    return res
+
+
+@app.post("/api/voices/upload/{npc_id}")
+async def upload_npc_voice_sample(npc_id: str, audio: UploadFile = File(...)) -> dict[str, Any]:
+    """Enregistre un échantillon audio de référence (3-10s) converti en WAV 24kHz pour clonage vocal."""
+    npc = db.get_npc(npc_id)
+    if not npc:
+        raise HTTPException(status_code=404, detail="PNJ introuvable")
+    raw = await audio.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Fichier audio vide")
+
+    out_wav = VOICES_DIR / f"{npc_id}.wav"
+    with tempfile.TemporaryDirectory() as tmp:
+        in_path = Path(tmp) / (audio.filename or "sample.webm")
+        in_path.write_bytes(raw)
+        res = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(in_path), "-ac", "1", "-ar", "24000", str(out_wav)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if res.returncode != 0:
+            raise HTTPException(status_code=400, detail=f"Conversion audio impossible: {res.stderr}")
+
+    updated = db.update_npc(npc_id, {"voice_ref_audio": str(out_wav)})
+    return {"npc": updated, "sample_path": str(out_wav)}
+
+
+# ===================== CAMPAGNES & CRÉATEUR D'UNIVERS =====================
+
+
+@app.get("/api/campaigns")
+async def list_campaigns() -> dict[str, Any]:
+    camps = db.list_campaigns()
+    if not camps:
+        seed_default_fantasy_campaign(db)
+        camps = db.list_campaigns()
+    return {"campaigns": camps}
+
+
+@app.get("/api/campaigns/{campaign_id}")
+async def get_campaign_snapshot(campaign_id: str) -> dict[str, Any]:
+    try:
+        return engine.get_snapshot(campaign_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/campaigns")
+async def create_campaign(req: CreateCampaignRequest) -> dict[str, Any]:
+    snap = await generate_custom_campaign(
+        db=db,
+        engine=engine,
+        title=req.title,
+        genre=req.genre,
+        tone=req.tone,
+        pitch=req.pitch,
+        generate_with_ai=req.generate_with_ai,
+    )
+    return snap
+
+
+@app.delete("/api/campaigns/{campaign_id}")
+async def delete_campaign(campaign_id: str) -> dict[str, Any]:
+    db.delete_campaign(campaign_id)
+    if not db.list_campaigns():
+        seed_default_fantasy_campaign(db)
+    return {"deleted": campaign_id}
+
+
+# ===================== PERSONNAGES JOUEURS =====================
+
+
+@app.post("/api/campaigns/{campaign_id}/players")
+async def create_player(campaign_id: str, req: CreatePlayerRequest) -> dict[str, Any]:
+    if not db.get_campaign(campaign_id):
+        raise HTTPException(status_code=404, detail="Campagne introuvable")
+
+    data: dict[str, Any] = {}
+    if req.template_id:
+        tpl = next((t for t in PLAYER_TEMPLATES if t["id"] == req.template_id), None)
+        if tpl:
+            data = {k: v for k, v in tpl.items() if k not in ("id", "label")}
+
+    data["name"] = req.name
+    if req.archetype:
+        data["archetype"] = req.archetype
+    if req.race:
+        data["race"] = req.race
+    if req.backstory:
+        data["backstory"] = req.backstory
+    if req.avatar_color:
+        data["avatar_color"] = req.avatar_color
+    elif "avatar_color" not in data:
+        existing_n = len(db.list_players(campaign_id))
+        data["avatar_color"] = AVATAR_PALETTE[existing_n % len(AVATAR_PALETTE)]
+
+    if req.stats:
+        data["stats"] = req.stats
+    if req.proficient_skills is not None:
+        data["proficient_skills"] = req.proficient_skills
+    if req.hp_max is not None:
+        data["hp_max"] = req.hp_max
+        data["hp"] = req.hp_max
+    if req.ac is not None:
+        data["ac"] = req.ac
+    if req.gold is not None:
+        data["gold"] = req.gold
+    if req.inventory is not None:
+        data["inventory"] = req.inventory
+
+    if not data.get("inventory"):
+        data["inventory"] = [
+            {
+                "id": new_id("item"),
+                "name": "Arme personnelle",
+                "kind": "weapon",
+                "quantity": 1,
+                "damage": "1d8",
+                "stat": "FOR",
+                "equipped": True,
+                "description": "Arme principale de l'aventurier.",
+            },
+            {
+                "id": new_id("item"),
+                "name": "Potion de soin mineure",
+                "kind": "consumable",
+                "quantity": 2,
+                "heal": "2d4+2",
+                "description": "Restaure des PV.",
+            },
+        ]
+
+    player = db.create_player(campaign_id, data)
+    snap = engine.get_snapshot(campaign_id)
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"player": player, "state": snap}
+
+
+@app.patch("/api/campaigns/{campaign_id}/players/{player_id}")
+async def update_player(campaign_id: str, player_id: str, req: UpdatePlayerRequest) -> dict[str, Any]:
+    patch = {k: v for k, v in req.model_dump().items() if v is not None}
+    player = db.update_player(player_id, patch)
+    if not player:
+        raise HTTPException(status_code=404, detail="Joueur introuvable")
+    snap = engine.get_snapshot(campaign_id)
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"player": player, "state": snap}
+
+
+@app.delete("/api/campaigns/{campaign_id}/players/{player_id}")
+async def delete_player(campaign_id: str, player_id: str) -> dict[str, Any]:
+    db.delete_player(player_id)
+    snap = engine.get_snapshot(campaign_id)
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"deleted": player_id, "state": snap}
+
+
+# ===================== ACTIONS, VOIX, DÉS, COMBAT, LIEUX =====================
+
+
+@app.post("/api/campaigns/{campaign_id}/action")
+async def player_text_action(campaign_id: str, req: PlayerActionRequest) -> dict[str, Any]:
+    if not db.get_campaign(campaign_id):
+        raise HTTPException(status_code=404, detail="Campagne introuvable")
+
+    lock = hub.get_turn_lock(campaign_id)
+    async with lock:
+        result = await gm.handle_player_turn(
+            campaign_id=campaign_id,
+            player_id=req.player_id,
+            player_name=req.player_name,
+            player_text=req.text,
+            action_type=req.action_type,
+            target_id=req.target_id,
+            item_name=req.item_name,
+            emit=lambda evt: hub.broadcast(campaign_id, evt),
+        )
+    return result
+
+
+@app.post("/api/campaigns/{campaign_id}/voice-action")
+async def player_voice_action(
+    campaign_id: str,
+    audio: UploadFile = File(...),
+    player_id: str = Form(""),
+    player_name: str = Form("Joueur"),
+) -> dict[str, Any]:
+    """Reçoit un enregistrement micro (téléphone ou PC), transcrit en FR (faster-whisper), puis lance le tour MJ."""
+    camp = db.get_campaign(campaign_id)
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campagne introuvable")
+
+    audio_bytes = await audio.read()
+    if len(audio_bytes) < 500:
+        raise HTTPException(status_code=400, detail="Audio trop court ou vide.")
+
+    await hub.broadcast(
+        campaign_id,
+        {"type": "gm_status", "status": "transcribing", "detail": f"Écoute de {player_name} en cours..."},
+    )
+
+    # Construire le vocabulaire de noms propres de la campagne pour booster la précision Whisper
+    vocab_names = [camp["title"]]
+    vocab_names.extend(p["name"] for p in db.list_players(campaign_id))
+    vocab_names.extend(n["name"] for n in db.list_npcs(campaign_id))
+    vocab_names.extend(l["name"] for l in db.list_locations(campaign_id))
+    vocab_str = ", ".join(dict.fromkeys(vocab_names))[:400]
+
+    try:
+        stt_res = await stt_service.transcribe(
+            audio_bytes=audio_bytes,
+            filename=audio.filename or "voice.webm",
+            context_vocab=vocab_str,
+        )
+    except Exception as exc:
+        await hub.broadcast(campaign_id, {"type": "gm_status", "status": "idle", "detail": "Erreur transcription."})
+        raise HTTPException(status_code=500, detail=f"Erreur transcription vocale : {exc}")
+
+    transcript = (stt_res.get("text") or "").strip()
+    if not transcript:
+        await hub.broadcast(
+            campaign_id,
+            {"type": "gm_status", "status": "idle", "detail": "Aucune parole détectée, réessayez."},
+        )
+        return {"transcript": "", "stt": stt_res, "empty": True}
+
+    lock = hub.get_turn_lock(campaign_id)
+    async with lock:
+        turn_res = await gm.handle_player_turn(
+            campaign_id=campaign_id,
+            player_id=player_id or None,
+            player_name=player_name,
+            player_text=transcript,
+            emit=lambda evt: hub.broadcast(campaign_id, evt),
+        )
+    return {"transcript": transcript, "stt": stt_res, **turn_res}
+
+
+@app.post("/api/campaigns/{campaign_id}/roll")
+async def manual_roll(campaign_id: str, req: ManualRollRequest) -> dict[str, Any]:
+    if not db.get_campaign(campaign_id):
+        raise HTTPException(status_code=404, detail="Campagne introuvable")
+    res = roll_expression(req.expression, mode=req.mode, label=f"{req.player_name} — {req.label}", dc=req.dc)
+    roll_dict = res.to_dict()
+    roll_dict["player_id"] = req.player_id or ""
+    roll_dict["player_name"] = req.player_name
+    fact = f"🎲 {req.player_name} lance {res.expression} ({req.label}) → {res.total}"
+    if res.is_critical_success:
+        fact += " (CRITIQUE 20 !)"
+    elif res.is_critical_failure:
+        fact += " (ÉCHEC CRITIQUE 1 !)"
+    await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": [roll_dict], "facts": [fact]})
+    return {"roll": roll_dict, "fact": fact}
+
+
+@app.post("/api/campaigns/{campaign_id}/move")
+async def move_location(campaign_id: str, req: MoveLocationRequest) -> dict[str, Any]:
+    loc = db.get_location(req.location_id)
+    if not loc or loc["campaign_id"] != campaign_id:
+        raise HTTPException(status_code=404, detail="Lieu introuvable")
+    db.update_campaign(campaign_id, {"current_location_id": loc["id"]})
+    db.upsert_location(campaign_id, {**loc, "discovered": True})
+    snap = engine.get_snapshot(campaign_id)
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"state": snap}
+
+
+@app.post("/api/campaigns/{campaign_id}/speak/{message_id}")
+async def speak_message(campaign_id: str, message_id: str) -> dict[str, Any]:
+    """Synthétise (ou renvoie du cache) la voix d'une réplique existante (ex: scène d'intro)."""
+    msgs = db.list_messages(campaign_id, limit=200)
+    msg = next((m for m in msgs if m["id"] == message_id), None)
+    if not msg:
+        raise HTTPException(status_code=404, detail="Message introuvable")
+
+    q_speaker, def_style, fx, ref_audio = gm._resolve_voice_for_speaker(
+        campaign_id, msg["speaker_id"], msg["speaker_name"]
+    )
+    instruct = f"{def_style}. Émotion : {msg['emotion']}." if msg.get("emotion") else def_style
+    last_payload: dict[str, Any] = {}
+    first_saved = False
+
+    async def _on_chunk(chunk_idx: int, sentence_txt: str, res: dict[str, Any]) -> None:
+        nonlocal last_payload, first_saved
+        audio_url = res.get("audio_url", "")
+        if audio_url and not first_saved:
+            db.update_message_audio(msg["id"], audio_url)
+            first_saved = True
+        payload = {
+            "type": "voice_ready",
+            "message_id": msg["id"],
+            "chunk_index": chunk_idx,
+            "speaker_id": msg["speaker_id"],
+            "speaker_name": msg["speaker_name"],
+            "text": sentence_txt,
+            "audio_url": audio_url,
+            "engine": res.get("engine", "browser"),
+            "voice_speaker": q_speaker,
+            "elapsed_sec": res.get("elapsed_sec", 0.0),
+        }
+        last_payload = payload
+        await hub.broadcast(campaign_id, payload)
+
+    await tts_service.synthesize_streaming(
+        text=msg["text"],
+        speaker=q_speaker,
+        instruct=instruct,
+        fx=fx,
+        ref_audio=ref_audio,
+        on_chunk=_on_chunk,
+    )
+    return last_payload
+
+
+@app.patch("/api/campaigns/{campaign_id}/npcs/{npc_id}/voice")
+async def update_npc_voice(campaign_id: str, npc_id: str, req: UpdateNpcVoiceRequest) -> dict[str, Any]:
+    npc = db.update_npc(
+        npc_id,
+        {
+            "voice_speaker": req.voice_speaker,
+            "voice_style": req.voice_style,
+            "voice_fx": req.voice_fx,
+        },
+    )
+    if not npc:
+        raise HTTPException(status_code=404, detail="PNJ introuvable")
+    snap = engine.get_snapshot(campaign_id)
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"npc": npc, "state": snap}
+
+
+@app.patch("/api/campaigns/{campaign_id}/narrator-voice")
+async def update_narrator_voice(campaign_id: str, req: UpdateNpcVoiceRequest) -> dict[str, Any]:
+    camp = db.update_campaign(
+        campaign_id,
+        {
+            "narrator_voice": {
+                "speaker": req.voice_speaker,
+                "style": req.voice_style,
+                "fx": req.voice_fx,
+            }
+        },
+    )
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campagne introuvable")
+    snap = engine.get_snapshot(campaign_id)
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"campaign": camp, "state": snap}
+
+
+@app.post("/api/campaigns/{campaign_id}/combat/end")
+async def force_end_combat(campaign_id: str) -> dict[str, Any]:
+    db.update_campaign(campaign_id, {"combat": {"active": False}})
+    snap = engine.get_snapshot(campaign_id)
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"state": snap}
+
+
+# ===================== WEBSOCKET TEMPS RÉEL =====================
+
+
+@app.websocket("/ws/{campaign_id}")
+async def websocket_endpoint(websocket: WebSocket, campaign_id: str):
+    role = websocket.query_params.get("role", "host")
+    player_id = websocket.query_params.get("player_id", "")
+    player_name = websocket.query_params.get("player_name", "Table")
+    meta = {
+        "client_id": new_id("cli"),
+        "role": role,
+        "player_id": player_id,
+        "player_name": player_name,
+    }
+    await hub.connect(campaign_id, websocket, meta)
+    try:
+        if db.get_campaign(campaign_id):
+            await websocket.send_json({"type": "state_update", "state": engine.get_snapshot(campaign_id)})
+        while True:
+            msg = await websocket.receive_json()
+            mtype = msg.get("type")
+            if mtype == "identify":
+                await hub.update_meta(
+                    campaign_id,
+                    websocket,
+                    {
+                        "role": msg.get("role", role),
+                        "player_id": msg.get("player_id", ""),
+                        "player_name": msg.get("player_name", "Joueur"),
+                    },
+                )
+            elif mtype == "speaking":
+                await hub.broadcast(
+                    campaign_id,
+                    {
+                        "type": "player_speaking",
+                        "player_name": msg.get("player_name", "Joueur"),
+                        "active": bool(msg.get("active", False)),
+                    },
+                )
+            elif mtype == "ping":
+                await websocket.send_json({"type": "pong"})
+    except WebSocketDisconnect:
+        await hub.disconnect(campaign_id, websocket)
+    except Exception:
+        await hub.disconnect(campaign_id, websocket)
