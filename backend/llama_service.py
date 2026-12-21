@@ -258,6 +258,7 @@ class LlamaServerManager:
         temperature: float = 0.78,
         max_tokens: int = 520,
         stop: list[str] | None = None,
+        json_mode: bool = False,
     ) -> AsyncIterator[str]:
         """Streame les tokens générés depuis llama-server (ou Ollama en repli transparent)."""
         backend = self.active_backend()
@@ -278,6 +279,8 @@ class LlamaServerManager:
                         {"role": "user", "content": user_prompt},
                     ],
                 }
+                if json_mode:
+                    payload["response_format"] = {"type": "json_object"}
                 if stop:
                     payload["stop"] = stop
 
@@ -325,6 +328,8 @@ class LlamaServerManager:
         }
         if stop:
             payload["options"]["stop"] = stop
+        if json_mode:
+            payload["format"] = "json"
         if is_reasoning:
             payload["think"] = False
 
@@ -350,6 +355,7 @@ class LlamaServerManager:
         user_prompt: str,
         temperature: float = 0.7,
         max_tokens: int = 900,
+        json_mode: bool = False,
     ) -> str:
         """Version complète non-streamée (utilisée pour le générateur d'univers ou JSON)."""
         parts: list[str] = []
@@ -358,6 +364,7 @@ class LlamaServerManager:
             user_prompt=user_prompt,
             temperature=temperature,
             max_tokens=max_tokens,
+            json_mode=json_mode,
         ):
             parts.append(tok)
         return "".join(parts).strip()

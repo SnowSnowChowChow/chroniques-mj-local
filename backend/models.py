@@ -100,3 +100,13 @@ class SettingsPatchRequest(BaseModel):
     stt_model: str | None = None
     stt_device: str | None = None
     audio_broadcast_mode: str | None = None
+
+
+class TickClockRequest(BaseModel):
+    delta: int = 1
+    reason: str = ""
+
+
+class SetStoryFlagRequest(BaseModel):
+    flag_key: str = Field(..., min_length=1, max_length=80)
+    label: str = ""

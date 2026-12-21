@@ -26,7 +26,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from backend.voice_bank import FRENCH_VOICE_PRESETS, VOICE_BANK_DIR, VOICE_BANK_INDEX, VoiceBankManager
+from backend.database import Database
+from backend.voice_bank import ALL_VOICE_PRESETS, VOICE_BANK_DIR, VOICE_BANK_INDEX, VoiceBankManager
 
 
 def _normalize_words(text: str) -> list[str]:
@@ -90,8 +91,14 @@ def _trim_and_normalize(audio: np.ndarray, sr: int) -> np.ndarray:
     return arr.astype(np.float32)
 
 
-def generate_french_references(force: bool = False, only_ids: set[str] | None = None) -> dict[str, dict[str, Any]]:
-    """Phase 1 : Génère les 18 voix françaises via Qwen3-TTS-1.7B-VoiceDesign + validation Whisper."""
+def generate_french_references(
+    force: bool = False,
+    only_ids: set[str] | None = None,
+    max_attempts: int = 3,
+    limit: int = 0,
+    start: int = 0,
+) -> dict[str, dict[str, Any]]:
+    """Phase 1 : Génère les voix françaises (jusqu'à 200) via Qwen3-TTS-1.7B-VoiceDesign + QA Whisper FR & F0."""
     from faster_qwen3_tts import FasterQwen3TTS
     from faster_whisper import WhisperModel
 
@@ -102,8 +109,9 @@ def generate_french_references(force: bool = False, only_ids: set[str] | None = 
         except Exception:
             existing = {}
 
+    pool = ALL_VOICE_PRESETS[start:] if start > 0 else list(ALL_VOICE_PRESETS)
     todo = []
-    for preset in FRENCH_VOICE_PRESETS:
+    for preset in pool:
         vid = preset["id"]
         if only_ids and vid not in only_ids:
             continue
@@ -111,12 +119,14 @@ def generate_french_references(force: bool = False, only_ids: set[str] | None = 
         if not force and wav_p.exists() and wav_p.stat().st_size > 20000 and vid in existing:
             continue
         todo.append(preset)
+        if limit > 0 and len(todo) >= limit:
+            break
 
     if not todo:
-        print("Toutes les voix de référence .wav sont déjà présentes.", flush=True)
+        print("Toutes les voix de référence .wav demandées sont déjà présentes.", flush=True)
         return existing
 
-    print(f"\n=== PHASE 1 : Génération de {len(todo)} voix FR via Qwen3-TTS-1.7B-VoiceDesign ===", flush=True)
+    print(f"\n=== PHASE 1 : Génération de {len(todo)} voix FR via Qwen3-TTS-1.7B-VoiceDesign (sur {len(ALL_VOICE_PRESETS)} catalogue) ===", flush=True)
     t0 = time.perf_counter()
     dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float32
     vd_model = FasterQwen3TTS.from_pretrained(
@@ -130,6 +140,8 @@ def generate_french_references(force: bool = False, only_ids: set[str] | None = 
     whisper = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=8)
     print("Whisper QA (CPU) prêt.", flush=True)
 
+    db = Database()
+    t_batch = time.perf_counter()
     for idx, preset in enumerate(todo, 1):
         vid = preset["id"]
         wav_p = VOICE_BANK_DIR / f"{vid}.wav"
@@ -138,25 +150,26 @@ def generate_french_references(force: bool = False, only_ids: set[str] | None = 
 
         f0_range = preset.get("f0_range")
         if not f0_range:
-            f0_range = [80, 158] if (preset.get("gender") == "M" and vid != "gobelin_hysterique") else [170, 320]
+            f0_range = [76, 160] if preset.get("gender") == "M" else [165, 310]
         f0_min, f0_max = float(f0_range[0]), float(f0_range[1])
 
         best_audio = None
         best_sr = 24000
         best_score = -99.0
         best_transcript = target_text
+        best_f0 = 0.0
+        best_overlap = 0.0
 
-        for attempt in range(1, 7):
-            t_gen = time.perf_counter()
-            torch.manual_seed(2000 + idx * 53 + attempt * 19)
+        for attempt in range(1, max(1, max_attempts) + 1):
+            torch.manual_seed(3000 + (abs(hash(vid)) % 100000) + attempt * 37)
             wavs, sr = vd_model.generate_voice_design(
                 text=target_text,
                 instruct=instruct,
                 language="French",
-                max_new_tokens=240,
-                temperature=0.68 if attempt <= 2 else 0.78,
+                max_new_tokens=220,
+                temperature=0.66 if attempt == 1 else 0.76,
                 top_k=35,
-                top_p=0.92,
+                top_p=0.90,
                 repetition_penalty=1.06,
             )
             arr = _trim_and_normalize(wavs[0], int(sr))
@@ -165,27 +178,30 @@ def generate_french_references(force: bool = False, only_ids: set[str] | None = 
 
             tmp_wav = VOICE_BANK_DIR / f"_tmp_{vid}.wav"
             sf.write(str(tmp_wav), arr, int(sr))
-            segs, info = whisper.transcribe(str(tmp_wav), language="fr", beam_size=3, vad_filter=False)
+            segs, _info = whisper.transcribe(str(tmp_wav), language="fr", beam_size=2, vad_filter=False)
             got_txt = " ".join(s.text.strip() for s in segs if s.text.strip()).strip()
             tmp_wav.unlink(missing_ok=True)
 
             overlap = _word_overlap_ratio(target_text, got_txt)
-            dur_ok = 3.2 <= dur <= 12.5
+            dur_ok = 2.8 <= dur <= 13.0
             f0_ok = f0_min <= f0_hz <= f0_max
-            # Forte pénalité si le genre/registre F0 ne correspond pas !
             f0_penalty = 0.0 if f0_ok else -2.0 - min(abs(f0_hz - f0_min), abs(f0_hz - f0_max)) / 100.0
             score = overlap + (0.2 if dur_ok else -0.4) + f0_penalty
+            elapsed_avg = (time.perf_counter() - t_batch) / idx
+            eta_min = (elapsed_avg * (len(todo) - idx)) / 60.0
             print(
-                f"  [{idx:02d}/{len(todo):02d}] {vid} (essai {attempt}) : {dur:.2f}s | F0={f0_hz:.1f}Hz "
-                f"(cible {f0_min:.0f}-{f0_max:.0f} {'OK' if f0_ok else 'KO'}) | clarté FR={overlap*100:.0f}%",
+                f"  [{idx:03d}/{len(todo):03d}] {vid:32s} (e{attempt}) {dur:.1f}s | F0={f0_hz:5.1f}Hz "
+                f"{'OK' if f0_ok else 'KO'} | FR={overlap*100:3.0f}% | ETA {eta_min:.1f}m",
                 flush=True,
             )
             if score > best_score:
                 best_score = score
                 best_audio = arr
                 best_sr = int(sr)
-                best_transcript = got_txt if overlap >= 0.75 and len(got_txt) >= 20 else target_text
-            if f0_ok and overlap >= 0.85 and dur_ok:
+                best_f0 = round(f0_hz, 1)
+                best_overlap = round(overlap * 100.0, 1)
+                best_transcript = got_txt if overlap >= 0.75 and len(got_txt) >= 18 else target_text
+            if f0_ok and overlap >= 0.80 and dur_ok:
                 break
 
         assert best_audio is not None
@@ -194,20 +210,29 @@ def generate_french_references(force: bool = False, only_ids: set[str] | None = 
             "id": vid,
             "label": preset["label"],
             "gender": preset["gender"],
+            "age_group": preset.get("age_group", "adulte"),
+            "age_years": preset.get("age_years", 35),
+            "universes": preset.get("universes", ["universel"]),
+            "species": preset.get("species", "humain"),
+            "accent": preset.get("accent", "francais_neutre"),
+            "timbre": preset.get("timbre", ""),
+            "physical_archetype": preset.get("physical_archetype", ""),
             "archetype": preset["archetype"],
             "tags": preset["tags"],
             "default_fx": preset["default_fx"],
+            "f0_measured": best_f0,
+            "whisper_score": best_overlap,
             "ref_text": best_transcript,
         }
         VOICE_BANK_INDEX.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+        db.upsert_voice_profiles([{**preset, **existing[vid], "wav_path": str(wav_p), "npz_path": "", "locked": False}])
 
-    # Libérer 100 % de la VRAM de VoiceDesign avant la Phase 2 (0.6B-Base)
     del vd_model
     del whisper
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-    print("Phase 1 terminée, VRAM libérée.", flush=True)
+    print(f"Phase 1 terminée ({len(todo)} voix en {(time.perf_counter()-t_batch)/60:.1f} min), VRAM libérée.", flush=True)
     return existing
 
 
@@ -254,6 +279,10 @@ def extract_all_npz_embeddings(force: bool = False) -> None:
         print(f"  [{idx:02d}/{len(todo):02d}] {vid} -> {out_npz.name} ({kb:.1f} Ko) en {time.perf_counter()-t_ex:.2f}s", flush=True)
 
     bank.save_index()
+    db = Database()
+    bank.reload()
+    synced = bank.sync_to_database(db)
+    print(f"Synchronisé {synced} voix dans SQLite (voice_catalog).", flush=True)
 
     # Phase 3 : Test rapide de streaming verrouillé sur le narrateur
     print("\n=== PHASE 3 : Test streaming verrouillé (narrateur_cinema + aubergiste_bourru) ===", flush=True)
@@ -315,11 +344,20 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--force", action="store_true", help="Régénérer même les voix déjà présentes")
     parser.add_argument("--only", nargs="*", default=None, help="Limiter à certains IDs")
+    parser.add_argument("--start", type=int, default=0, help="Index de départ dans le catalogue des 200 voix")
+    parser.add_argument("--limit", type=int, default=0, help="Nombre max de nouvelles voix à générer")
+    parser.add_argument("--max-attempts", type=int, default=3, help="Nombre max d'essais QA par voix")
     parser.add_argument("--extract-only", action="store_true", help="Extraire uniquement les .npz des .wav existants")
     args = parser.parse_args()
 
     if not args.extract_only:
-        generate_french_references(force=args.force, only_ids=set(args.only) if args.only else None)
+        generate_french_references(
+            force=args.force,
+            only_ids=set(args.only) if args.only else None,
+            max_attempts=args.max_attempts,
+            limit=args.limit,
+            start=args.start,
+        )
     extract_all_npz_embeddings(force=args.force)
 
 

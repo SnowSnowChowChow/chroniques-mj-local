@@ -28,6 +28,10 @@
     vadCtx: null,
     vadSpeaking: false,
     vadSilenceSince: 0,
+    showGmSpoilers: false,
+    voiceCatalog: [],
+    scenarioSources: [],
+    scenarioSourceCategory: "all",
   };
 
   const UNIVERSE_PRESETS = {
@@ -468,7 +472,7 @@
     const loc = state.snapshot.current_location;
 
     $("clockDay").textContent = `Jour ${camp.day}`;
-    $("clockTime").textContent = camp.time_of_day;
+    $("clockTime").textContent = camp.time_formatted ? `${camp.time_formatted} (${camp.time_of_day})` : camp.time_of_day;
     $("clockWeather").textContent = camp.weather;
 
     if (loc) {
@@ -488,6 +492,7 @@
 
     renderPartyAndSheet();
     renderCombatPanel();
+    renderDirectorPanel();
     renderNpcAndVoicesPanel();
     renderWorldPanel();
     if (rerenderFeed) renderStoryFeed();
@@ -799,6 +804,127 @@
     $("btnCombatFlee").onclick = () => sendTextAction("Je tente de rompre le combat et de fuir !", "combat_flee");
   }
 
+  function renderDirectorPanel() {
+    const dir = state.snapshot?.director || {};
+    const showAll = !!state.showGmSpoilers;
+    const srcLabel = dir.source_scenario || "Directeur d'Histoire actif";
+    if ($("directorSourceBadge")) {
+      $("directorSourceBadge").textContent = srcLabel;
+    }
+
+    // 1. Horloges de Menace
+    const allClocks = dir.clocks || [];
+    const visibleClocks = allClocks.filter((c) => showAll || !c.hidden || c.status === "triggered");
+    const hiddenCount = allClocks.length - visibleClocks.length;
+    const clocksHtml = visibleClocks
+      .map((c) => {
+        const segs = Array.from({ length: c.segments_max || 4 }, (_, i) =>
+          `<div class="clock-seg ${i < (c.segments_filled || 0) ? "filled" : ""}"></div>`
+        ).join("");
+        const stPill =
+          c.status === "triggered"
+            ? '<span class="pill err">Déclenchée</span>'
+            : c.status === "stopped"
+            ? '<span class="pill ok">Neutralisée</span>'
+            : c.hidden
+            ? '<span class="pill warn">Cachée (MJ)</span>'
+            : `<span class="pill warn">${c.segments_filled}/${c.segments_max}</span>`;
+        const gmControls =
+          showAll && c.status === "active"
+            ? `<div style="margin-top:6px;display:flex;gap:6px;">
+                 <button class="btn btn-sm btn-outline" data-tick-clock="${c.id}" data-delta="1">+1 Segment</button>
+                 <button class="btn btn-sm btn-outline" data-tick-clock="${c.id}" data-delta="-1">-1</button>
+               </div>`
+            : "";
+        return `
+          <div class="clock-card ${escapeHtml(c.status)}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+              <strong>⏳ ${escapeHtml(c.title)}</strong>
+              ${stPill}
+            </div>
+            <div class="clock-segments">${segs}</div>
+            <div class="pj-sub">${escapeHtml(c.description || "")}</div>
+            ${showAll && c.trigger_event ? `<div class="gm-secret-box"><strong>Déclenchement :</strong> ${escapeHtml(c.trigger_event)}</div>` : ""}
+            ${gmControls}
+          </div>
+        `;
+      })
+      .join("");
+    const hiddenHint = hiddenCount > 0 ? `<div class="pj-sub" style="margin-bottom:6px;">🕯️ ${hiddenCount} horloge(s) secrète(s) tournent en coulisses...</div>` : "";
+    $("directorClocksContent").innerHTML =
+      clocksHtml + hiddenHint || '<div class="muted">Aucune horloge de menace sur cette campagne.</div>';
+
+    $("directorClocksContent").querySelectorAll("[data-tick-clock]").forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api(`/api/campaigns/${state.campaignId}/director/clocks/${btn.dataset.tickClock}/tick`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ delta: Number(btn.dataset.delta || 1), reason: "ajustement MJ" }),
+          });
+        } catch (err) {
+          toast(`Erreur horloge : ${err.message}`);
+        }
+      };
+    });
+
+    // 2. Indices & Flags
+    const cluesFound = dir.clues_found || [];
+    const flags = dir.flags || [];
+    const cluesHtml = cluesFound
+      .map(
+        (c) => `
+        <div class="clue-item">
+          <div>🔎 <strong>${escapeHtml(c.text)}</strong></div>
+          <div class="pj-sub">${escapeHtml(c.node_title || "")}</div>
+        </div>
+      `
+      )
+      .join("");
+    const flagsHtml = flags.length
+      ? `<div class="flag-pills">${flags.map((f) => `<span class="pill ok">🏷️ ${escapeHtml(f.label || f.flag_key)}</span>`).join("")}</div>`
+      : "";
+    $("directorCluesContent").innerHTML = `
+      <div class="pj-sub" style="margin-bottom:6px;">Indices découverts : ${cluesFound.length} / ${dir.clues_total || 0}</div>
+      <div class="clue-chip-list">${cluesHtml || '<div class="muted">Aucun indice formel découvert pour le moment.</div>'}</div>
+      ${flagsHtml}
+    `;
+
+    // 3. Graphe de Nœuds
+    const nodes = dir.nodes || [];
+    const visibleNodes = nodes.filter((n) => showAll || n.status !== "locked");
+    const statusLabels = { active: "En cours", available: "Ouvert", resolved: "Résolu", locked: "Verrouillé" };
+    const statusCls = { active: "warn", available: "", resolved: "ok", locked: "err" };
+    $("directorNodesContent").innerHTML =
+      visibleNodes
+        .map((n) => {
+          const unfoundClues = (n.clues || []).filter((c) => !c.found);
+          const gmBlock = showAll
+            ? `
+              <div class="gm-secret-box">
+                <div>${escapeHtml(n.summary || "")}</div>
+                ${n.gm_notes ? `<div style="margin-top:4px;"><strong>Note MJ :</strong> ${escapeHtml(n.gm_notes)}</div>` : ""}
+                ${
+                  unfoundClues.length
+                    ? `<div style="margin-top:4px;"><strong>Indices cachés :</strong> ${unfoundClues.map((c) => escapeHtml(c.text)).join(" · ")}</div>`
+                    : ""
+                }
+              </div>
+            `
+            : "";
+          return `
+            <div class="node-card ${escapeHtml(n.status)}">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <strong>${n.status === "active" ? "▶ " : n.status === "resolved" ? "✓ " : ""}${escapeHtml(n.title)}</strong>
+                <span class="pill ${statusCls[n.status] || ""}">${statusLabels[n.status] || n.status}</span>
+              </div>
+              ${gmBlock}
+            </div>
+          `;
+        })
+        .join("") || '<div class="muted">Aucun nœud d\'histoire configuré.</div>';
+  }
+
   function renderNpcAndVoicesPanel() {
     const camp = state.snapshot?.campaign;
     const speakers = state.system?.voice_speakers || [];
@@ -821,9 +947,37 @@
       if (LEGACY_MAP[sel] && speakers.some((v) => v.id === LEGACY_MAP[sel])) return LEGACY_MAP[sel];
       return speakers[0]?.id || sel;
     };
+    const voiceGroupLabel = (v) => {
+      const id = v.id || "";
+      if (id.startsWith("narr")) return "🎙️ Narrateurs";
+      if (v.species === "nain") return "🪓 Nains & Brutes";
+      if (v.species === "elfe") return "✨ Elfes & Distingués";
+      if (["orque", "gobelin", "skaven", "monstre", "mort_vivant"].includes(v.species)) return "👹 Créatures & Sombres";
+      if (v.species === "androide") return "🤖 IA & Androïdes";
+      if ((v.universes || []).includes("cyberpunk") && !(v.universes || []).includes("medieval")) return "🌃 Cyberpunk & Sci-Fi";
+      if ((v.universes || []).includes("cthulhu") && !(v.universes || []).includes("medieval")) return "🕯️ Cthulhu & Cosmopolite";
+      if ((v.universes || []).includes("warhammer") && !(v.universes || []).includes("cthulhu")) return "⚔️ Warhammer & Dark Fantasy";
+      return "🏰 Médiéval, Fantasy & Universel";
+    };
     const spOpts = (sel) => {
       const active = resolveSp(sel);
-      return speakers.map((v) => `<option value="${v.id}" ${v.id === active ? "selected" : ""}>${escapeHtml(v.label)}</option>`).join("");
+      if (speakers.length <= 25) {
+        return speakers.map((v) => `<option value="${v.id}" ${v.id === active ? "selected" : ""}>${escapeHtml(v.label)}</option>`).join("");
+      }
+      const groups = new Map();
+      for (const v of speakers) {
+        const g = voiceGroupLabel(v);
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(v);
+      }
+      return Array.from(groups.entries())
+        .map(
+          ([g, list]) =>
+            `<optgroup label="${escapeHtml(g)} (${list.length})">` +
+            list.map((v) => `<option value="${v.id}" ${v.id === active ? "selected" : ""}>${escapeHtml(v.label)}</option>`).join("") +
+            `</optgroup>`
+        )
+        .join("");
     };
     const fxOpts = (sel) =>
       Object.entries(fxPresets)
@@ -864,11 +1018,20 @@
       .map((n) => {
         const inScene = presentIds.has(n.id);
         const relPct = Math.round(((Number(n.relation) + 100) / 200) * 100);
+        const secretBadge = n.secret_revealed ? ' <span class="pill ok">🗝️ Secret percé</span>' : "";
+        const gmNpcBox = state.showGmSpoilers
+          ? `<div class="gm-secret-box">
+               ${n.motivations ? `<div><strong>Veut :</strong> ${escapeHtml(n.motivations)}</div>` : ""}
+               ${n.knows ? `<div><strong>Sait :</strong> ${escapeHtml(n.knows)}</div>` : ""}
+               ${n.secrets ? `<div><strong>Cache :</strong> ${escapeHtml(n.secrets)}</div>` : ""}
+               ${n.crack_condition ? `<div><strong>Craquage :</strong> ${escapeHtml(n.crack_condition)}</div>` : ""}
+             </div>`
+          : "";
         return `
           <div class="npc-card">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
               <div>
-                <strong>${escapeHtml(n.name)}</strong> ${inScene ? '<span class="pill ok">Ici</span>' : ""}
+                <strong>${escapeHtml(n.name)}</strong> ${inScene ? '<span class="pill ok">Ici</span>' : ""}${secretBadge}
                 <div class="pj-sub">${escapeHtml(n.role)} · ${escapeHtml(n.mood)}</div>
               </div>
               <button class="btn-icon" data-preview-npc="${n.id}" title="Écouter la voix de ${escapeHtml(n.name)}">🔊</button>
@@ -878,6 +1041,13 @@
               <span>Relation : ${n.relation > 0 ? "+" : ""}${n.relation} (${escapeHtml(n.relation_label)})</span>
               <span>Voix : ${escapeHtml(n.voice_speaker)}</span>
             </div>
+            ${(() => {
+              const vObj = speakers.find((x) => x.id === resolveSp(n.voice_speaker));
+              if (!vObj || !vObj.physical_archetype) return "";
+              const metaTag = [vObj.species, vObj.accent].filter(Boolean).join(" · ");
+              return `<div class="pj-sub" style="margin-top:3px;">🎙️ ${escapeHtml(metaTag)} — ${escapeHtml(vObj.physical_archetype)}</div>`;
+            })()}
+            ${gmNpcBox}
             <div class="voice-mini-controls">
               <select data-npc-sp="${n.id}">${spOpts(n.voice_speaker)}</select>
               <select data-npc-fx="${n.id}">${fxOpts(n.voice_fx || "none")}</select>
@@ -1271,6 +1441,22 @@
     } catch {}
   }
 
+  function updateSelectedVoiceArchetypeInfo() {
+    const sel = $("testVoiceSpeaker")?.value;
+    const box = $("testVoiceArchetypeInfo");
+    if (!box) return;
+    const pool = state.voiceCatalog.length ? state.voiceCatalog : state.system?.voice_speakers || [];
+    const v = pool.find((x) => x.id === sel);
+    if (!v) {
+      box.textContent = "";
+      return;
+    }
+    const lockTxt = v.locked ? "🔒 Verrouillée (.npz)" : "⏳ À générer";
+    const f0Txt = v.f0_measured ? ` · F0 ${v.f0_measured} Hz` : "";
+    box.textContent = `${lockTxt}${f0Txt} · ${v.species || "humain"} · accent: ${v.accent || "neutre"} — ${v.physical_archetype || v.archetype || ""}`;
+    if ($("testVoiceFx") && v.default_fx) $("testVoiceFx").value = v.default_fx;
+  }
+
   function populateSettingsModal(info) {
     if ($("setLlmBackend")) {
       $("setLlmBackend").value = info.settings.llm_backend || "llama_cpp";
@@ -1303,6 +1489,7 @@
     $("testVoiceFx").innerHTML = Object.entries(info.voice_fx_presets)
       .map(([k, v]) => `<option value="${k}">${escapeHtml(v.label)}</option>`)
       .join("");
+    updateSelectedVoiceArchetypeInfo();
 
     // Archétypes PJ
     $("templateGrid").innerHTML = (info.player_templates || [])
@@ -1504,6 +1691,227 @@
       b.onclick = () => $(b.dataset.close).classList.add("hidden");
     });
 
+    // Vue MJ (spoilers Directeur d'Histoire)
+    if ($("gmSpoilerToggle")) {
+      $("gmSpoilerToggle").onchange = (e) => {
+        state.showGmSpoilers = !!e.target.checked;
+        renderDirectorPanel();
+        renderNpcAndVoicesPanel();
+      };
+    }
+
+    // Bibliothèque & Import Scénarios Humains
+    async function refreshScenarioLibrary() {
+      const box = $("scenarioLibraryList");
+      if (!box) return;
+      box.innerHTML = '<div class="muted">Chargement du catalogue...</div>';
+      try {
+        const res = await api("/api/scenarios/library");
+        const items = res.scenarios || [];
+        if (!items.length) {
+          box.innerHTML = '<div class="muted">Aucun pack dans data/scenarios/ pour le moment. Importez un PDF ou Markdown ci-dessous !</div>';
+          return;
+        }
+        box.innerHTML = items
+          .map(
+            (s) => `
+            <div class="scenario-card">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+                <div>
+                  <strong>${escapeHtml(s.title)}</strong>
+                  <div class="pj-sub">${escapeHtml(s.author)} · ${escapeHtml(s.genre)}${s.license ? ` · ${escapeHtml(s.license)}` : ""}</div>
+                </div>
+                <button class="btn btn-gold btn-sm" data-load-pack="${escapeHtml(s.pack_id)}">▶ Lancer</button>
+              </div>
+              <div class="muted" style="font-size:12px;">${escapeHtml(s.pitch)}</div>
+              <div class="pj-sub">🗺️ ${s.locations_count} lieux · 🎭 ${s.npcs_count} PNJ · 🕸️ ${s.nodes_count} nœuds · ⏳ ${s.clocks_count} horloges</div>
+            </div>
+          `
+          )
+          .join("");
+        box.querySelectorAll("[data-load-pack]").forEach((btn) => {
+          btn.onclick = async () => {
+            btn.disabled = true;
+            btn.textContent = "⏳...";
+            try {
+              const snap = await api(`/api/scenarios/library/${encodeURIComponent(btn.dataset.loadPack)}/load`, {
+                method: "POST",
+              });
+              $("scenarioModal").classList.add("hidden");
+              toast(`📚 Scénario « ${snap.campaign.title} » chargé !`);
+              await loadCampaignsAndOpen(snap.campaign.id);
+            } catch (err) {
+              toast(`Erreur chargement : ${err.message}`);
+            } finally {
+              btn.disabled = false;
+              btn.textContent = "▶ Lancer";
+            }
+          };
+        });
+      } catch (err) {
+        box.innerHTML = `<div class="muted">Erreur : ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    async function loadVoiceCatalogExplorer() {
+      try {
+        const params = new URLSearchParams();
+        if ($("voiceFilterUniverse")?.value) params.set("universe", $("voiceFilterUniverse").value);
+        if ($("voiceFilterAccent")?.value) params.set("accent", $("voiceFilterAccent").value);
+        if ($("voiceFilterSpecies")?.value) params.set("species", $("voiceFilterSpecies").value);
+        if ($("voiceFilterGender")?.value) params.set("gender", $("voiceFilterGender").value);
+        if ($("voiceFilterQuery")?.value?.trim()) params.set("q", $("voiceFilterQuery").value.trim());
+        const res = await api(`/api/voices/catalog?${params.toString()}`);
+        state.voiceCatalog = res.voices || [];
+        if ($("voiceCatalogCount")) {
+          $("voiceCatalogCount").textContent = `${res.count}/${res.total} voix (${res.locked_count} verrouillées .npz)`;
+        }
+        // Remplir les facettes une seule fois si vides
+        const fillFacet = (id, vals, placeholder) => {
+          const el = $(id);
+          if (!el || el.options.length > 1) return;
+          el.innerHTML = `<option value="">${placeholder}</option>` + (vals || []).map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join("");
+        };
+        fillFacet("voiceFilterUniverse", res.facets?.universes, "Tous univers");
+        fillFacet("voiceFilterAccent", res.facets?.accents, "Tous accents");
+        fillFacet("voiceFilterSpecies", res.facets?.species, "Toutes espèces");
+
+        if ($("testVoiceSpeaker")) {
+          $("testVoiceSpeaker").innerHTML = state.voiceCatalog.length
+            ? state.voiceCatalog
+                .map((v) => `<option value="${escapeHtml(v.id)}">${v.locked ? "🔒 " : "⏳ "}${escapeHtml(v.label)}</option>`)
+                .join("")
+            : '<option value="">Aucune voix ne correspond au filtre</option>';
+          updateSelectedVoiceArchetypeInfo();
+        }
+      } catch {}
+    }
+
+    function renderScenarioSourcesList() {
+      const box = $("scenarioSourcesList");
+      if (!box) return;
+      const q = ($("scenarioSourceSearch")?.value || "").trim().toLowerCase();
+      const cat = state.scenarioSourceCategory || "all";
+      const filtered = (state.scenarioSources || []).filter((s) => {
+        if (cat !== "all" && s.category !== cat) return false;
+        if (q && !(s.title.toLowerCase().includes(q) || s.category_label.toLowerCase().includes(q) || (s.source_game || "").toLowerCase().includes(q) || (s.preview || "").toLowerCase().includes(q))) {
+          return false;
+        }
+        return true;
+      });
+      if (!filtered.length) {
+        box.innerHTML = '<div class="muted">Aucun scénario téléchargé pour ce filtre.</div>';
+        return;
+      }
+      box.innerHTML = filtered
+        .map(
+          (s) => `
+          <div class="scenario-card">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+              <div>
+                <strong>${escapeHtml(s.title)}</strong>
+                <div class="pj-sub">${escapeHtml(s.category_label)} · ${s.pages}p · ${(s.language || "fr").toUpperCase()} · ${escapeHtml(s.source_site)}</div>
+              </div>
+              <button class="btn btn-outline btn-sm" data-compile-source="${escapeHtml(s.source_id)}">⚡ Compiler &amp; Jouer</button>
+            </div>
+            <div class="muted" style="font-size:11.5px;">${escapeHtml((s.preview || "").slice(0, 150))}...</div>
+          </div>
+        `
+        )
+        .join("");
+
+      box.querySelectorAll("[data-compile-source]").forEach((btn) => {
+        btn.onclick = async () => {
+          const sid = btn.dataset.compileSource;
+          btn.disabled = true;
+          btn.textContent = "⏳ Qwen 4 (~90s)...";
+          toast("⚙️ Compilation du PDF en cours avec Qwen 4 (4 passes JSON)...");
+          try {
+            const res = await api(`/api/scenarios/sources/${encodeURIComponent(sid)}/compile?use_ai=true`, {
+              method: "POST",
+            });
+            $("scenarioModal").classList.add("hidden");
+            toast(`📚 Scénario « ${res.state.campaign.title} » compilé et prêt !`);
+            await loadCampaignsAndOpen(res.state.campaign.id);
+          } catch (err) {
+            toast(`Erreur compilation : ${err.message}`);
+          } finally {
+            btn.disabled = false;
+            btn.textContent = "⚡ Compiler & Jouer";
+          }
+        };
+      });
+    }
+
+    async function refreshScenarioSources() {
+      const box = $("scenarioSourcesList");
+      if (!box) return;
+      box.innerHTML = '<div class="muted">Chargement des 50 scénarios...</div>';
+      try {
+        const res = await api("/api/scenarios/sources");
+        state.scenarioSources = res.scenarios || [];
+        const filterBar = $("scenarioCategoryFilters");
+        if (filterBar) {
+          const cats = [{ slug: "all", label: "Tous", count: res.total || state.scenarioSources.length }, ...(res.categories || [])];
+          filterBar.innerHTML = cats
+            .map(
+              (c) =>
+                `<button type="button" class="chip ${c.slug === state.scenarioSourceCategory ? "active" : ""}" data-sc-cat="${escapeHtml(c.slug)}">${escapeHtml(c.label)} (${c.count})</button>`
+            )
+            .join("");
+          filterBar.querySelectorAll("[data-sc-cat]").forEach((btn) => {
+            btn.onclick = () => {
+              state.scenarioSourceCategory = btn.dataset.scCat;
+              filterBar.querySelectorAll("[data-sc-cat]").forEach((b) => b.classList.toggle("active", b === btn));
+              renderScenarioSourcesList();
+            };
+          });
+        }
+        renderScenarioSourcesList();
+      } catch (err) {
+        box.innerHTML = `<div class="muted">Erreur catalogue : ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    if ($("openScenarioBtn")) {
+      $("openScenarioBtn").onclick = () => {
+        $("scenarioModal").classList.remove("hidden");
+        refreshScenarioLibrary();
+        refreshScenarioSources();
+      };
+    }
+    if ($("scenarioSourceSearch")) {
+      $("scenarioSourceSearch").oninput = renderScenarioSourcesList;
+    }
+
+    if ($("importScenarioForm")) {
+      $("importScenarioForm").onsubmit = async (e) => {
+        e.preventDefault();
+        const file = $("scenarioFileInput")?.files?.[0];
+        if (!file) return;
+        const btn = $("submitImportScenarioBtn");
+        btn.disabled = true;
+        btn.textContent = "⏳ Compilation & traduction en cours...";
+        try {
+          const fd = new FormData();
+          fd.append("file", file);
+          fd.append("title", $("scenarioTitleInput").value || "");
+          fd.append("genre", $("scenarioGenreInput").value || "");
+          fd.append("use_ai", $("scenarioUseAiToggle").checked ? "true" : "false");
+          const res = await api("/api/scenarios/import", { method: "POST", body: fd });
+          $("scenarioModal").classList.add("hidden");
+          $("importScenarioForm").reset();
+          toast(`📚 Scénario « ${res.state.campaign.title} » compilé et lancé !`);
+          await loadCampaignsAndOpen(res.state.campaign.id);
+        } catch (err) {
+          toast(`Erreur import scénario : ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "📥 Compiler & Lancer le scénario";
+        }
+      };
+    }
+
     // QR Code Wi-Fi
     $("openQrBtn").onclick = () => {
       const url = state.system?.player_join_url
@@ -1597,11 +2005,17 @@
       }
     };
 
-    // Réglages
+    // Réglages & Explorateur 200 Voix
     $("openSettingsBtn").onclick = async () => {
       await refreshSystemInfo();
+      await loadVoiceCatalogExplorer();
       $("settingsModal").classList.remove("hidden");
     };
+    for (const fid of ["voiceFilterUniverse", "voiceFilterAccent", "voiceFilterSpecies", "voiceFilterGender"]) {
+      if ($(fid)) $(fid).onchange = loadVoiceCatalogExplorer;
+    }
+    if ($("voiceFilterQuery")) $("voiceFilterQuery").oninput = loadVoiceCatalogExplorer;
+    if ($("testVoiceSpeaker")) $("testVoiceSpeaker").onchange = updateSelectedVoiceArchetypeInfo;
 
     $("settingsForm").onsubmit = async (e) => {
       e.preventDefault();

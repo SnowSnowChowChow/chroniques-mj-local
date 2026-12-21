@@ -1,6 +1,6 @@
-# Chroniques — Maître du Jeu IA Local (RTX 5070 + Qwen 4 MoE + 18 Voix FR Verrouillées)
+# Chroniques — Maître du Jeu IA Local (RTX 5070 + Qwen 4 MoE + 200 Voix FR Verrouillées)
 
-Un Maître du Jeu vocal **100 % local** inspiré de **Voyage.io**, optimisé pour une **NVIDIA RTX 5070 (12 Go VRAM)** + **Ryzen 7 9800X3D** + **32 Go RAM**. Il arbitre les règles D20 et combats de manière déterministe, mémorise l'univers et les secrets des PNJ, écoute les joueurs au micro et interprète chaque personnage avec **sa propre voix française verrouillée** en streaming sub-seconde (**~1,8 à 2,3 s** avant la 1re voix).
+Un Maître du Jeu vocal **100 % local** inspiré de **Voyage.io**, optimisé pour une **NVIDIA RTX 5070 (12 Go VRAM)** + **Ryzen 7 9800X3D** + **32 Go RAM**. Il arbitre les règles D20 et combats de manière déterministe, pilote un **Directeur d'Histoire** anti-slop avec **mémoire à 3 niveaux (16 384 tokens)** et **horloge de temps de fiction interprété**, écoute les joueurs au micro et interprète chaque PNJ à la volée avec sa propre voix issue d'une **base de 200 voix françaises verrouillées** en streaming sub-seconde (**~1,8 à 2,3 s** avant la 1re voix).
 
 > 📋 **Suivi du projet & Roadmap :** [docs/SUIVI_PROJET.md](docs/SUIVI_PROJET.md) · **Benchmarks RTX 5070 :** [docs/BENCHMARK_LLM.md](docs/BENCHMARK_LLM.md) · **Scénarios humains gratuits :** [docs/SCENARIOS_HUMAINS.md](docs/SCENARIOS_HUMAINS.md)
 
@@ -10,11 +10,11 @@ Un Maître du Jeu vocal **100 % local** inspiré de **Voyage.io**, optimisé pou
 
 | Rôle | Moteur | Matériel | VRAM estimée |
 |---|---|---|---|
-| **Cerveau MJ (Arbitre + Narrateur)** | `llama-server` MoE hybride **`Qwen4-35B-A3B-abliterated` (`UD-IQ2_XS`)** ou **`Gemma-4-26B-A4B-uncensored` (`Q4_K_M`)** *(commutable Ollama)* | RTX 5070 + DDR5 RAM (`--fit`) | ~8,0–8,6 Go |
-| **Voix Cinéma Multi-PNJ (Banque FR verrouillée)** | `FasterQwen3TTS` (`Qwen3-TTS-12Hz-0.6B-Base` + **CUDA Graphs** `bfloat16` + **18 voix FR `.npz`**, streaming PCM16 `0,33 s` / paquet) + effets WebAudio zéro latence | GPU RTX 5070 | ~2,1–2,3 Go |
-| **Mémoire Long Terme (RAG PNJ/Lore)** | Ollama `embeddinggemma-2:270m` (`num_gpu=0`) + SQLite | CPU / RAM | **0 Go** |
+| **Cerveau MJ (Arbitre + Narrateur)** | `llama-server` MoE hybride **`Qwen4-35B-A3B-abliterated` (`UD-IQ2_XS`)**, contexte **16 384 tokens** (`--fit`) *(commutable Ollama)* | RTX 5070 + DDR5 RAM (`--fit`) | ~8,0–8,6 Go |
+| **Voix Cinéma Multi-PNJ (Base 200 Voix FR)** | `FasterQwen3TTS` (`Qwen3-TTS-12Hz-0.6B-Base` + **CUDA Graphs** `bfloat16` + **200 voix FR `.npz`** indexées en SQLite `voice_catalog`, streaming PCM16 `0,33 s` / paquet) + effets WebAudio zéro latence | GPU RTX 5070 | ~2,1–2,3 Go |
+| **Mémoire 3 Niveaux (Scène + Chronique + RAG)** | Scène instantanée (36 messages + combat), chronique glissante `campaign_recap`, SQLite déterministe (`story_flags`/`story_nodes`/`threat_clocks`) + Ollama `embeddinggemma-2:270m` (`num_gpu=0`) | CPU / RAM | **0 Go** |
 | **Oreilles (Reconnaissance vocale FR)** | `faster-whisper` (`small` int8 + vocabulaire campagne) | CPU | **0 Go** |
-| **World Engine (Règles D20 & Combat)** | Moteur déterministe Python + SQLite | CPU | **0 Go** |
+| **World Engine & Story Director (D20 + Temps)** | Moteur déterministe Python + SQLite (D20, combat, horloge de temps de fiction `elapsed_minutes`, horloges de menace *Blades in the Dark*) | CPU | **0 Go** |
 
 ---
 
@@ -28,15 +28,15 @@ python -m venv --system-site-packages .venv
 ```
 
 ### 1. Cerveau LLM (au choix)
-- **Mode recommandé (MoE hybride GPU + RAM via `llama.cpp`)** : placez les binaires Windows CUDA `llama.cpp` dans `data/llama_cpp/` et votre GGUF dans `data/models/` (ex. `Qwen4-35B-A3B-abliterated` `UD-IQ2_XS` ou `Gemma-4-26B-A4B-uncensored` `Q4_K_M`). Chroniques les détecte et démarre `llama-server.exe` automatiquement.
+- **Mode recommandé (MoE hybride GPU + RAM via `llama.cpp`)** : placez les binaires Windows CUDA `llama.cpp` dans `data/llama_cpp/` et votre GGUF dans `data/models/` (`Qwen4-35B-A3B-abliterated` `UD-IQ2_XS`). Chroniques les détecte et démarre `llama-server.exe` automatiquement en `16 384` tokens de contexte.
 - **Mode Ollama (alternatif / repli)** :
   ```bash
   ollama pull qwen3.5:9b
   ollama pull embeddinggemma-2:270m
   ```
 
-### 2. Générer la Banque de 18 Voix Françaises Verrouillées (`.npz`)
-Une seule commande hors-partie génère les 18 voix FR (avec contrôle qualité Whisper FR + vérification acoustique F0 Hz) et pré-extrait leurs empreintes `.npz` pour `Qwen3-TTS-12Hz-0.6B-Base` :
+### 2. Générer la Base de 200 Voix Françaises Verrouillées (`.npz` + SQLite)
+Une seule commande hors-partie génère les **200 voix FR** (avec archétypes physiques, espèces et accents multiculturels, contrôle qualité Whisper FR + vérification acoustique F0 Hz), pré-extrait leurs empreintes `.npz` pour `Qwen3-TTS-12Hz-0.6B-Base` et synchronise la table SQLite `voice_catalog` :
 ```bash
 .\.venv\Scripts\python.exe backend\build_voice_bank.py
 ```
@@ -57,7 +57,9 @@ Le serveur démarre deux accès simultanés :
 ## Fonctionnalités clés
 
 - **Streaming bout-en-bout (`~1,8–2,3 s` avant la 1re voix)** : un seul appel LLM streamé avec préfixe KV-cache stable, interception instantanée des jets `[ROLL: ...]`, streaming audio PCM16 sub-seconde (`0,33 s` par paquet de 800 ms) et lecture WebAudio API gapless.
-- **Banque de 18 Voix Françaises Verrouillées** : 3 narrateurs (`narrateur_cinema`, `narrateur_horreur`, `narratrice_conteuse`) et 15 archétypes PNJ distincts ancrés sur des empreintes ICL `.npz` en RAM — zéro changement de timbre entre phrases et vrai accent français natif.
+- **Base de 200 Voix Françaises Verrouillées + Casting à la volée** : 200 profils référencés en SQLite (`voice_catalog`) avec archétypes physiques et accents naturels en français (nains bruts, elfes distingués, accents japonais/chinois/coréens/américains/africains/maghrébins/européens pour Cthulhu & Cyberpunk, créatures Warhammer, IA/robots), attribués automatiquement aux PNJ selon l'univers + **🎙️ Explorateur des 200 Voix** dans ⚙️.
+- **Mémoire 3 Niveaux anti-hallucination (16 384 tokens)** : distinction stricte entre la **mémoire instantanée** (jusqu'à 36 messages complets de la scène/dialogue/combat en cours + journal de combat, zéro perte par RAG au milieu d'un échange) et la **mémoire globale** (SQLite déterministe + chronique glissante `campaign_recap` + RAG CPU long terme).
+- **Horloge de temps de fiction interprété (`elapsed_minutes`)** : le MJ interprète la durée diégétique de chaque action — jamais le temps réel de réflexion des joueurs (un tour de combat est plafonné à `1 min` max ; un voyage de 5 h avance `+300 min` et fait progresser les horloges de menace proportionnellement).
 - **World Engine impartial (façon Voyage.io)** : 6 stats (`FOR/DEX/CON/INT/SAG/CHA`), compétences, jets D20 avec critiques (1 et 20), combat au tour par tour avec initiative, PV, CA, dégâts calculés en Python, inventaire, potions, XP et montée de niveau.
-- **PNJ persistants & mémoire vectorielle** : motivations, secrets protégés, jauge de relation (-100 à +100), mémoire long terme RAG CPU et voix attribuée individuellement.
+- **Directeur d'Histoire & Catalogue de 50 Scénarios Humains (Anti-Slop)** : 50 vrais PDF classés en 5 catégories (**Cyberpunk, Fantasy, Warhammer, Cthulhu, Médiéval-Fantastique**) compilables en 1 clic avec `Qwen 4` + 2 scénarios Creative Commons prêts (*La Flèche Aveugle au Ciel*, *Lady Blackbird*) pilotés par un graphe de nœuds, des indices, des *flags*, des horloges de menace (*Blades in the Dark*) et des secrets PNJ avec conditions de craquage.
 - **Studio Créateur d'Univers Libre** : démarrez dans *Les Cendres de Val-d'Ombre* ou créez n'importe quel univers (Dark Fantasy, Cyberpunk, Space Opera, Horreur 1925, Pirates) en 1 clic.

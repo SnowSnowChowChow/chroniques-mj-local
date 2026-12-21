@@ -51,7 +51,9 @@ Test exécuté via `GMOrchestrator.handle_player_turn()` avec `llama-server` (`Q
 
 ---
 
-## 3. Audit acoustique de la Banque de 18 Voix Françaises Verrouillées
+## 3. Audit acoustique de la Banque de Voix Françaises Verrouillées
+
+> **Mise à jour V3 :** la banque compte désormais **200 voix** (200 `.wav` + 200 `.npz`, synchronisées en SQLite `voice_catalog`, définitions dans `backend/voice_catalog_200.py`). Test de streaming verrouillé final : 1er paquet audio `0,31–0,33 s`. Le tableau ci-dessous détaille le socle initial de 18 voix.
 
 Toutes les voix sont générées en `24 kHz mono`, validées par **Whisper FR** (clarté 89–100 %) et par **estimation F0 médiane (Hz)** pour garantir le genre/registre, puis compilées en empreintes ICL `.npz` (~6–7 Ko par voix) pour `Qwen3-TTS-12Hz-0.6B-Base` (1er paquet audio en **`0,30–0,34 s`**).
 

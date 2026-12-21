@@ -46,9 +46,15 @@ CREATE TABLE IF NOT EXISTS campaigns (
     current_location_id TEXT NOT NULL DEFAULT '',
     day INTEGER NOT NULL DEFAULT 1,
     time_of_day TEXT NOT NULL DEFAULT 'Crépuscule',
+    world_minutes INTEGER NOT NULL DEFAULT 1110,
+    clock_time_accumulator INTEGER NOT NULL DEFAULT 0,
     weather TEXT NOT NULL DEFAULT 'Brume fraîche',
+    campaign_recap TEXT NOT NULL DEFAULT '',
+    recap_last_msg_count INTEGER NOT NULL DEFAULT 0,
     combat_json TEXT NOT NULL DEFAULT '{}',
     narrator_voice_json TEXT NOT NULL DEFAULT '{}',
+    source_scenario TEXT NOT NULL DEFAULT '',
+    director_meta_json TEXT NOT NULL DEFAULT '{}',
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
@@ -92,7 +98,10 @@ CREATE TABLE IF NOT EXISTS npcs (
     location_id TEXT NOT NULL DEFAULT '',
     personality TEXT NOT NULL DEFAULT '',
     motivations TEXT NOT NULL DEFAULT '',
+    knows TEXT NOT NULL DEFAULT '',
     secrets TEXT NOT NULL DEFAULT '',
+    crack_condition TEXT NOT NULL DEFAULT '',
+    secret_revealed INTEGER NOT NULL DEFAULT 0,
     relation INTEGER NOT NULL DEFAULT 0,
     mood TEXT NOT NULL DEFAULT 'Neutre',
     hp INTEGER NOT NULL DEFAULT 15,
@@ -145,12 +154,89 @@ CREATE TABLE IF NOT EXISTS memories (
     created_at REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS story_nodes (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    node_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    location_id TEXT NOT NULL DEFAULT '',
+    node_type TEXT NOT NULL DEFAULT 'scene',
+    status TEXT NOT NULL DEFAULT 'locked',
+    summary TEXT NOT NULL DEFAULT '',
+    clues_json TEXT NOT NULL DEFAULT '[]',
+    required_flags_json TEXT NOT NULL DEFAULT '[]',
+    unlock_flags_json TEXT NOT NULL DEFAULT '[]',
+    connected_nodes_json TEXT NOT NULL DEFAULT '[]',
+    encounter_json TEXT NOT NULL DEFAULT '{}',
+    gm_notes TEXT NOT NULL DEFAULT '',
+    order_index INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(campaign_id, node_key)
+);
+
+CREATE TABLE IF NOT EXISTS threat_clocks (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    clock_key TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    segments_filled INTEGER NOT NULL DEFAULT 0,
+    segments_max INTEGER NOT NULL DEFAULT 4,
+    status TEXT NOT NULL DEFAULT 'active',
+    hidden INTEGER NOT NULL DEFAULT 1,
+    advance_on_json TEXT NOT NULL DEFAULT '["failed_roll","time_advance","stagnation"]',
+    milestones_json TEXT NOT NULL DEFAULT '[]',
+    trigger_event TEXT NOT NULL DEFAULT '',
+    trigger_flag TEXT NOT NULL DEFAULT '',
+    stop_flag TEXT NOT NULL DEFAULT '',
+    UNIQUE(campaign_id, clock_key)
+);
+
+CREATE TABLE IF NOT EXISTS story_flags (
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    flag_key TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    PRIMARY KEY (campaign_id, flag_key)
+);
+
+CREATE TABLE IF NOT EXISTS voice_catalog (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL,
+    gender TEXT NOT NULL DEFAULT 'M',
+    age_group TEXT NOT NULL DEFAULT 'adulte',
+    age_years INTEGER NOT NULL DEFAULT 35,
+    universes_json TEXT NOT NULL DEFAULT '["universel"]',
+    species TEXT NOT NULL DEFAULT 'humain',
+    accent TEXT NOT NULL DEFAULT 'francais_neutre',
+    timbre TEXT NOT NULL DEFAULT '',
+    physical_archetype TEXT NOT NULL DEFAULT '',
+    archetype TEXT NOT NULL DEFAULT '',
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    default_fx TEXT NOT NULL DEFAULT 'none',
+    f0_min REAL NOT NULL DEFAULT 80.0,
+    f0_max REAL NOT NULL DEFAULT 160.0,
+    f0_measured REAL NOT NULL DEFAULT 0.0,
+    whisper_score REAL NOT NULL DEFAULT 0.0,
+    instruct TEXT NOT NULL DEFAULT '',
+    ref_text TEXT NOT NULL DEFAULT '',
+    wav_path TEXT NOT NULL DEFAULT '',
+    npz_path TEXT NOT NULL DEFAULT '',
+    locked INTEGER NOT NULL DEFAULT 0,
+    custom INTEGER NOT NULL DEFAULT 0,
+    updated_at REAL NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS idx_locations_campaign ON locations(campaign_id);
 CREATE INDEX IF NOT EXISTS idx_players_campaign ON players(campaign_id);
 CREATE INDEX IF NOT EXISTS idx_npcs_campaign ON npcs(campaign_id);
 CREATE INDEX IF NOT EXISTS idx_quests_campaign ON quests(campaign_id);
 CREATE INDEX IF NOT EXISTS idx_messages_campaign ON messages(campaign_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_memories_campaign ON memories(campaign_id);
+CREATE INDEX IF NOT EXISTS idx_story_nodes_campaign ON story_nodes(campaign_id, order_index);
+CREATE INDEX IF NOT EXISTS idx_threat_clocks_campaign ON threat_clocks(campaign_id);
+CREATE INDEX IF NOT EXISTS idx_story_flags_campaign ON story_flags(campaign_id);
+CREATE INDEX IF NOT EXISTS idx_voice_catalog_filters ON voice_catalog(gender, species, accent, locked);
 """
 
 
@@ -185,6 +271,30 @@ class Database:
     def _init_schema(self) -> None:
         with self.transaction() as conn:
             conn.executescript(SCHEMA_SQL)
+            self._run_migrations(conn)
+
+    def _run_migrations(self, conn: sqlite3.Connection) -> None:
+        """Migrations idempotentes pour mettre à jour une base existante sans perte de données."""
+        migrations = {
+            "campaigns": [
+                ("source_scenario", "TEXT NOT NULL DEFAULT ''"),
+                ("director_meta_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("world_minutes", "INTEGER NOT NULL DEFAULT 1110"),
+                ("clock_time_accumulator", "INTEGER NOT NULL DEFAULT 0"),
+                ("campaign_recap", "TEXT NOT NULL DEFAULT ''"),
+                ("recap_last_msg_count", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+            "npcs": [
+                ("knows", "TEXT NOT NULL DEFAULT ''"),
+                ("crack_condition", "TEXT NOT NULL DEFAULT ''"),
+                ("secret_revealed", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+        }
+        for table, cols in migrations.items():
+            existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            for col_name, col_def in cols:
+                if col_name not in existing:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col_name} {col_def}")
 
     # ---------- Campagnes ----------
     def list_campaigns(self) -> list[dict[str, Any]]:
@@ -208,14 +318,26 @@ class Database:
     def create_campaign(self, data: dict[str, Any]) -> dict[str, Any]:
         now = time.time()
         cid = data.get("id") or new_id("camp")
+        tod = data.get("time_of_day", "Crépuscule")
+        default_min_map = {
+            "Aube": 390,
+            "Matin": 570,
+            "Midi": 750,
+            "Après-midi": 930,
+            "Crépuscule": 1110,
+            "Nuit": 1320,
+        }
+        w_min = int(data.get("world_minutes", default_min_map.get(tod, 1110)))
         with self.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO campaigns (
                     id, title, genre, tone, pitch, world_lore, gm_secret_plot,
-                    current_location_id, day, time_of_day, weather,
-                    combat_json, narrator_voice_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    current_location_id, day, time_of_day, world_minutes, clock_time_accumulator,
+                    weather, campaign_recap, recap_last_msg_count,
+                    combat_json, narrator_voice_json, source_scenario, director_meta_json,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     cid,
@@ -227,8 +349,12 @@ class Database:
                     data.get("gm_secret_plot", ""),
                     data.get("current_location_id", ""),
                     int(data.get("day", 1)),
-                    data.get("time_of_day", "Crépuscule"),
+                    tod,
+                    w_min,
+                    int(data.get("clock_time_accumulator", 0)),
                     data.get("weather", "Clair"),
+                    data.get("campaign_recap", ""),
+                    int(data.get("recap_last_msg_count", 0)),
                     _jdump(data.get("combat", {"active": False})),
                     _jdump(
                         data.get(
@@ -240,6 +366,8 @@ class Database:
                             },
                         )
                     ),
+                    data.get("source_scenario", ""),
+                    _jdump(data.get("director_meta", {})),
                     now,
                     now,
                 ),
@@ -257,7 +385,12 @@ class Database:
             "current_location_id",
             "day",
             "time_of_day",
+            "world_minutes",
+            "clock_time_accumulator",
             "weather",
+            "campaign_recap",
+            "recap_last_msg_count",
+            "source_scenario",
         }
         sets: list[str] = []
         vals: list[Any] = []
@@ -270,6 +403,9 @@ class Database:
                 vals.append(_jdump(v))
             elif k == "narrator_voice":
                 sets.append("narrator_voice_json = ?")
+                vals.append(_jdump(v))
+            elif k == "director_meta":
+                sets.append("director_meta_json = ?")
                 vals.append(_jdump(v))
         if not sets:
             return self.get_campaign(campaign_id)
@@ -291,6 +427,7 @@ class Database:
             d.pop("narrator_voice_json", "{}"),
             {"speaker": "Ryan", "style": "Ton cinématique et posé", "fx": "narrator"},
         )
+        d["director_meta"] = _jload(d.pop("director_meta_json", "{}"), {})
         return d
 
     # ---------- Lieux ----------
@@ -439,17 +576,21 @@ class Database:
             conn.execute(
                 """
                 INSERT INTO npcs (
-                    id, campaign_id, name, role, location_id, personality, motivations, secrets,
+                    id, campaign_id, name, role, location_id, personality, motivations, knows, secrets,
+                    crack_condition, secret_revealed,
                     relation, mood, hp, hp_max, ac, attack_bonus, damage_dice, is_alive, met_by_party,
                     voice_speaker, voice_style, voice_fx, voice_ref_audio, avatar_color
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     role=excluded.role,
                     location_id=excluded.location_id,
                     personality=excluded.personality,
                     motivations=excluded.motivations,
+                    knows=excluded.knows,
                     secrets=excluded.secrets,
+                    crack_condition=excluded.crack_condition,
+                    secret_revealed=excluded.secret_revealed,
                     relation=excluded.relation,
                     mood=excluded.mood,
                     hp=excluded.hp,
@@ -472,8 +613,11 @@ class Database:
                     data.get("role", "Habitant"),
                     data.get("location_id", ""),
                     data.get("personality", ""),
-                    data.get("motivations", ""),
-                    data.get("secrets", ""),
+                    data.get("motivations", data.get("ce_qu_il_veut", "")),
+                    data.get("knows", data.get("ce_qu_il_sait", "")),
+                    data.get("secrets", data.get("ce_qu_il_cache", "")),
+                    data.get("crack_condition", data.get("condition_craquage", "")),
+                    1 if data.get("secret_revealed", False) else 0,
                     max(-100, min(100, int(data.get("relation", 0)))),
                     data.get("mood", "Neutre"),
                     hp,
@@ -499,7 +643,10 @@ class Database:
             "location_id",
             "personality",
             "motivations",
+            "knows",
             "secrets",
+            "crack_condition",
+            "secret_revealed",
             "relation",
             "mood",
             "hp",
@@ -521,7 +668,7 @@ class Database:
             if k in allowed:
                 if k == "relation":
                     v = max(-100, min(100, int(v)))
-                elif k in ("is_alive", "met_by_party"):
+                elif k in ("is_alive", "met_by_party", "secret_revealed"):
                     v = 1 if v else 0
                 sets.append(f"{k} = ?")
                 vals.append(v)
@@ -536,6 +683,7 @@ class Database:
         d = dict(row)
         d["is_alive"] = bool(d["is_alive"])
         d["met_by_party"] = bool(d["met_by_party"])
+        d["secret_revealed"] = bool(d.get("secret_revealed", 0))
         return d
 
     # ---------- Quêtes ----------
@@ -612,7 +760,7 @@ class Database:
         with self.transaction() as conn:
             conn.execute("UPDATE messages SET audio_url = ? WHERE id = ?", (audio_url, message_id))
 
-    def list_messages(self, campaign_id: str, limit: int = 80) -> list[dict[str, Any]]:
+    def list_messages(self, campaign_id: str, limit: int = 120) -> list[dict[str, Any]]:
         with self.transaction() as conn:
             rows = conn.execute(
                 """
@@ -624,6 +772,11 @@ class Database:
                 (campaign_id, limit),
             ).fetchall()
             return [self._row_message(r) for r in rows]
+
+    def count_messages(self, campaign_id: str) -> int:
+        with self.transaction() as conn:
+            row = conn.execute("SELECT COUNT(*) AS c FROM messages WHERE campaign_id = ?", (campaign_id,)).fetchone()
+            return int(row["c"]) if row else 0
 
     def _row_message(self, row: sqlite3.Row) -> dict[str, Any]:
         d = dict(row)
@@ -658,3 +811,388 @@ class Database:
                 (campaign_id,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    # ---------- Directeur d'Histoire : Nœuds ----------
+    def list_story_nodes(self, campaign_id: str) -> list[dict[str, Any]]:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT * FROM story_nodes WHERE campaign_id = ? ORDER BY order_index ASC, id ASC",
+                (campaign_id,),
+            ).fetchall()
+            return [self._row_story_node(r) for r in rows]
+
+    def get_story_node(self, node_id: str) -> dict[str, Any] | None:
+        with self.transaction() as conn:
+            row = conn.execute("SELECT * FROM story_nodes WHERE id = ?", (node_id,)).fetchone()
+            return self._row_story_node(row) if row else None
+
+    def get_story_node_by_key(self, campaign_id: str, node_key: str) -> dict[str, Any] | None:
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM story_nodes WHERE campaign_id = ? AND node_key = ?",
+                (campaign_id, node_key),
+            ).fetchone()
+            return self._row_story_node(row) if row else None
+
+    def upsert_story_node(self, campaign_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        node_key = (data.get("node_key") or data.get("key") or new_id("node")).strip()
+        existing = self.get_story_node_by_key(campaign_id, node_key)
+        nid = data.get("id") or (existing["id"] if existing else new_id("snode"))
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO story_nodes (
+                    id, campaign_id, node_key, title, location_id, node_type, status,
+                    summary, clues_json, required_flags_json, unlock_flags_json,
+                    connected_nodes_json, encounter_json, gm_notes, order_index
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    node_key=excluded.node_key,
+                    title=excluded.title,
+                    location_id=excluded.location_id,
+                    node_type=excluded.node_type,
+                    status=excluded.status,
+                    summary=excluded.summary,
+                    clues_json=excluded.clues_json,
+                    required_flags_json=excluded.required_flags_json,
+                    unlock_flags_json=excluded.unlock_flags_json,
+                    connected_nodes_json=excluded.connected_nodes_json,
+                    encounter_json=excluded.encounter_json,
+                    gm_notes=excluded.gm_notes,
+                    order_index=excluded.order_index
+                """,
+                (
+                    nid,
+                    campaign_id,
+                    node_key,
+                    data.get("title", node_key),
+                    data.get("location_id", ""),
+                    data.get("node_type", "scene"),
+                    data.get("status", "locked"),
+                    data.get("summary", ""),
+                    _jdump(data.get("clues", [])),
+                    _jdump(data.get("required_flags", [])),
+                    _jdump(data.get("unlock_flags", [])),
+                    _jdump(data.get("connected_nodes", [])),
+                    _jdump(data.get("encounter", {})),
+                    data.get("gm_notes", ""),
+                    int(data.get("order_index", 0)),
+                ),
+            )
+        return self.get_story_node(nid)  # type: ignore[return-value]
+
+    def update_story_node(self, node_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        simple = {"title", "location_id", "node_type", "status", "summary", "gm_notes", "order_index"}
+        json_map = {
+            "clues": "clues_json",
+            "required_flags": "required_flags_json",
+            "unlock_flags": "unlock_flags_json",
+            "connected_nodes": "connected_nodes_json",
+            "encounter": "encounter_json",
+        }
+        sets: list[str] = []
+        vals: list[Any] = []
+        for k, v in patch.items():
+            if k in simple:
+                sets.append(f"{k} = ?")
+                vals.append(v)
+            elif k in json_map:
+                sets.append(f"{json_map[k]} = ?")
+                vals.append(_jdump(v))
+        if not sets:
+            return self.get_story_node(node_id)
+        vals.append(node_id)
+        with self.transaction() as conn:
+            conn.execute(f"UPDATE story_nodes SET {', '.join(sets)} WHERE id = ?", vals)
+        return self.get_story_node(node_id)
+
+    def _row_story_node(self, row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d["clues"] = _jload(d.pop("clues_json", "[]"), [])
+        d["required_flags"] = _jload(d.pop("required_flags_json", "[]"), [])
+        d["unlock_flags"] = _jload(d.pop("unlock_flags_json", "[]"), [])
+        d["connected_nodes"] = _jload(d.pop("connected_nodes_json", "[]"), [])
+        d["encounter"] = _jload(d.pop("encounter_json", "{}"), {})
+        return d
+
+    # ---------- Directeur d'Histoire : Horloges de Menace ----------
+    def list_threat_clocks(self, campaign_id: str) -> list[dict[str, Any]]:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT * FROM threat_clocks WHERE campaign_id = ? ORDER BY rowid ASC",
+                (campaign_id,),
+            ).fetchall()
+            return [self._row_threat_clock(r) for r in rows]
+
+    def get_threat_clock(self, clock_id: str) -> dict[str, Any] | None:
+        with self.transaction() as conn:
+            row = conn.execute("SELECT * FROM threat_clocks WHERE id = ?", (clock_id,)).fetchone()
+            return self._row_threat_clock(row) if row else None
+
+    def get_threat_clock_by_key(self, campaign_id: str, clock_key: str) -> dict[str, Any] | None:
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM threat_clocks WHERE campaign_id = ? AND clock_key = ?",
+                (campaign_id, clock_key),
+            ).fetchone()
+            return self._row_threat_clock(row) if row else None
+
+    def upsert_threat_clock(self, campaign_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        clock_key = (data.get("clock_key") or data.get("key") or new_id("clk")).strip()
+        existing = self.get_threat_clock_by_key(campaign_id, clock_key)
+        cid = data.get("id") or (existing["id"] if existing else new_id("clock"))
+        seg_max = max(2, min(12, int(data.get("segments_max", 4))))
+        seg_cur = max(0, min(seg_max, int(data.get("segments_filled", 0))))
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO threat_clocks (
+                    id, campaign_id, clock_key, title, description, segments_filled, segments_max,
+                    status, hidden, advance_on_json, milestones_json,
+                    trigger_event, trigger_flag, stop_flag
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    clock_key=excluded.clock_key,
+                    title=excluded.title,
+                    description=excluded.description,
+                    segments_filled=excluded.segments_filled,
+                    segments_max=excluded.segments_max,
+                    status=excluded.status,
+                    hidden=excluded.hidden,
+                    advance_on_json=excluded.advance_on_json,
+                    milestones_json=excluded.milestones_json,
+                    trigger_event=excluded.trigger_event,
+                    trigger_flag=excluded.trigger_flag,
+                    stop_flag=excluded.stop_flag
+                """,
+                (
+                    cid,
+                    campaign_id,
+                    clock_key,
+                    data.get("title", clock_key),
+                    data.get("description", ""),
+                    seg_cur,
+                    seg_max,
+                    data.get("status", "active"),
+                    1 if data.get("hidden", True) else 0,
+                    _jdump(data.get("advance_on", ["failed_roll", "time_advance", "stagnation"])),
+                    _jdump(data.get("milestones", [])),
+                    data.get("trigger_event", ""),
+                    data.get("trigger_flag", ""),
+                    data.get("stop_flag", ""),
+                ),
+            )
+        return self.get_threat_clock(cid)  # type: ignore[return-value]
+
+    def update_threat_clock(self, clock_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+        simple = {
+            "title",
+            "description",
+            "segments_filled",
+            "segments_max",
+            "status",
+            "hidden",
+            "trigger_event",
+            "trigger_flag",
+            "stop_flag",
+        }
+        json_map = {"advance_on": "advance_on_json", "milestones": "milestones_json"}
+        sets: list[str] = []
+        vals: list[Any] = []
+        for k, v in patch.items():
+            if k in simple:
+                if k == "hidden":
+                    v = 1 if v else 0
+                sets.append(f"{k} = ?")
+                vals.append(v)
+            elif k in json_map:
+                sets.append(f"{json_map[k]} = ?")
+                vals.append(_jdump(v))
+        if not sets:
+            return self.get_threat_clock(clock_id)
+        vals.append(clock_id)
+        with self.transaction() as conn:
+            conn.execute(f"UPDATE threat_clocks SET {', '.join(sets)} WHERE id = ?", vals)
+        return self.get_threat_clock(clock_id)
+
+    def _row_threat_clock(self, row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d["hidden"] = bool(d.get("hidden", 1))
+        d["advance_on"] = _jload(d.pop("advance_on_json", "[]"), [])
+        d["milestones"] = _jload(d.pop("milestones_json", "[]"), [])
+        return d
+
+    # ---------- Directeur d'Histoire : Flags d'état ----------
+    def list_story_flags(self, campaign_id: str) -> list[dict[str, Any]]:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT * FROM story_flags WHERE campaign_id = ? ORDER BY created_at ASC",
+                (campaign_id,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def has_story_flag(self, campaign_id: str, flag_key: str) -> bool:
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM story_flags WHERE campaign_id = ? AND flag_key = ?",
+                (campaign_id, flag_key),
+            ).fetchone()
+            return row is not None
+
+    def set_story_flag(
+        self,
+        campaign_id: str,
+        flag_key: str,
+        label: str = "",
+        source: str = "",
+    ) -> bool:
+        """Enregistre un flag d'état. Retourne True s'il est nouveau."""
+        existed = self.has_story_flag(campaign_id, flag_key)
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO story_flags (campaign_id, flag_key, label, source, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(campaign_id, flag_key) DO UPDATE SET
+                    label = CASE WHEN excluded.label != '' THEN excluded.label ELSE story_flags.label END
+                """,
+                (campaign_id, flag_key, label, source, time.time()),
+            )
+        return not existed
+
+    def remove_story_flag(self, campaign_id: str, flag_key: str) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "DELETE FROM story_flags WHERE campaign_id = ? AND flag_key = ?",
+                (campaign_id, flag_key),
+            )
+
+    # ---------- Base de données des Voix & Archétypes Physiques (200+ voix) ----------
+    def upsert_voice_profiles(self, profiles: list[dict[str, Any]]) -> int:
+        """Insère ou met à jour en lot les profils vocaux dans `voice_catalog`."""
+        now = time.time()
+        with self.transaction() as conn:
+            for p in profiles:
+                f0_rng = p.get("f0_range") or [p.get("f0_min", 80.0), p.get("f0_max", 160.0)]
+                conn.execute(
+                    """
+                    INSERT INTO voice_catalog (
+                        id, label, gender, age_group, age_years, universes_json, species, accent,
+                        timbre, physical_archetype, archetype, tags_json, default_fx,
+                        f0_min, f0_max, f0_measured, whisper_score, instruct, ref_text,
+                        wav_path, npz_path, locked, custom, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        label=excluded.label,
+                        gender=excluded.gender,
+                        age_group=excluded.age_group,
+                        age_years=excluded.age_years,
+                        universes_json=excluded.universes_json,
+                        species=excluded.species,
+                        accent=excluded.accent,
+                        timbre=excluded.timbre,
+                        physical_archetype=excluded.physical_archetype,
+                        archetype=excluded.archetype,
+                        tags_json=excluded.tags_json,
+                        default_fx=excluded.default_fx,
+                        f0_min=excluded.f0_min,
+                        f0_max=excluded.f0_max,
+                        f0_measured=CASE WHEN excluded.f0_measured > 0 THEN excluded.f0_measured ELSE voice_catalog.f0_measured END,
+                        whisper_score=CASE WHEN excluded.whisper_score > 0 THEN excluded.whisper_score ELSE voice_catalog.whisper_score END,
+                        instruct=CASE WHEN excluded.instruct != '' THEN excluded.instruct ELSE voice_catalog.instruct END,
+                        ref_text=CASE WHEN excluded.ref_text != '' THEN excluded.ref_text ELSE voice_catalog.ref_text END,
+                        wav_path=excluded.wav_path,
+                        npz_path=excluded.npz_path,
+                        locked=excluded.locked,
+                        custom=excluded.custom,
+                        updated_at=excluded.updated_at
+                    """,
+                    (
+                        p["id"],
+                        p.get("label", p["id"]),
+                        p.get("gender", "M"),
+                        p.get("age_group", "adulte"),
+                        int(p.get("age_years", 35)),
+                        _jdump(p.get("universes") or ["universel"]),
+                        p.get("species", "humain"),
+                        p.get("accent", "francais_neutre"),
+                        p.get("timbre", ""),
+                        p.get("physical_archetype", ""),
+                        p.get("archetype", ""),
+                        _jdump(p.get("tags") or []),
+                        p.get("default_fx", "none"),
+                        float(f0_rng[0]) if len(f0_rng) >= 2 else 80.0,
+                        float(f0_rng[1]) if len(f0_rng) >= 2 else 160.0,
+                        float(p.get("f0_measured", 0.0)),
+                        float(p.get("whisper_score", 0.0)),
+                        p.get("instruct", ""),
+                        p.get("ref_text", ""),
+                        p.get("wav_path", ""),
+                        p.get("npz_path", ""),
+                        1 if p.get("locked") else 0,
+                        1 if p.get("custom") else 0,
+                        now,
+                    ),
+                )
+        return len(profiles)
+
+    def query_voice_catalog(
+        self,
+        *,
+        universe: str = "",
+        species: str = "",
+        accent: str = "",
+        gender: str = "",
+        age_group: str = "",
+        locked_only: bool = False,
+        query: str = "",
+    ) -> list[dict[str, Any]]:
+        """Filtre la base de données des voix par univers, espèce, accent, genre, âge et recherche libre."""
+        clauses: list[str] = []
+        vals: list[Any] = []
+        if gender:
+            clauses.append("gender = ?")
+            vals.append(gender.upper()[:1])
+        if species:
+            clauses.append("species = ?")
+            vals.append(species.lower())
+        if accent:
+            clauses.append("accent = ?")
+            vals.append(accent.lower())
+        if age_group:
+            clauses.append("age_group = ?")
+            vals.append(age_group.lower())
+        if locked_only:
+            clauses.append("locked = 1")
+
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        with self.transaction() as conn:
+            rows = conn.execute(f"SELECT * FROM voice_catalog {where} ORDER BY rowid ASC", vals).fetchall()
+            items = [self._row_voice_profile(r) for r in rows]
+
+        if universe:
+            u = universe.lower().strip()
+            items = [v for v in items if u in (v.get("universes") or []) or "universel" in (v.get("universes") or [])]
+        if query:
+            q = query.lower().strip()
+            items = [
+                v
+                for v in items
+                if q in v["id"].lower()
+                or q in v["label"].lower()
+                or q in v["physical_archetype"].lower()
+                or q in v["timbre"].lower()
+                or q in v["accent"].lower()
+                or q in v["species"].lower()
+                or any(q in str(t).lower() for t in (v.get("tags") or []))
+            ]
+        return items
+
+    def _row_voice_profile(self, row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d["universes"] = _jload(d.pop("universes_json", '["universel"]'), ["universel"])
+        d["tags"] = _jload(d.pop("tags_json", "[]"), [])
+        d["f0_range"] = [d["f0_min"], d["f0_max"]]
+        d["locked"] = bool(d.get("locked", 0))
+        d["custom"] = bool(d.get("custom", 0))
+        return d

@@ -23,7 +23,8 @@
 
       <div class="campaign-picker">
         <select id="campaignSelect" title="Changer de campagne"></select>
-        <button class="btn btn-gold btn-sm" id="openStudioBtn" title="Créer un nouvel univers libre">✨ Nouvel Univers</button>
+        <button class="btn btn-gold btn-sm" id="openScenarioBtn" title="Charger ou importer un vrai scénario humain (PDF / Markdown)">📚 Scénarios</button>
+        <button class="btn btn-outline btn-sm" id="openStudioBtn" title="Créer un nouvel univers libre avec l'IA">✨ Univers IA</button>
       </div>
     </div>
 
@@ -141,17 +142,35 @@
       </div>
     </section>
 
-    <!-- COLONNE DROITE : Combat, PNJ & Voix, Monde & Quêtes -->
+    <!-- COLONNE DROITE : Combat, Scénario (Directeur), PNJ & Voix, Monde -->
     <aside class="panel panel-right" data-mobile-tab="world">
       <div class="right-tabs">
         <button class="tab-btn active" data-rtab="combat" id="tabBtnCombat">⚔️ Combat</button>
-        <button class="tab-btn" data-rtab="npcs" id="tabBtnNpcs">🎭 PNJ & Voix</button>
+        <button class="tab-btn" data-rtab="director" id="tabBtnDirector">📜 Scénario</button>
+        <button class="tab-btn" data-rtab="npcs" id="tabBtnNpcs">🎭 PNJ</button>
         <button class="tab-btn" data-rtab="world" id="tabBtnWorld">🗺️ Monde</button>
       </div>
 
       <!-- Onglet Combat -->
       <div class="rtab-pane active" id="rtab-combat">
         <div id="combatPanelContent"></div>
+      </div>
+
+      <!-- Onglet Directeur d'Histoire (Nœuds, Horloges de Menace, Indices) -->
+      <div class="rtab-pane" id="rtab-director">
+        <div class="director-toolbar">
+          <span class="pj-sub" id="directorSourceBadge">Directeur d'Histoire actif</span>
+          <label class="toggle-chip" style="margin-left:0;font-size:11px;padding:3px 8px;" title="Affiche les horloges cachées, nœuds verrouillés et secrets PNJ">
+            <input type="checkbox" id="gmSpoilerToggle" />
+            <span>👁️ Vue MJ</span>
+          </label>
+        </div>
+        <div class="section-mini-title">⏳ Horloges de Menace</div>
+        <div id="directorClocksContent"></div>
+        <div class="section-mini-title" style="margin-top:14px;">🔎 Indices &amp; Faits acquis</div>
+        <div id="directorCluesContent"></div>
+        <div class="section-mini-title" style="margin-top:14px;">🕸️ Nœuds de l'Histoire</div>
+        <div id="directorNodesContent"></div>
       </div>
 
       <!-- Onglet PNJ & Voix -->
@@ -221,6 +240,57 @@
       <div class="qr-audio-note">
         <strong>Astuce son autour d'une table :</strong> par défaut, seules les enceintes du PC hôte jouent la voix du MJ (pour éviter l'écho). Vous pouvez activer/couper le son sur n'importe quel appareil via 🔊.
       </div>
+    </div>
+  </div>
+
+  <!-- Modal Bibliothèque & Import de Scénarios Humains (Anti-Slop) -->
+  <div class="modal hidden" id="scenarioModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>📚 Scénarios Humains &amp; Compilateur (PDF / Markdown)</h3>
+        <button class="btn-icon close-modal" data-close="scenarioModal">✕</button>
+      </div>
+      <p class="muted">
+        Séparez l'<strong>Auteur humain</strong> du <strong>Metteur en scène IA</strong> : chargez un module prêt à jouer ou importez n'importe quel PDF / Markdown (même en anglais → traduit en français et compilé en lieux, PNJ avec voix verrouillées, nœuds et horloges).
+      </p>
+
+      <div class="section-mini-title" style="margin-top:12px;">🏛️ Scénarios compilés prêts à jouer (1 clic)</div>
+      <div id="scenarioLibraryList" class="scenario-lib-list"></div>
+
+      <hr class="modal-sep" />
+
+      <div class="section-mini-title">🗂️ Catalogue des 50 scénarios humains téléchargés (Cyberpunk · Fantasy · Warhammer · Cthulhu · Médiéval)</div>
+      <div class="preset-chips" id="scenarioCategoryFilters" style="margin:6px 0 8px;"></div>
+      <input type="text" id="scenarioSourceSearch" placeholder="Filtrer par titre, jeu ou thème..." style="width:100%;margin-bottom:8px;" />
+      <div id="scenarioSourcesList" class="scenario-lib-list"></div>
+
+      <hr class="modal-sep" />
+
+      <div class="section-mini-title">📥 Importer un autre scénario local (.pdf, .md, .txt, .json)</div>
+      <form id="importScenarioForm" class="stack-form">
+        <label>
+          Fichier du scénario
+          <input type="file" id="scenarioFileInput" accept=".pdf,.md,.markdown,.txt,.json" required />
+        </label>
+        <div class="form-row-2">
+          <label>
+            Titre français (optionnel)
+            <input type="text" id="scenarioTitleInput" placeholder="Auto-détecté depuis le module" />
+          </label>
+          <label>
+            Genre (optionnel)
+            <input type="text" id="scenarioGenreInput" placeholder="Ex : Dark Fantasy / OSR, Horreur..." />
+          </label>
+        </div>
+        <label class="toggle-row">
+          <input type="checkbox" id="scenarioUseAiToggle" checked />
+          <span>Compiler et traduire automatiquement en français avec le LLM local (Qwen 4)</span>
+        </label>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline close-modal" data-close="scenarioModal">Fermer</button>
+          <button type="submit" class="btn btn-gold" id="submitImportScenarioBtn">📥 Compiler &amp; Lancer le scénario</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -383,14 +453,34 @@
         </label>
 
         <div class="voice-tester-box">
-          <div class="section-mini-title">🎙️ Tester les voix Qwen3-TTS sur votre RTX 5070</div>
+          <div class="section-mini-title">🎙️ Explorateur &amp; Testeur de la Base de Voix (<span id="voiceCatalogCount">...</span>)</div>
+          <div class="form-row-3">
+            <select id="voiceFilterUniverse" title="Filtrer par univers">
+              <option value="">Tous univers</option>
+            </select>
+            <select id="voiceFilterAccent" title="Filtrer par accent">
+              <option value="">Tous accents</option>
+            </select>
+            <select id="voiceFilterSpecies" title="Filtrer par espèce">
+              <option value="">Toutes espèces</option>
+            </select>
+          </div>
+          <div class="form-row-2">
+            <input type="text" id="voiceFilterQuery" placeholder="Rechercher archétype physique, timbre, rôle..." />
+            <select id="voiceFilterGender" title="Genre">
+              <option value="">M &amp; F</option>
+              <option value="M">Masculin</option>
+              <option value="F">Féminin</option>
+            </select>
+          </div>
           <div class="form-row-2">
             <select id="testVoiceSpeaker"></select>
             <select id="testVoiceFx"></select>
           </div>
-          <input type="text" id="testVoiceStyle" value="Voix grave, cinématique et expressive en français" placeholder="Direction vocale / émotion" />
+          <div class="pj-sub" id="testVoiceArchetypeInfo"></div>
+          <input type="text" id="testVoiceStyle" value="Voix naturelle et expressive en français" placeholder="Direction vocale / émotion" />
           <div class="form-row-2">
-            <input type="text" id="testVoiceText" value="La brume se lève sur Val-d'Ombre. Préparez vos armes, aventuriers !" />
+            <input type="text" id="testVoiceText" value="La brume se lève sur la cité. Choisissez bien vos alliés ce soir." />
             <button type="button" class="btn btn-outline" id="runVoiceTestBtn">🔊 Tester cette voix</button>
           </div>
         </div>

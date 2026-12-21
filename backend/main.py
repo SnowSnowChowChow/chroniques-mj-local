@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import (
     AUDIO_CACHE_DIR,
+    BASE_DIR,
     FRONTEND_DIR,
     VOICE_FX_PRESETS,
     VOICE_SPEAKERS,
@@ -39,10 +40,20 @@ from .models import (
     ManualRollRequest,
     MoveLocationRequest,
     PlayerActionRequest,
+    SetStoryFlagRequest,
     SettingsPatchRequest,
+    TickClockRequest,
     UpdateNpcVoiceRequest,
     UpdatePlayerRequest,
     VoicePreviewRequest,
+)
+from .scenario_compiler import (
+    get_source_catalog_item,
+    import_scenario_file,
+    instantiate_scenario_pack,
+    list_scenario_library,
+    list_source_catalog,
+    load_scenario_pack_by_id,
 )
 from .stt_service import stt_service
 from .tts_service import tts_service
@@ -113,7 +124,9 @@ hub = ConnectionHub()
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     seed_default_fantasy_campaign(db)
-    logger.info("Base SQLite initialisée et campagne par défaut prête.")
+    voice_bank.reload()
+    synced = voice_bank.sync_to_database(db)
+    logger.info("Base SQLite initialisée, campagne par défaut prête et %d voix référencées en BDD.", synced)
     try:
         yield
     finally:
@@ -361,7 +374,49 @@ async def upload_bank_voice(
 
     npz_path = await tts_service.extract_bank_voice(safe_id, out_wav, final_ref_text)
     voice_bank.reload()
+    voice_bank.sync_to_database(db)
     return {"voice_id": safe_id, "npz_path": str(npz_path), "ref_text": final_ref_text, "voice_bank": voice_bank.list_voices()}
+
+
+@app.get("/api/voices/catalog")
+async def get_voice_catalog(
+    universe: str = "",
+    species: str = "",
+    accent: str = "",
+    gender: str = "",
+    age_group: str = "",
+    locked_only: bool = False,
+    q: str = "",
+) -> dict[str, Any]:
+    """Interroge la base SQLite des 200+ voix référencées (archétypes physiques, accents, univers)."""
+    voice_bank.reload()
+    voice_bank.sync_to_database(db)
+    items = db.query_voice_catalog(
+        universe=universe,
+        species=species,
+        accent=accent,
+        gender=gender,
+        age_group=age_group,
+        locked_only=locked_only,
+        query=q,
+    )
+    all_items = db.query_voice_catalog()
+    locked_count = sum(1 for v in all_items if v.get("locked"))
+    accents = sorted({v["accent"] for v in all_items if v.get("accent")})
+    species_list = sorted({v["species"] for v in all_items if v.get("species")})
+    universes = sorted({u for v in all_items for u in (v.get("universes") or [])})
+    return {
+        "total": len(all_items),
+        "locked_count": locked_count,
+        "count": len(items),
+        "facets": {
+            "universes": universes,
+            "accents": accents,
+            "species": species_list,
+            "genders": ["M", "F"],
+        },
+        "voices": items,
+    }
 
 
 # ===================== CAMPAGNES & CRÉATEUR D'UNIVERS =====================
@@ -404,6 +459,139 @@ async def delete_campaign(campaign_id: str) -> dict[str, Any]:
     if not db.list_campaigns():
         seed_default_fantasy_campaign(db)
     return {"deleted": campaign_id}
+
+
+# ===================== SCÉNARIOS HUMAINS & DIRECTEUR D'HISTOIRE =====================
+
+
+@app.get("/api/scenarios/library")
+async def get_scenario_library() -> dict[str, Any]:
+    """Liste les packs de scénarios humains compilés prêts à lancer en 1 clic."""
+    return {"scenarios": list_scenario_library()}
+
+
+@app.get("/api/scenarios/sources")
+async def get_scenario_sources(category: str = "") -> dict[str, Any]:
+    """Liste les 50 scénarios PDF humains téléchargés localement (Cyberpunk, Fantasy, Warhammer, Cthulhu, Médiéval)."""
+    return list_source_catalog(category=category)
+
+
+@app.post("/api/scenarios/sources/{source_id}/compile")
+async def compile_catalog_source_scenario(source_id: str, use_ai: bool = True) -> dict[str, Any]:
+    """Compile en 1 clic l'un des 50 scénarios PDF du catalogue local (Qwen 4 → Pack FR → SQLite)."""
+    item = get_source_catalog_item(source_id)
+    if not item:
+        raise HTTPException(status_code=404, detail=f"Scénario source introuvable : {source_id}")
+    pdf_path = BASE_DIR / item["rel_path"]
+    if not pdf_path.exists():
+        raise HTTPException(status_code=404, detail="Fichier PDF manquant sur disque.")
+    try:
+        res = await import_scenario_file(
+            db,
+            engine,
+            filename=pdf_path.name,
+            raw_bytes=pdf_path.read_bytes(),
+            title_override=item.get("title", ""),
+            genre_override=item.get("category_label", ""),
+            author_override=item.get("source_site", "Auteur humain"),
+            license_override=item.get("license", ""),
+            source_url=item.get("source_url", ""),
+            use_ai=use_ai,
+            save_pack=True,
+        )
+    except Exception as exc:
+        logger.exception("Erreur compilation scénario source %s: %s", source_id, exc)
+        raise HTTPException(status_code=500, detail=f"Erreur compilation : {exc}")
+    return {
+        "pack_id": res["pack"]["pack_id"],
+        "pack_path": res["pack_path"],
+        "meta": res["meta"],
+        "state": res["snapshot"],
+    }
+
+
+@app.post("/api/scenarios/library/{pack_id}/load")
+async def load_library_scenario(pack_id: str) -> dict[str, Any]:
+    """Instancie une nouvelle campagne jouable depuis un pack de la bibliothèque locale."""
+    pack = load_scenario_pack_by_id(pack_id)
+    if not pack:
+        raise HTTPException(status_code=404, detail=f"Pack scénario introuvable : {pack_id}")
+    snap = instantiate_scenario_pack(db, engine, pack)
+    return snap
+
+
+@app.post("/api/scenarios/import")
+async def import_human_scenario(
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    genre: str = Form(""),
+    tone: str = Form(""),
+    author: str = Form(""),
+    use_ai: bool = Form(True),
+) -> dict[str, Any]:
+    """Importe et compile un vrai scénario humain (.pdf, .md, .txt ou .json) en campagne jouable."""
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Fichier scénario vide.")
+    try:
+        res = await import_scenario_file(
+            db,
+            engine,
+            filename=file.filename or "scenario.md",
+            raw_bytes=raw,
+            title_override=title,
+            genre_override=genre,
+            tone_override=tone,
+            author_override=author,
+            use_ai=use_ai,
+            save_pack=True,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Erreur importation scénario: %s", exc)
+        raise HTTPException(status_code=500, detail=f"Erreur compilation scénario : {exc}")
+    return {
+        "pack_id": res["pack"]["pack_id"],
+        "pack_path": res["pack_path"],
+        "meta": res["meta"],
+        "state": res["snapshot"],
+    }
+
+
+@app.get("/api/campaigns/{campaign_id}/director")
+async def get_campaign_director(campaign_id: str) -> dict[str, Any]:
+    if not db.get_campaign(campaign_id):
+        raise HTTPException(status_code=404, detail="Campagne introuvable")
+    return engine.director.get_director_state(campaign_id)
+
+
+@app.post("/api/campaigns/{campaign_id}/director/clocks/{clock_id}/tick")
+async def tick_campaign_clock(campaign_id: str, clock_id: str, req: TickClockRequest) -> dict[str, Any]:
+    if not db.get_campaign(campaign_id):
+        raise HTTPException(status_code=404, detail="Campagne introuvable")
+    clk, facts, events = engine.director.tick_clock(campaign_id, clock_id, delta=req.delta, reason=req.reason)
+    if not clk:
+        raise HTTPException(status_code=404, detail="Horloge introuvable ou inactive")
+    if events:
+        engine.director.finalize_turn(campaign_id, made_progress=True, in_combat=False, new_events=events)
+    snap = engine.get_snapshot(campaign_id)
+    if facts:
+        await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": [], "facts": facts})
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"clock": clk, "facts": facts, "events": events, "state": snap}
+
+
+@app.post("/api/campaigns/{campaign_id}/director/flags")
+async def set_campaign_flag(campaign_id: str, req: SetStoryFlagRequest) -> dict[str, Any]:
+    if not db.get_campaign(campaign_id):
+        raise HTTPException(status_code=404, detail="Campagne introuvable")
+    is_new, facts = engine.director.set_flag(campaign_id, req.flag_key, label=req.label, source="manual")
+    snap = engine.get_snapshot(campaign_id)
+    if facts:
+        await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": [], "facts": facts})
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"created": is_new, "facts": facts, "state": snap}
 
 
 # ===================== PERSONNAGES JOUEURS =====================
@@ -599,9 +787,14 @@ async def move_location(campaign_id: str, req: MoveLocationRequest) -> dict[str,
         raise HTTPException(status_code=404, detail="Lieu introuvable")
     db.update_campaign(campaign_id, {"current_location_id": loc["id"]})
     db.upsert_location(campaign_id, {**loc, "discovered": True})
+    d_facts, d_events = engine.director.process_turn_mechanics(campaign_id, rolls=[], moved_location=True)
+    if d_events:
+        engine.director.finalize_turn(campaign_id, made_progress=True, in_combat=False, new_events=d_events)
     snap = engine.get_snapshot(campaign_id)
+    if d_facts:
+        await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": [], "facts": d_facts})
     await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
-    return {"state": snap}
+    return {"state": snap, "facts": d_facts}
 
 
 @app.post("/api/campaigns/{campaign_id}/speak/{message_id}")

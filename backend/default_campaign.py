@@ -107,10 +107,235 @@ PLAYER_TEMPLATES: list[dict[str, Any]] = [
 ]
 
 
+def seed_default_campaign_director(db: Database, camp_id: str = "camp_val_dombre") -> None:
+    """Enrichit la campagne par défaut (même sur une base existante) avec nœuds, horloges et fiches PNJ V3."""
+    if not db.get_campaign(camp_id):
+        return
+
+    npc_enrichments = {
+        "npc_bram": {
+            "knows": "La cloche de la Tour d'Écume résonne chaque nuit depuis la disparition du bailli ; deux hommes encapuchonnés rôdaient près de la Place.",
+            "crack_condition": "Relation >= 20 ou Persuasion/Intimidation DD 13, ou mentionner le sceau du bailli.",
+        },
+        "npc_lyra": {
+            "knows": "Le Brasero d'Obsidienne sous la Tour ne peut être ouvert que par la clé du bailli et un rituel d'alignement lunaire.",
+            "crack_condition": "Prouver sa valeur (indice concret ou Persuasion DD 14) pour qu'elle révèle ses soupçons sur la taupe.",
+        },
+        "npc_kaelen": {
+            "knows": "Les créatures de cendre craignent le feu pur et l'argent gravé ; il a réparé une lanterne appartenant au bailli avant sa disparition.",
+            "crack_condition": "Offrir du minerai d'obsidienne/argent ou gagner son respect (Relation >= 25).",
+        },
+        "npc_selene": {
+            "knows": "La cendre n'est pas volcanique : c'est un résidu nécromantique issu de la crypte de la Tour d'Écume.",
+            "crack_condition": "Acheter une fiole, montrer un indice du marché, ou réussir Intuition/Persuasion DD 12.",
+        },
+        "npc_grizak": {
+            "knows": "Le sorcier de la Tour retient le chef gobelin dans la crypte et force le clan à patrouiller le bois.",
+            "crack_condition": "Épargner sa vie, le payer (15 po) ou promettre de libérer son chef (Persuasion/Intimidation DD 11).",
+        },
+    }
+    for nid, patch in npc_enrichments.items():
+        npc = db.get_npc(nid)
+        if npc and not npc.get("knows"):
+            db.update_npc(nid, patch)
+
+    if db.list_story_nodes(camp_id):
+        return
+
+    nodes = [
+        {
+            "node_key": "node_auberge_rumeurs",
+            "title": "Les Murmures du Cerf Borgne",
+            "location_id": "loc_auberge",
+            "node_type": "scene",
+            "status": "active",
+            "summary": "L'auberge est tendue : Bram cache la clé de la crypte dans sa cave et Dame Lyra cherche des agents discrets pour retrouver le bailli.",
+            "clues": [
+                {
+                    "id": "clue_cle_bram",
+                    "text": "Clé en fer noir gravée d'un œil confiée à Bram par le bailli Aldren",
+                    "flag": "has_crypt_key",
+                    "skill": "Persuasion",
+                    "dc": 13,
+                    "found": False,
+                },
+                {
+                    "id": "clue_contrat_lyra",
+                    "text": "Dame Lyra confirme que la taupe du Conseil se sert du sceau du bailli",
+                    "flag": "lyra_mandate",
+                    "skill": "Intuition",
+                    "dc": 12,
+                    "found": False,
+                },
+            ],
+            "required_flags": [],
+            "unlock_flags": ["investigation_started"],
+            "connected_nodes": ["node_marche_maison_bailli", "node_forge_armes"],
+            "gm_notes": "Ne pas livrer la clé gratuitement : Bram a peur des représailles de la milice ou du culte.",
+            "order_index": 1,
+        },
+        {
+            "node_key": "node_marche_maison_bailli",
+            "title": "La Maison Scellée du Bailli",
+            "location_id": "loc_marche",
+            "node_type": "clue",
+            "status": "available",
+            "summary": "La demeure du bailli est barrée de planches sous la brume. Sélène l'Herboriste observe la place depuis son étal.",
+            "clues": [
+                {
+                    "id": "clue_temoin_selene",
+                    "text": "Sélène a vu des hommes encapuchonnés traîner le bailli vers le Bois des Murmures à l'aube",
+                    "flag": "trail_to_woods",
+                    "skill": "Persuasion",
+                    "dc": 12,
+                    "found": False,
+                },
+                {
+                    "id": "clue_journal_bailli",
+                    "text": "Carnet brûlé mentionnant « le conseiller de Lyra négocie avec la Tour »",
+                    "flag": "traitor_suspected",
+                    "skill": "Investigation",
+                    "dc": 13,
+                    "found": False,
+                },
+            ],
+            "required_flags": [],
+            "unlock_flags": ["bailiff_house_searched"],
+            "connected_nodes": ["node_bois_embuscade"],
+            "gm_notes": "Des gardes nerveux surveillent la place ; forcer la porte sans discrétion alerte la patrouille.",
+            "order_index": 2,
+        },
+        {
+            "node_key": "node_forge_armes",
+            "title": "L'Acier Runique de Kaelen",
+            "location_id": "loc_forge",
+            "node_type": "scene",
+            "status": "available",
+            "summary": "Kaelen travaille nuit et jour à forger des lames d'argent contre les créatures de cendre.",
+            "clues": [
+                {
+                    "id": "clue_lanterne_bailli",
+                    "text": "Lanterne de fer du bailli marquée de cendre violacée — même signature que la Tour d'Écume",
+                    "flag": "spire_ash_confirmed",
+                    "skill": "Arcanes",
+                    "dc": 12,
+                    "found": False,
+                }
+            ],
+            "required_flags": [],
+            "unlock_flags": ["forge_visited"],
+            "connected_nodes": ["node_bois_embuscade"],
+            "gm_notes": "Kaelen peut enduire une arme d'huile d'argent si le groupe gagne sa confiance.",
+            "order_index": 3,
+        },
+        {
+            "node_key": "node_bois_embuscade",
+            "title": "L'Embuscade du Bois des Murmures",
+            "location_id": "loc_bois",
+            "node_type": "encounter",
+            "status": "available",
+            "summary": "Grizak et ses éclaireurs gobelins surveillent le sentier menant à la Tour sous la contrainte du sorcier.",
+            "clues": [
+                {
+                    "id": "clue_passage_grizak",
+                    "text": "Grizak connaît une brèche derrière la crypte évitant les pièges de l'entrée de la Tour",
+                    "flag": "spire_secret_entrance",
+                    "skill": "Intimidation",
+                    "dc": 11,
+                    "found": False,
+                }
+            ],
+            "required_flags": [],
+            "unlock_flags": ["spire_located"],
+            "connected_nodes": ["node_tour_brasero"],
+            "encounter": {
+                "reason": "Éclaireurs gobelins du Bois des Murmures",
+                "enemies": [
+                    {"name": "Grizak l'Oreille-Fendue", "hp_max": 12, "ac": 13, "attack_bonus": 4, "damage_dice": "1d6+2"},
+                    {"name": "Gobelin Rôdeur", "hp_max": 9, "ac": 12, "attack_bonus": 3, "damage_dice": "1d6+1"},
+                ],
+            },
+            "gm_notes": "Résolution non-violente encouragée : Grizak préfère marchander sa peau contre la libération de son chef.",
+            "order_index": 4,
+        },
+        {
+            "node_key": "node_tour_brasero",
+            "title": "La Crypte du Brasero d'Obsidienne",
+            "location_id": "loc_ruines",
+            "node_type": "climax",
+            "status": "locked",
+            "summary": "Sous la Tour d'Écume, le conseiller traître de Dame Lyra prépare le rituel pour briser le sceau du Brasero avec le sang du bailli prisonnier.",
+            "clues": [
+                {
+                    "id": "clue_sceau_brasero",
+                    "text": "La clé de Bram ou la destruction des trois braseros latéraux rompt immédiatement le rituel",
+                    "flag": "ritual_weakness_known",
+                    "skill": "Arcanes",
+                    "dc": 13,
+                    "found": False,
+                }
+            ],
+            "required_flags": ["spire_located"],
+            "unlock_flags": ["ritual_stopped", "bailiff_rescued"],
+            "connected_nodes": [],
+            "encounter": {
+                "reason": "Rituel du Brasero d'Obsidienne",
+                "enemies": [
+                    {"name": "Conseiller Vaelen (Cultiste)", "hp_max": 26, "ac": 14, "attack_bonus": 5, "damage_dice": "1d8+2"},
+                    {"name": "Sentinelle de Cendre", "hp_max": 18, "ac": 13, "attack_bonus": 4, "damage_dice": "1d6+2"},
+                ],
+            },
+            "gm_notes": "Si le groupe a `has_crypt_key` ou `spire_secret_entrance`, ils surprennent le culte avant la fin du rituel.",
+            "order_index": 5,
+        },
+    ]
+    for n in nodes:
+        db.upsert_story_node(camp_id, n)
+
+    clocks = [
+        {
+            "clock_key": "clk_rituel_brasero",
+            "title": "L'Éveil du Brasero d'Obsidienne",
+            "description": "Le rituel souterrain progresse jusqu'à minuit. S'il s'achève, le bailli périt et la brume engloutit Val-d'Ombre.",
+            "segments_filled": 0,
+            "segments_max": 6,
+            "status": "active",
+            "hidden": False,
+            "advance_on": ["time_advance", "stagnation", "failed_roll"],
+            "milestones": [
+                {"at": 2, "event": "La cloche de la Tour d'Écume sonne deux coups sourds ; la brume cendreuse s'épaissit dans les rues."},
+                {"at": 4, "event": "Une lueur violacée perce l'horizon au-dessus du Bois des Murmures : le rituel entre dans sa phase finale !"},
+            ],
+            "trigger_event": "Minuit sonne : le sceau du Brasero se fissure et des ombres de cendre déferlent sur Val-d'Ombre !",
+            "trigger_flag": "brasero_awakened",
+            "stop_flag": "ritual_stopped",
+        },
+        {
+            "clock_key": "clk_taupe_conseil",
+            "title": "La Traque de la Taupe",
+            "description": "Les agents du conseiller traître repèrent l'enquête des aventuriers et envoient des hommes de main pour les faire taire.",
+            "segments_filled": 0,
+            "segments_max": 4,
+            "status": "active",
+            "hidden": True,
+            "advance_on": ["failed_roll", "combat_round"],
+            "milestones": [
+                {"at": 2, "event": "Une silhouette encapuchonnée quitte précipitamment l'ombre d'une ruelle après vous avoir observés."},
+            ],
+            "trigger_event": "Deux tueurs à la solde du conseiller surgissent pour éliminer les témoins et reprendre la clé !",
+            "trigger_flag": "assassins_dispatched",
+            "stop_flag": "ritual_stopped",
+        },
+    ]
+    for clk in clocks:
+        db.upsert_threat_clock(camp_id, clk)
+
+
 def seed_default_fantasy_campaign(db: Database) -> dict[str, Any]:
     """Crée la campagne Fantasy 'Les Cendres de Val-d'Ombre' si aucune campagne n'existe."""
     existing = db.list_campaigns()
     if existing:
+        seed_default_campaign_director(db)
         return existing[0]
 
     camp_id = "camp_val_dombre"
@@ -359,4 +584,5 @@ def seed_default_fantasy_campaign(db: Database) -> dict[str, Any]:
         },
     )
 
+    seed_default_campaign_director(db, camp_id)
     return camp

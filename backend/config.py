@@ -12,13 +12,14 @@ DATA_DIR = BASE_DIR / "data"
 AUDIO_CACHE_DIR = DATA_DIR / "audio_cache"
 VOICES_DIR = DATA_DIR / "voices"
 MODELS_DIR = DATA_DIR / "models"
+SCENARIOS_DIR = DATA_DIR / "scenarios"
 LLAMA_CPP_DIR = DATA_DIR / "llama_cpp"
 CERTS_DIR = DATA_DIR / "certs"
 DB_PATH = DATA_DIR / "chroniques.db"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 FRONTEND_DIR = BASE_DIR / "frontend"
 
-for _d in (DATA_DIR, AUDIO_CACHE_DIR, VOICES_DIR, MODELS_DIR, CERTS_DIR):
+for _d in (DATA_DIR, AUDIO_CACHE_DIR, VOICES_DIR, MODELS_DIR, SCENARIOS_DIR, CERTS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 
@@ -123,7 +124,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "llm_model": os.environ.get("MJ_LLM_MODEL", "qwen3.5:9b"),
     "embed_model": os.environ.get("MJ_EMBED_MODEL", "embeddinggemma-2:270m"),
     "llm_temperature": 0.78,
-    "llm_num_ctx": 8192,
+    "llm_num_ctx": int(os.environ.get("MJ_LLM_NUM_CTX", "16384")),
     # TTS Multi-Voix Cinéma (GPU RTX 5070)
     # Modes: "qwen3_bank" (Banque de 18+ voix FR verrouillées .npz sur 0.6B-Base, ~2.3 Go VRAM),
     #        "qwen3_custom" (9 voix natives CustomVoice ~2.3 Go VRAM),

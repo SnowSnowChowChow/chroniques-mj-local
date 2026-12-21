@@ -20,9 +20,39 @@ from .dice import (
     roll_expression,
     stat_modifier,
 )
-from .voice_bank import voice_bank
+from .story_director import StoryDirector
+from .voice_bank import detect_universe_slug, voice_bank
 
 TIME_CYCLE = ["Aube", "Matin", "Midi", "Après-midi", "Crépuscule", "Nuit"]
+
+
+def minutes_to_time_of_day(minutes_in_day: int) -> str:
+    m = int(minutes_in_day) % 1440
+    hour = m // 60
+    if 5 <= hour < 8:
+        return "Aube"
+    if 8 <= hour < 12:
+        return "Matin"
+    if 12 <= hour < 14:
+        return "Midi"
+    if 14 <= hour < 18:
+        return "Après-midi"
+    if 18 <= hour < 21:
+        return "Crépuscule"
+    return "Nuit"
+
+
+def format_world_clock(minutes_in_day: int) -> str:
+    m = int(minutes_in_day) % 1440
+    return f"{m // 60:02d}h{m % 60:02d}"
+
+
+def format_duration_fr(minutes: int) -> str:
+    m = max(0, int(minutes))
+    if m < 60:
+        return f"{m} min"
+    h, rem = divmod(m, 60)
+    return f"{h}h{rem:02d}" if rem else f"{h} h"
 AVATAR_PALETTE = [
     "#d4a853",
     "#c96b5a",
@@ -57,6 +87,7 @@ class WorldEngine:
     def __init__(self, db: Database, rng: random.Random | None = None) -> None:
         self.db = db
         self.rng = rng or random.Random()
+        self.director = StoryDirector(db)
 
     # ---------- État complet ----------
     def get_snapshot(self, campaign_id: str) -> dict[str, Any]:
@@ -67,7 +98,11 @@ class WorldEngine:
         players = self.db.list_players(campaign_id)
         npcs = self.db.list_npcs(campaign_id)
         quests = self.db.list_quests(campaign_id)
-        messages = self.db.list_messages(campaign_id, limit=80)
+        messages = self.db.list_messages(campaign_id, limit=120)
+        director = self.director.get_director_state(campaign_id)
+
+        camp["world_minutes"] = int(camp.get("world_minutes", 1110))
+        camp["time_formatted"] = format_world_clock(camp["world_minutes"])
 
         for n in npcs:
             n["relation_label"] = relation_label(int(n.get("relation", 0)))
@@ -87,19 +122,22 @@ class WorldEngine:
             "present_npcs": present_npcs,
             "quests": quests,
             "combat": camp.get("combat") or {"active": False},
+            "director": director,
             "messages": messages,
         }
 
     # ---------- Choix de voix unique pour nouveaux PNJ ----------
     def pick_voice_for_npc(self, campaign_id: str, hint: str = "") -> tuple[str, str, str]:
-        """Choisit une voix française verrouillée (ou CustomVoice en repli) peu utilisée dans la campagne."""
+        """Choisit à la volée une voix FR verrouillée adaptée à l'univers, l'espèce, l'accent et l'archétype physique."""
         npcs = self.db.list_npcs(campaign_id)
+        camp = self.db.get_campaign(campaign_id) or {}
+        universe = detect_universe_slug(f"{camp.get('genre', '')} {camp.get('tone', '')} {camp.get('title', '')}")
         if settings.get("tts_engine", "qwen3_bank") == "qwen3_bank" and voice_bank.has_ready_bank():
             used = {voice_bank.resolve_voice_id(n.get("voice_speaker", "")) for n in npcs if n.get("voice_speaker")}
-            chosen = voice_bank.pick_voice_for_hint(hint, exclude_ids=used)
+            chosen = voice_bank.pick_voice_for_hint(hint, exclude_ids=used, universe=universe, locked_only=True)
             entry = voice_bank.get(chosen) or {}
             fx = entry.get("default_fx", "none")
-            style = entry.get("archetype") or f"Voix française verrouillée : {hint or 'personnage'}"
+            style = entry.get("physical_archetype") or entry.get("archetype") or f"Voix française verrouillée : {hint or 'personnage'}"
             return chosen, style, fx
 
         usage: dict[str, int] = {v["id"]: 0 for v in VOICE_SPEAKERS}
@@ -652,6 +690,60 @@ class WorldEngine:
         self.db.update_player(player["id"], {"inventory": inv})
         return rolls, notes
 
+    # ---------- Horloge fictionnelle en minutes (selon l'activité en jeu, pas le temps IRL) ----------
+    def advance_world_minutes(
+        self,
+        campaign_id: str,
+        elapsed_minutes: int,
+        *,
+        in_combat: bool = False,
+    ) -> tuple[int, int, list[str]]:
+        """Avance l'horloge du monde selon la durée fictionnelle de l'action.
+
+        - En combat actif : plafonné strictement à 1 min/tour (même si les joueurs réfléchissent 10 min IRL).
+        - Hors combat : borné [0, 720] min (jusqu'à 12 h d'un coup pour un long voyage ou une nuit).
+        - Retourne `(applied_minutes, clock_hour_ticks, facts)` où `clock_hour_ticks` compte les tranches
+          de 60 minutes cumulées pour faire avancer les Horloges de Menace temporelles.
+        """
+        camp = self.db.get_campaign(campaign_id)
+        if not camp:
+            return 0, 0, []
+
+        raw_m = max(0, int(elapsed_minutes or 0))
+        applied = min(1, raw_m) if in_combat else min(720, raw_m)
+        if applied <= 0:
+            return 0, 0, []
+
+        old_day = int(camp.get("day", 1))
+        old_min = int(camp.get("world_minutes", 1110))
+        old_tod = camp.get("time_of_day", minutes_to_time_of_day(old_min))
+
+        total_min = old_min + applied
+        day_delta, new_min = divmod(total_min, 1440)
+        new_day = old_day + day_delta
+        new_tod = minutes_to_time_of_day(new_min)
+
+        acc = int(camp.get("clock_time_accumulator", 0)) + applied
+        hour_ticks, rem_acc = divmod(acc, 60)
+
+        self.db.update_campaign(
+            campaign_id,
+            {
+                "day": new_day,
+                "world_minutes": new_min,
+                "time_of_day": new_tod,
+                "clock_time_accumulator": rem_acc,
+            },
+        )
+
+        facts: list[str] = []
+        # N'afficher la bannière temps que si >= 10 min ou changement de tranche/jour
+        if applied >= 10 or new_tod != old_tod or new_day != old_day:
+            facts.append(
+                f"⏳ +{format_duration_fr(applied)} en jeu → Jour {new_day}, {format_world_clock(new_min)} ({new_tod})."
+            )
+        return applied, hour_ticks, facts
+
     # ---------- Mutations d'état issues de la Phase 1 du MJ ----------
     def apply_gm_intents(
         self,
@@ -722,6 +814,7 @@ class WorldEngine:
                 self.db.update_campaign(campaign_id, {"current_location_id": found["id"]})
                 self.db.upsert_location(campaign_id, {**found, "discovered": True})
                 facts.append(f"🗺️ Le groupe se rend à : {found['name']}.")
+                facts.extend(self.director.sync_graph(campaign_id))
 
         # 5. Nouveaux lieux découverts
         for nloc in plan.get("new_locations") or []:
@@ -759,8 +852,10 @@ class WorldEngine:
                     "role": nnpc.get("role", "Inconnu"),
                     "location_id": cur_loc_id,
                     "personality": nnpc.get("personality", ""),
-                    "motivations": nnpc.get("motivations", ""),
-                    "secrets": nnpc.get("secrets", ""),
+                    "motivations": nnpc.get("motivations", nnpc.get("ce_qu_il_veut", "")),
+                    "knows": nnpc.get("knows", nnpc.get("ce_qu_il_sait", "")),
+                    "secrets": nnpc.get("secrets", nnpc.get("ce_qu_il_cache", "")),
+                    "crack_condition": nnpc.get("crack_condition", nnpc.get("condition_craquage", "")),
                     "relation": int(nnpc.get("relation", 0)),
                     "mood": nnpc.get("mood", "Neutre"),
                     "met_by_party": True,
@@ -881,18 +976,21 @@ class WorldEngine:
                 )
                 facts.append(f"📜 Nouvelle quête : {created_q['title']}.")
 
-        # 10. Horloge du monde
-        if plan.get("advance_time"):
-            cur_time = camp.get("time_of_day", "Crépuscule")
-            day = int(camp.get("day", 1))
+        # 10. Horloge du monde (temps fictionnel interprété en minutes, plafonné à 1 min/tour en combat)
+        combat_active = bool((self.db.get_campaign(campaign_id) or camp).get("combat", {}).get("active"))
+        elapsed_raw = plan.get("elapsed_minutes")
+        if elapsed_raw is not None:
             try:
-                t_idx = TIME_CYCLE.index(cur_time)
-            except ValueError:
-                t_idx = 0
-            next_idx = (t_idx + 1) % len(TIME_CYCLE)
-            if next_idx == 0:
-                day += 1
-            self.db.update_campaign(campaign_id, {"day": day, "time_of_day": TIME_CYCLE[next_idx]})
-            facts.append(f"⏳ Le temps passe : Jour {day}, {TIME_CYCLE[next_idx]}.")
+                mins = int(elapsed_raw)
+            except Exception:
+                mins = 0
+            if mins > 0:
+                _, _ticks, t_facts = self.advance_world_minutes(campaign_id, mins, in_combat=combat_active)
+                facts.extend(t_facts)
+        elif plan.get("advance_time"):
+            # Compatibilité ascendante si le LLM émet encore l'ancien booléen `advance_time: true`
+            fallback_mins = 1 if combat_active else 180
+            _, _ticks, t_facts = self.advance_world_minutes(campaign_id, fallback_mins, in_combat=combat_active)
+            facts.extend(t_facts)
 
         return rolls, facts

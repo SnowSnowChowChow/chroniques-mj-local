@@ -131,10 +131,12 @@ FORMAT STRICT (streaming vocal temps réel) :
 2. Sinon (ou si le Rapport Mécanique est fourni), narre directement avec ces balises (1 par ligne) :
    [NARRATEUR] Description sensorielle courte, fluide à l'oral (sans *astérisques* ni emojis).
    [PNJ:NomExact|émotion] Paroles UNIQUEMENT au discours direct (JAMAIS de description 3e personne dans un PNJ).
-3. RYTHME & ANTI-SLOP : 2 à 3 répliques max, 50–120 mots au total, termine par une accroche claire. Respecte strictement les jets, PV et [SECRET] des PNJ.
+3. RYTHME & ANTI-SLOP : 2 à 3 répliques max, 50–120 mots au total, termine par une accroche claire. Respecte strictement les jets, PV, le DIRECTEUR D'HISTOIRE et les secrets PNJ : ne révèle JAMAIS [CACHE] tant que [CRAQUAGE] n'est pas satisfait par l'action ou un jet réussi. Si un ⚠️ ÉVÉNEMENT OBLIGATOIRE est donné, mets-le en scène immédiatement !
    INTERDIT absolu d'écrire une réflexion, analyse ou note interne (jamais de [réflexion], [analyse], [note], <think>) : commence TOUJOURS directement par [NARRATEUR], [PNJ:...] ou [ROLL:...].
 4. En toute fin (APRÈS les répliques) :
-   [STATE] {{"move_to_location": "", "npc_updates": [], "player_updates": [], "quest_updates": [], "advance_time": false}}
+   - Mets l'id `[clue_...]` dans `clues_found` dès qu'un indice est repéré, le nom du PNJ dans `secrets_cracked` dès que son secret craque, et `[node_...]` dans `nodes_resolved` si l'étape est conclue.
+   - Estime `elapsed_minutes` (entier) selon le temps FICTIONNEL de l'action accomplie dans l'histoire (JAMAIS le temps réel de réflexion des joueurs) : combat=1, échange rapide=2-5, longue discussion/fouille=15-30, trajet à pied=60-300, repos court=60, nuit=480.
+   [STATE] {{"move_to_location": "", "npc_updates": [], "player_updates": [], "quest_updates": [], "clues_found": [], "flags_set": [], "nodes_resolved": [], "secrets_cracked": [], "clocks_tick": [], "elapsed_minutes": 3}}
    [MEMORY] 1 phrase factuelle clé (ou vide).
    [SUGGESTIONS] Action 1 | Action 2 | Action 3"""
 
@@ -147,6 +149,7 @@ FORMAT STRICT (streaming vocal temps réel) :
         player_text: str,
         facts: list[str],
         allow_roll: bool,
+        director_events: list[str] | None = None,
     ) -> str:
         """Ordonné du PLUS STABLE (début -> KV cache hit) au PLUS DYNAMIQUE (fin -> seul delta préfillé)."""
         camp = snapshot["campaign"]
@@ -157,9 +160,15 @@ FORMAT STRICT (streaming vocal temps réel) :
         # 1. Blocs quasi-stables en tête (maximise le LCP KV-cache entre deux tours dans la même scène !)
         npcs_lines = []
         for n in snapshot["present_npcs"]:
+            knows_part = f" Sait: {n['knows']}." if n.get("knows") else ""
+            if n.get("secret_revealed"):
+                secret_part = f" [SECRET DÉVOILÉ]: {n['secrets']}"
+            else:
+                crack = f" [CRAQUAGE]: {n['crack_condition']}" if n.get("crack_condition") else ""
+                secret_part = f" [CACHE]: {n['secrets']}{crack}" if n.get("secrets") else ""
             npcs_lines.append(
                 f"- {n['name']} ({n['role']}, rel {n['relation']}, {n['mood']}) : {n['personality']}. "
-                f"Veut: {n['motivations']}. [SECRET]: {n['secrets']}"
+                f"Veut: {n['motivations']}.{knows_part}{secret_part}"
             )
 
         quests_lines = [
@@ -180,7 +189,39 @@ FORMAT STRICT (streaming vocal temps réel) :
                 f"- {p['name']} ({p['race']} {p['archetype']} N.{p['level']}) PV {p['hp']}/{p['hp_max']} CA {p['ac']} Or {p['gold']}{conds} | {stats_str} | {inv_str}"
             )
 
-        # 2. Blocs dynamiques à la fin (seul ce petit suffixe change entre deux tours !)
+        # Bloc Directeur d'Histoire (quasi-stable dans une scène donnée → reste dans le préfixe KV-cache !)
+        director_block = self.engine.director.format_prompt_block(snapshot, immediate_events=None)
+        director_section = f"\n{director_block}" if director_block else ""
+
+        # 2. Mémoire Globale (Chronique glissante + RAG long terme) + Mémoire Instantanée de la scène en cours
+        recap_txt = (camp.get("campaign_recap") or "").strip()
+        recap_section = f"\nCHRONIQUE GLOBALE (RÉSUMÉ DE L'AVENTURE JUSQU'ICI) :\n{recap_txt}" if recap_txt else ""
+        mem_block = " | ".join(m["content"] for m in recalled_memories[:6]) or "Aucun."
+
+        # Mémoire instantanée complète de la scène / du combat / du dialogue en cours (jusqu'à 36 messages, zéro oubli !)
+        all_msgs = snapshot.get("messages") or []
+        cur_loc_id = loc.get("id", "")
+        scene_msgs: list[dict[str, Any]] = []
+        for m in reversed(all_msgs):
+            if len(scene_msgs) >= 36:
+                break
+            same_loc = (not cur_loc_id) or (not m.get("location_id")) or (m.get("location_id") == cur_loc_id)
+            # Toujours conserver au moins les 10 derniers messages (transition propre si on vient d'arriver)
+            if same_loc or len(scene_msgs) < 10:
+                scene_msgs.append(m)
+            else:
+                break
+        scene_msgs.reverse()
+
+        history_lines = []
+        for m in scene_msgs:
+            who = m.get("speaker_name") or m.get("role")
+            roll_tag = ""
+            if m.get("rolls"):
+                r_short = ", ".join(f"{r.get('label', 'Dé')}={r.get('total')}" for r in m["rolls"][:2])
+                roll_tag = f" [Dés: {r_short}]"
+            history_lines.append(f"{who}: {m['text'][:600]}{roll_tag}")
+
         combat = snapshot.get("combat") or {"active": False}
         combat_block = "Aucun."
         if combat.get("active"):
@@ -191,33 +232,34 @@ FORMAT STRICT (streaming vocal temps réel) :
                 c_lines.append(
                     f"  {c['name']}({c['kind']}) PV:{c['hp']}/{c['hp_max']} CA:{c['ac']} {'OK' if c.get('alive', True) else 'KO'} {marker}"
                 )
-            combat_block = f"Round {combat.get('round', 1)}: " + " ; ".join(c_lines)
-
-        mem_block = " | ".join(m["content"] for m in recalled_memories[:4]) or "Aucun."
-
-        recent_msgs = snapshot["messages"][-5:]
-        history_lines = []
-        for m in recent_msgs:
-            who = m.get("speaker_name") or m.get("role")
-            history_lines.append(f"{who}: {m['text'][:240]}")
+            recent_clog = (combat.get("log") or [])[-8:]
+            clog_txt = (" | Journal combat: " + " ; ".join(recent_clog)) if recent_clog else ""
+            combat_block = f"Round {combat.get('round', 1)}: " + " ; ".join(c_lines) + clog_txt
 
         facts_block = (
             " | ".join(facts)
             if facts
             else ("Aucun jet résolu (émets [ROLL: ...] si incertain/risqué)." if allow_roll else "Interaction fluide, commence par [NARRATEUR] ou [PNJ:].")
         )
+        events_line = (
+            f"\n⚠️ ÉVÉNEMENT OBLIGATOIRE (DIRECTEUR/HORLOGE) : {' | '.join(director_events)}"
+            if director_events
+            else ""
+        )
+        clock_str = camp.get("time_formatted") or ""
+        clock_label = f"J{camp['day']} {clock_str} ({camp['time_of_day']})" if clock_str else f"J{camp['day']} {camp['time_of_day']}"
 
-        return f"""LIEU : {loc.get('name', 'Inconnu')} (Danger {loc.get('danger_level', 1)}/5, J{camp['day']} {camp['time_of_day']}, {camp['weather']}) — {loc.get('description', '')} Sorties: {', '.join(connected_names) or 'Aucune'}.
+        return f"""LIEU : {loc.get('name', 'Inconnu')} (Danger {loc.get('danger_level', 1)}/5, {clock_label}, {camp['weather']}) — {loc.get('description', '')} Sorties: {', '.join(connected_names) or 'Aucune'}.
 PNJ PRÉSENTS :
 {chr(10).join(npcs_lines) or 'Aucun.'}
 QUÊTES :
 {chr(10).join(quests_lines) or 'Aucune.'}
 PJ :
-{chr(10).join(players_lines) or 'Aucun.'}
-COMBAT : {combat_block}
-SOUVENIRS : {mem_block}
-HISTORIQUE RÉCENT :
+{chr(10).join(players_lines) or 'Aucun.'}{director_section}{recap_section}
+SOUVENIRS LONG TERME (RAG) : {mem_block}
+MÉMOIRE INSTANTANÉE DE LA SCÈNE ({len(history_lines)} répliques) :
 {chr(10).join(history_lines) or '(Début)'}
+COMBAT : {combat_block}{events_line}
 ACTION ({actual_pname}) : "{player_text}"
 MÉCANIQUE : {facts_block}"""
 
@@ -850,9 +892,11 @@ MÉCANIQUE : {facts_block}"""
             if emit:
                 await emit(evt)
 
+        self.engine.director.sync_graph(campaign_id)
         snapshot = self.engine.get_snapshot(campaign_id)
         camp = snapshot["campaign"]
         loc_id = camp.get("current_location_id", "")
+        turn_director_events: list[str] = self.engine.director.consume_pending_events(campaign_id)
 
         player = self.db.get_player(player_id) if player_id else None
         if not player and snapshot["players"]:
@@ -896,6 +940,7 @@ MÉCANIQUE : {facts_block}"""
 
         # 3. Si action de combat explicite via bouton UI → exécution déterministe immédiate (0 ms LLM)
         if action_type in ("combat_attack", "combat_item", "combat_defend", "combat_flee") and (snapshot.get("combat") or {}).get("active"):
+            old_round = int((snapshot.get("combat") or {}).get("round", 1))
             act_map = {
                 "combat_attack": "attack",
                 "combat_item": "item",
@@ -913,6 +958,15 @@ MÉCANIQUE : {facts_block}"""
             facts.extend(c_notes)
             allow_roll = False
             snapshot = self.engine.get_snapshot(campaign_id)
+            new_round = int((snapshot.get("combat") or {}).get("round", old_round))
+            d_facts, d_events = self.engine.director.process_turn_mechanics(
+                campaign_id,
+                rolls=c_rolls,
+                combat_round_advanced=(new_round > old_round),
+            )
+            facts.extend(d_facts)
+            turn_director_events.extend(d_events)
+            snapshot = self.engine.get_snapshot(campaign_id)
             if rolls or facts:
                 await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
             await _emit({"type": "state_update", "state": snapshot})
@@ -927,6 +981,7 @@ MÉCANIQUE : {facts_block}"""
             player_text=player_text,
             facts=facts,
             allow_roll=allow_roll,
+            director_events=turn_director_events,
         )
 
         pass_res = await self._run_streamed_pass(
@@ -943,9 +998,19 @@ MÉCANIQUE : {facts_block}"""
 
         # Si le LLM a demandé un [ROLL:] / [COMBAT_START:] en ligne 1 (~0,35 s) :
         if pass_res.get("intercept_plan"):
+            old_round = int((snapshot.get("combat") or {}).get("round", 0))
             p_rolls, p_facts = self.engine.apply_gm_intents(campaign_id, actual_pid, pass_res["intercept_plan"])
             rolls.extend(p_rolls)
             facts.extend(p_facts)
+            mid_snap = self.engine.get_snapshot(campaign_id)
+            new_round = int((mid_snap.get("combat") or {}).get("round", old_round))
+            d_facts, d_events = self.engine.director.process_turn_mechanics(
+                campaign_id,
+                rolls=p_rolls,
+                combat_round_advanced=(new_round > old_round and old_round > 0),
+            )
+            facts.extend(d_facts)
+            turn_director_events.extend(d_events)
             snapshot = self.engine.get_snapshot(campaign_id)
             if rolls or facts:
                 await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
@@ -959,6 +1024,7 @@ MÉCANIQUE : {facts_block}"""
                 player_text=player_text,
                 facts=facts,
                 allow_roll=False,
+                director_events=turn_director_events,
             )
             pass_res = await self._run_streamed_pass(
                 campaign_id=campaign_id,
@@ -989,22 +1055,90 @@ MÉCANIQUE : {facts_block}"""
             saved_messages.append(fallback)
             await _emit({"type": "message", "message": fallback})
 
-        # 5. Appliquer les mises à jour d'état de fin de tour ([STATE])
+        # 5. Appliquer les mises à jour d'état de fin de tour ([STATE]) + Directeur d'Histoire + Horloge fictionnelle
         state_patch = pass_res.get("state_patch") or {}
+        end_facts: list[str] = []
+        end_rolls: list[dict[str, Any]] = []
+        end_director_events: list[str] = []
+        moved_loc = False
+        time_hour_ticks = 0
+        made_story_progress = False
+        was_in_combat = bool((snapshot.get("combat") or {}).get("active"))
+
         if state_patch:
             # Ne pas re-déclencher de skill_checks en fin de tour
             state_patch.pop("skill_checks", None)
             state_patch.pop("combat_action", None)
-            extra_rolls, extra_facts = self.engine.apply_gm_intents(campaign_id, actual_pid, state_patch)
-            if extra_rolls or extra_facts:
-                rolls.extend(extra_rolls)
-                facts.extend(extra_facts)
-                await _emit({"type": "mechanics", "rolls": extra_rolls, "facts": extra_facts})
+            old_loc_id = (self.db.get_campaign(campaign_id) or camp).get("current_location_id", "")
 
-        # 6. Enregistrer la note en mémoire RAG en tâche de fond (ne bloque pas le tour)
+            # Extraire elapsed_minutes / advance_time pour gérer horloge + ticks temporels proprement
+            raw_elapsed = state_patch.pop("elapsed_minutes", None)
+            raw_adv_flag = bool(state_patch.pop("advance_time", False))
+
+            extra_rolls, extra_facts = self.engine.apply_gm_intents(campaign_id, actual_pid, state_patch)
+            end_rolls.extend(extra_rolls)
+            end_facts.extend(extra_facts)
+
+            fresh_after_intents = self.db.get_campaign(campaign_id) or camp
+            new_loc_id = fresh_after_intents.get("current_location_id", "")
+            moved_loc = bool(new_loc_id and new_loc_id != old_loc_id)
+            in_combat_mid = bool((fresh_after_intents.get("combat") or {}).get("active"))
+
+            # Calculer le temps fictionnel écoulé (plafonné à 1 min/tour en combat actif)
+            mins_to_apply = 0
+            if raw_elapsed is not None:
+                try:
+                    mins_to_apply = max(0, int(raw_elapsed))
+                except Exception:
+                    mins_to_apply = 0
+            elif raw_adv_flag:
+                mins_to_apply = 1 if in_combat_mid else 180
+            elif moved_loc and not in_combat_mid:
+                mins_to_apply = 30
+            elif in_combat_mid:
+                mins_to_apply = 1
+
+            if mins_to_apply > 0:
+                _, time_hour_ticks, t_facts = self.engine.advance_world_minutes(
+                    campaign_id, mins_to_apply, in_combat=in_combat_mid
+                )
+                end_facts.extend(t_facts)
+
+            dir_facts, dir_events, dir_prog = self.engine.director.apply_director_intents(campaign_id, state_patch)
+            end_facts.extend(dir_facts)
+            end_director_events.extend(dir_events)
+            made_story_progress = dir_prog or moved_loc
+
+            if moved_loc or time_hour_ticks > 0:
+                t_facts, t_events = self.engine.director.process_turn_mechanics(
+                    campaign_id,
+                    rolls=[],
+                    moved_location=moved_loc,
+                    time_clock_ticks=time_hour_ticks,
+                )
+                end_facts.extend(t_facts)
+                end_director_events.extend(t_events)
+
+        fresh_camp = self.db.get_campaign(campaign_id) or camp
+        in_combat_now = bool((fresh_camp.get("combat") or {}).get("active"))
+        combat_just_ended = was_in_combat and not in_combat_now
+        stag_facts, _ = self.engine.director.finalize_turn(
+            campaign_id,
+            made_progress=(made_story_progress or bool(turn_director_events) or combat_just_ended),
+            in_combat=in_combat_now,
+            new_events=end_director_events,
+        )
+        end_facts.extend(stag_facts)
+
+        if end_rolls or end_facts:
+            rolls.extend(end_rolls)
+            facts.extend(end_facts)
+            await _emit({"type": "mechanics", "rolls": end_rolls, "facts": end_facts})
+
+        # 6. Enregistrer la note en mémoire RAG + mettre à jour la Chronique Globale glissante en tâche de fond
         memory_note = pass_res.get("memory_note") or ""
         if memory_note:
-            fresh_loc_id = self.db.get_campaign(campaign_id).get("current_location_id", loc_id)  # type: ignore[union-attr]
+            fresh_loc_id = fresh_camp.get("current_location_id", loc_id)
             asyncio.create_task(
                 self.memory.remember(
                     campaign_id=campaign_id,
@@ -1014,6 +1148,12 @@ MÉCANIQUE : {facts_block}"""
                     importance=4 if (rolls or facts) else 3,
                 )
             )
+
+        msg_count = self.db.count_messages(campaign_id)
+        last_recap_at = int(fresh_camp.get("recap_last_msg_count", 0))
+        if moved_loc or combat_just_ended or made_story_progress or (msg_count - last_recap_at >= 18):
+            if msg_count - last_recap_at >= 6:
+                asyncio.create_task(self._refresh_campaign_recap(campaign_id, msg_count))
 
         final_snapshot = self.engine.get_snapshot(campaign_id)
         timings = pass_res.get("timings") or {}
@@ -1038,3 +1178,43 @@ MÉCANIQUE : {facts_block}"""
             "state": final_snapshot,
             "timings": timings,
         }
+
+    async def _refresh_campaign_recap(self, campaign_id: str, msg_count: int) -> None:
+        """Met à jour en tâche de fond la Chronique Globale glissante (`campaign_recap`, ~180 mots max)."""
+        try:
+            camp = self.db.get_campaign(campaign_id)
+            if not camp:
+                return
+            old_recap = (camp.get("campaign_recap") or "").strip()
+            recent_msgs = self.db.list_messages(campaign_id, limit=24)
+            if not recent_msgs:
+                return
+            excerpt = "\n".join(
+                f"{m.get('speaker_name') or m.get('role')}: {m['text'][:220]}"
+                for m in recent_msgs[-18:]
+            )
+            flags = [f["label"] or f["flag_key"] for f in self.db.list_story_flags(campaign_id)]
+            prompt = f"""Mets à jour la CHRONIQUE GLOBALE de la campagne « {camp['title']} » en FRANÇAIS (factuel, 120 à 200 mots max, au passé composé).
+Conserve tous les faits majeurs (alliances, trahisons, morts, promesses, indices, lieux clés) sans détails superflus.
+
+ANCIEN RÉSUMÉ :
+{old_recap or '(Début de la campagne)'}
+
+FAITS ÉTABLIS (FLAGS) : {', '.join(flags[-12:]) or 'Aucun'}
+
+ÉVÉNEMENTS RÉCENTS :
+{excerpt}"""
+            new_recap = await llama_service.chat(
+                system_prompt="Tu es un chroniqueur JDR factuel. Retourne uniquement le résumé mis à jour en français (pas de titre ni commentaire).",
+                user_prompt=prompt,
+                temperature=0.25,
+                max_tokens=320,
+            )
+            clean = (new_recap or "").strip()[:1400]
+            if clean:
+                self.db.update_campaign(
+                    campaign_id,
+                    {"campaign_recap": clean, "recap_last_msg_count": msg_count},
+                )
+        except Exception as exc:
+            logger.debug("Mise à jour chronique glissante ignorée: %s", exc)

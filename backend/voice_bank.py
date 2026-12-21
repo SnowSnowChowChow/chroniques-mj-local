@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 
 from .config import DATA_DIR
+from .voice_catalog_200 import build_full_200_voice_catalog
 
 logger = logging.getLogger("chroniques.voice_bank")
 
@@ -324,6 +325,9 @@ FRENCH_VOICE_PRESETS: list[dict[str, Any]] = [
     },
 ]
 
+# Catalogue complet des 200 voix françaises naturelles (18 historiques + 182 archétypes physiques & accents)
+ALL_VOICE_PRESETS: list[dict[str, Any]] = build_full_200_voice_catalog(FRENCH_VOICE_PRESETS)
+
 # Correspondance automatique des anciens IDs CustomVoice (Ryan, Uncle_Fu, etc.) vers la Banque FR
 LEGACY_SPEAKER_MAP: dict[str, str] = {
     "Ryan": "narrateur_cinema",
@@ -337,23 +341,78 @@ LEGACY_SPEAKER_MAP: dict[str, str] = {
     "Sohee": "pretresse_douce",
 }
 
+_UNIVERSE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "cyberpunk": ("cyberpunk", "cyber", "néon", "neon", "corpo", "arasaka", "netrunner", "hacker", "charcudoc", "ripperdoc", "fixer", "night city", "2077", "2099", "drone", "implant", "mégapole"),
+    "cthulhu": ("cthulhu", "lovecraft", "arkham", "miskatonic", "1920", "1925", "horreur", "enquête", "enquete", "détective", "detective", "occulte", "mythe", "manoir", "innsmouth"),
+    "warhammer": ("warhammer", "vieux monde", "altdorf", "sigmar", "skaven", "répurgateur", "repurgateur", "chaos", "nuln", "kislev", "bretonnien", "tiléen", "malepierre", "grimdark"),
+    "medieval": ("médiéval", "medieval", "chevalier", "seigneur", "donjon", "taverne", "auberge", "village", "royaume", "bailli", "paysan", "forgeron"),
+    "fantasy": ("fantasy", "fantastique", "elfe", "nain", "gobelin", "orque", "dragon", "mage", "sorcier", "rune", "donjon", "halfelin", "tieffelin"),
+    "scifi": ("sci-fi", "scifi", "space", "spatial", "vaisseau", "étoile", "station", "androïde", "androide", "robot", "ia"),
+}
+
+_SPECIES_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "nain": ("nain", "naine", "dwarf", "dwarven", "barbu", "forgeron", "mineur"),
+    "elfe": ("elfe", "elf", "haut-elfe", "drow", "sylvain", "elven"),
+    "orque": ("orque", "orc", "peau-verte", "uruk"),
+    "gobelin": ("gobelin", "goblin", "lutin", "kobold", "imp", "ricalu", "snargle"),
+    "skaven": ("skaven", "homme-rat", "rat-man", "hommes-rats"),
+    "halfelin": ("halfelin", "halfling", "hobbit"),
+    "tieffelin": ("tieffelin", "tiefling", "démoniaque"),
+    "mort_vivant": ("vampire", "spectre", "fantôme", "fantome", "esprit", "nécromancien", "mort-vivant", "liche", "zombi"),
+    "monstre": ("monstre", "démon", "demon", "dragon", "troll", "ogre", "géant", "geant", "golem", "colosse"),
+    "androide": ("androïde", "androide", "robot", "ia ", "synthétique", "drone", "terminal", "ordinateur"),
+}
+
+_ACCENT_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "japonais": ("japonais", "japonaise", "tokyo", "kyoto", "arasaka", "yakuza", "samouraï", "kunoichi", "ninja", "kenji", "akira", "yuki", "haruka", "sato", "tanaka"),
+    "chinois": ("chinois", "chinoise", "shanghai", "canton", "chinatown", "triade", "wei", "mei", "chen", "lin", "vietnam", "asiatique"),
+    "coreen": ("coréen", "coreen", "coréenne", "séoul", "seoul", "ji-hoon", "min-ji", "kim", "park"),
+    "americain": ("américain", "americain", "américaine", "boston", "new york", "new-york", "chicago", "arkham", "night city", "usa", "yankee", "gangster", "privé", "fixer"),
+    "americain_sud": ("texas", "louisiane", "sudiste", "shérif", "sherif", "cowboy", "nomade", "badlands"),
+    "africain_ouest": ("africain", "africaine", "sénégal", "senegal", "dakar", "abidjan", "ivoirien", "mali", "nigeria", "nigérian", "ghana", "vaudou", "caribéen", "antillais", "amadou", "aminata", "kofi", "kwame"),
+    "africain_central": ("cameroun", "congo", "kinshasa", "gabon", "afrique centrale", "bantou"),
+    "maghrebin": ("maghrébin", "maghrebin", "maroc", "algérie", "alger", "tunisie", "égypte", "egypte", "caire", "désert", "desert", "touareg", "arabe", "tariq", "nadia", "karim"),
+    "britannique": ("anglais", "anglaise", "britannique", "londres", "lord", "lady", "oxford", "gentleman", "gouvernante"),
+    "ecossais": ("écossais", "ecossais", "highland", "glasgow", "edimbourg"),
+    "irlandais": ("irlandais", "dublin", "celtique"),
+    "italien": ("italien", "italienne", "sicilien", "mafia", "parrain", "tiléen", "tileen", "venise", "rome", "marco", "giovanni", "elena"),
+    "espagnol": ("espagnol", "espagnole", "latino", "latina", "mexicain", "hispanique", "carlos", "mateo", "carmen", "sofia"),
+    "allemand": ("allemand", "allemande", "berlin", "vienne", "nuln", "altdorf", "impérial", "hans", "klaus", "greta"),
+    "slave": ("russe", "slave", "kislev", "moscou", "pétersbourg", "ukrainien", "polonais", "vlad", "boris", "svetlana", "katia", "ivan"),
+    "nordique": ("nordique", "viking", "norvégien", "suédois", "froid", "bjorn", "freya", "astrid", "ragnar"),
+    "francais_aristocrate": ("distingué", "distingue", "distinguée", "noble", "aristocrate", "duchesse", "comte", "comtesse", "marquis", "prince", "princesse", "altier", "raffiné", "raffine", "académicien", "haut-elfe"),
+    "francais_rural": ("paysan", "fermier", "village", "rural", "bourru", "brut", "rustre", "bûcheron", "meunier", "breton", "pêcheur"),
+    "francais_parisien": ("parisien", "parisienne", "rue", "gouailleur", "bas-fonds", "voleur", "punk", "ratier"),
+    "francais_marseillais": ("marseillais", "sud", "provençal", "ensoleillé"),
+}
+
+
+def detect_universe_slug(genre_or_hint: str) -> str:
+    low = (genre_or_hint or "").lower()
+    for slug, kws in _UNIVERSE_KEYWORDS.items():
+        if any(k in low for k in kws):
+            return slug
+    return ""
+
 
 class VoiceBankManager:
-    """Charge la Banque de Voix FR verrouillées (`data/voice_bank/`) et ses empreintes `.npz` en RAM."""
+    """Charge la Banque de Voix FR verrouillées (200+ archétypes physiques en `.npz` + SQLite)."""
 
     def __init__(self, bank_dir: Path = VOICE_BANK_DIR) -> None:
         self.bank_dir = bank_dir
         self.bank_dir.mkdir(parents=True, exist_ok=True)
         self.index_path = self.bank_dir / "bank.json"
         self._entries: dict[str, dict[str, Any]] = {}
+        self._catalog: dict[str, dict[str, Any]] = {}
         self._npz_cache: dict[str, dict[str, Any]] = {}
         self.reload()
 
     def reload(self) -> None:
-        """Recharge `bank.json` et détecte aussi tout nouveau `.wav` déposé manuellement dans `data/voice_bank/`."""
+        """Recharge le catalogue des 200 voix, `bank.json` et tout `.wav`/`.npz` présent dans `data/voice_bank/`."""
         self._entries.clear()
+        self._catalog.clear()
         self._npz_cache.clear()
-        preset_map = {p["id"]: p for p in FRENCH_VOICE_PRESETS}
+        preset_map = {p["id"]: p for p in ALL_VOICE_PRESETS}
 
         saved_entries: dict[str, dict[str, Any]] = {}
         if self.index_path.exists():
@@ -366,48 +425,80 @@ class VoiceBankManager:
             except Exception as exc:
                 logger.warning("Erreur lecture bank.json: %s", exc)
 
-        # 1. Enregistrer les entrées connues de bank.json qui ont au moins un .wav ou .npz
-        for vid, entry in saved_entries.items():
+        # 1. Peupler tout le catalogue des 200 voix (qu'elles soient déjà verrouillées ou en attente)
+        for preset in ALL_VOICE_PRESETS:
+            vid = preset["id"]
+            saved = saved_entries.get(vid, {})
+            wav_p = self.bank_dir / f"{vid}.wav"
+            npz_p = self.bank_dir / f"{vid}.npz"
+            merged = {
+                "id": vid,
+                "label": saved.get("label") or preset["label"],
+                "gender": saved.get("gender") or preset["gender"],
+                "age_group": saved.get("age_group") or preset.get("age_group", "adulte"),
+                "age_years": int(saved.get("age_years") or preset.get("age_years", 35)),
+                "universes": saved.get("universes") or preset.get("universes", ["universel"]),
+                "species": saved.get("species") or preset.get("species", "humain"),
+                "accent": saved.get("accent") or preset.get("accent", "francais_neutre"),
+                "timbre": saved.get("timbre") or preset.get("timbre", ""),
+                "physical_archetype": saved.get("physical_archetype") or preset.get("physical_archetype", ""),
+                "archetype": saved.get("archetype") or preset.get("archetype", ""),
+                "tags": saved.get("tags") or preset.get("tags", []),
+                "default_fx": saved.get("default_fx") or preset.get("default_fx", "none"),
+                "f0_range": preset.get("f0_range", [80, 160]),
+                "f0_measured": float(saved.get("f0_measured", 0.0)),
+                "whisper_score": float(saved.get("whisper_score", 0.0)),
+                "instruct": preset.get("instruct", ""),
+                "ref_text": saved.get("ref_text") or preset.get("ref_text", ""),
+                "wav_path": str(wav_p) if wav_p.exists() else "",
+                "npz_path": str(npz_p) if npz_p.exists() else "",
+                "locked": npz_p.exists(),
+                "custom": False,
+            }
+            self._catalog[vid] = merged
+            if wav_p.exists() or npz_p.exists():
+                self._entries[vid] = merged
+
+        # 2. Ajouter les voix personnalisées (non présentes dans les 200 presets)
+        custom_ids = set(saved_entries.keys()) | {p.stem for p in self.bank_dir.glob("*.wav")} | {p.stem for p in self.bank_dir.glob("*.npz")}
+        for vid in sorted(custom_ids):
+            if vid in preset_map or vid.startswith("_tmp_"):
+                continue
             wav_p = self.bank_dir / f"{vid}.wav"
             npz_p = self.bank_dir / f"{vid}.npz"
             if not wav_p.exists() and not npz_p.exists():
                 continue
-            preset = preset_map.get(vid, {})
+            saved = saved_entries.get(vid, {})
             merged = {
                 "id": vid,
-                "label": entry.get("label") or preset.get("label") or f"Voix perso — {vid}",
-                "gender": entry.get("gender") or preset.get("gender") or "M",
-                "archetype": entry.get("archetype") or preset.get("archetype") or "Voix personnalisée",
-                "tags": entry.get("tags") or preset.get("tags") or [],
-                "default_fx": entry.get("default_fx") or preset.get("default_fx") or "none",
-                "ref_text": entry.get("ref_text") or preset.get("ref_text") or "",
+                "label": saved.get("label") or f"Voix perso — {vid}",
+                "gender": saved.get("gender") or "M",
+                "age_group": saved.get("age_group") or "adulte",
+                "age_years": int(saved.get("age_years") or 35),
+                "universes": saved.get("universes") or ["universel"],
+                "species": saved.get("species") or "humain",
+                "accent": saved.get("accent") or "francais_neutre",
+                "timbre": saved.get("timbre") or "personnalisé",
+                "physical_archetype": saved.get("physical_archetype") or "Échantillon vocal importé par l'utilisateur.",
+                "archetype": saved.get("archetype") or "Voix personnalisée",
+                "tags": saved.get("tags") or [],
+                "default_fx": saved.get("default_fx") or "none",
+                "f0_range": [80, 280],
+                "f0_measured": float(saved.get("f0_measured", 0.0)),
+                "whisper_score": float(saved.get("whisper_score", 0.0)),
+                "instruct": "",
+                "ref_text": saved.get("ref_text") or "",
                 "wav_path": str(wav_p) if wav_p.exists() else "",
                 "npz_path": str(npz_p) if npz_p.exists() else "",
                 "locked": npz_p.exists(),
-                "custom": vid not in preset_map,
+                "custom": True,
             }
+            self._catalog[vid] = merged
             self._entries[vid] = merged
 
-        # 2. Auto-découvrir les .wav ajoutés manuellement par l'utilisateur (ex. exportés de VoiceStudio)
-        for wav_p in sorted(self.bank_dir.glob("*.wav")):
-            vid = wav_p.stem
-            if vid in self._entries:
-                continue
-            npz_p = self.bank_dir / f"{vid}.npz"
-            preset = preset_map.get(vid, {})
-            self._entries[vid] = {
-                "id": vid,
-                "label": preset.get("label") or f"Voix perso — {vid}",
-                "gender": preset.get("gender") or "M",
-                "archetype": preset.get("archetype") or "Échantillon importé",
-                "tags": preset.get("tags") or [],
-                "default_fx": preset.get("default_fx") or "none",
-                "ref_text": preset.get("ref_text") or "",
-                "wav_path": str(wav_p),
-                "npz_path": str(npz_p) if npz_p.exists() else "",
-                "locked": npz_p.exists(),
-                "custom": vid not in preset_map,
-            }
+    def sync_to_database(self, db: Any) -> int:
+        """Synchronise l'ensemble du catalogue (200+ voix & archétypes physiques) dans la table SQLite `voice_catalog`."""
+        return db.upsert_voice_profiles(self.list_catalog())
 
     def save_index(self) -> None:
         serializable = {}
@@ -416,9 +507,18 @@ class VoiceBankManager:
                 "id": vid,
                 "label": e.get("label", vid),
                 "gender": e.get("gender", "M"),
+                "age_group": e.get("age_group", "adulte"),
+                "age_years": e.get("age_years", 35),
+                "universes": e.get("universes", ["universel"]),
+                "species": e.get("species", "humain"),
+                "accent": e.get("accent", "francais_neutre"),
+                "timbre": e.get("timbre", ""),
+                "physical_archetype": e.get("physical_archetype", ""),
                 "archetype": e.get("archetype", ""),
                 "tags": e.get("tags", []),
                 "default_fx": e.get("default_fx", "none"),
+                "f0_measured": e.get("f0_measured", 0.0),
+                "whisper_score": e.get("whisper_score", 0.0),
                 "ref_text": e.get("ref_text", ""),
             }
         self.index_path.write_text(json.dumps(serializable, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -426,13 +526,21 @@ class VoiceBankManager:
     def has_ready_bank(self) -> bool:
         return any(e.get("locked") for e in self._entries.values())
 
-    def list_voices(self) -> list[dict[str, Any]]:
-        order = {p["id"]: i for i, p in enumerate(FRENCH_VOICE_PRESETS)}
-        items = list(self._entries.values())
-        items.sort(key=lambda e: (order.get(e["id"], 999), e["id"]))
+    def list_catalog(self) -> list[dict[str, Any]]:
+        """Retourne les 200+ voix du catalogue complet (verrouillées ou non)."""
+        order = {p["id"]: i for i, p in enumerate(ALL_VOICE_PRESETS)}
+        items = list(self._catalog.values())
+        items.sort(key=lambda e: (order.get(e["id"], 9999), e["id"]))
         return items
 
-    def resolve_voice_id(self, speaker_or_id: str, hint: str = "") -> str:
+    def list_voices(self) -> list[dict[str, Any]]:
+        """Retourne les voix disponibles sur disque (.wav/.npz prêtes à parler)."""
+        order = {p["id"]: i for i, p in enumerate(ALL_VOICE_PRESETS)}
+        items = list(self._entries.values())
+        items.sort(key=lambda e: (order.get(e["id"], 9999), e["id"]))
+        return items
+
+    def resolve_voice_id(self, speaker_or_id: str, hint: str = "", universe: str = "") -> str:
         """Convertit un ID de voix banque, un ancien preset CustomVoice (`Ryan`, `Uncle_Fu`...), ou un indice textuel."""
         if not self._entries:
             return ""
@@ -442,7 +550,7 @@ class VoiceBankManager:
         if mapped and mapped in self._entries:
             return mapped
         if hint:
-            picked = self.pick_voice_for_hint(hint)
+            picked = self.pick_voice_for_hint(hint, universe=universe)
             if picked:
                 return picked
         if "narrateur_cinema" in self._entries:
@@ -453,35 +561,137 @@ class VoiceBankManager:
         vid = self.resolve_voice_id(voice_id)
         return self._entries.get(vid)
 
-    def pick_voice_for_hint(self, hint: str, exclude_ids: set[str] | None = None) -> str:
-        """Choisit la voix française la plus adaptée à un nom/rôle/personnalité de PNJ."""
-        if not self._entries:
+    def pick_voice_for_hint(
+        self,
+        hint: str,
+        exclude_ids: set[str] | None = None,
+        universe: str = "",
+        locked_only: bool = True,
+    ) -> str:
+        """Choisit à la volée la voix la plus fidèle (univers, espèce, accent, genre, âge, archétype physique)."""
+        pool = [e for e in self._entries.values() if (e.get("locked") or not locked_only)]
+        if not pool:
+            pool = list(self._entries.values())
+        if not pool:
             return ""
+
         excl = exclude_ids or set()
         low = (hint or "").lower()
+        uni = (universe or "").lower().strip() or detect_universe_slug(low)
+
+        # Détecter genre souhaité
+        want_f = any(
+            w in low
+            for w in (
+                "femme", "reine", "dame", "lady", "fille", "prêtresse", "pretresse", "sorcière", "sorciere",
+                "voleuse", "espionne", "herboriste", "marchande", "duchesse", "comtesse", "abbesse",
+                "naine", "halfeline", "tieffeline", "guerrière", "guerriere", "paladine", "servante",
+                "chasseresse", "journaliste", "fixeuse", "hackeuse", "chanteuse", "cantatrice",
+                "gouvernante", "héritière", "heritiere", "grand-mère", "adolescente", "cheffe", "patronne",
+                "enquêtrice", "enquetrice", "distinguée", "distinguee", "raffinée", "glaciale", "haute-elfe",
+                "lyra", "lyana", "vespera", "morwen", "naomi", "natasha", "sossa", "néréa", "sélène", "elara",
+            )
+        )
+        want_m = any(
+            w in low
+            for w in (
+                "homme", "roi", "seigneur", "comte", "duc", "nain ", "forgeron", "garde", "aubergiste",
+                "vieux", "vieillard", "guerrier", "capitaine", "gobelin", "orque", "orc", "bandit",
+                "brigand", "prêtre", "pretre", "moine", "chevalier", "barbare", "détective", "detective",
+                "inspecteur", "shérif", "sherif", "commissaire", "professeur", "parrain", "yakuza",
+                "skaven", "troll", "ogre", "bram", "torin", "thorin", "vex", "malcor", "inquisiteur",
+                "hollas", "vance", "kale", "snargle", "uriah", "faroch", "vrik", "silas",
+            )
+        )
+
+        # Détecter espèce, accent et tranche d'âge
+        want_species = {sp for sp, kws in _SPECIES_KEYWORDS.items() if any(k in low for k in kws)}
+        want_accents = {ac for ac, kws in _ACCENT_KEYWORDS.items() if any(k in low for k in kws)}
+        want_age = ""
+        if any(w in low for w in ("enfant", "gamin", "ado", "jeune", "apprenti", "écuyer", "servante")):
+            want_age = "jeune"
+        elif any(w in low for w in ("vieux", "vieille", "âgé", "age", "ancien", "vieillard", "grand-mère", "doyen")):
+            want_age = "age"
+
+        want_narrator = any(w in low for w in ("narrateur", "narratrice", "maître du jeu", "maitre du jeu", "mj"))
+        raw_tokens = {tok for tok in low.replace("-", " ").replace("'", " ").split() if len(tok) >= 4}
 
         best_id = ""
-        best_score = -1
-        for vid, entry in self._entries.items():
-            # Éviter d'assigner le narrateur cinéma à un PNJ lambda si d'autres choix existent
-            score = 0
-            if vid.startswith("narrat") and "narrat" not in low and "maître" not in low:
-                score -= 20
+        best_score = -9999.0
+        for entry in pool:
+            vid = entry["id"]
+            score = 0.0
+
+            is_narr = vid.startswith("narr")
+            if is_narr and not want_narrator:
+                score -= 40.0
+            elif is_narr and want_narrator:
+                score += 25.0
+
+            # Éviter de réutiliser une voix déjà attribuée dans la campagne
             if vid in excl:
-                score -= 8
+                score -= 22.0
+
+            # 1. Univers (Cyberpunk, Cthulhu, Warhammer, Fantasy, Médiéval...)
+            ent_unis = entry.get("universes") or []
+            if uni:
+                if uni in ent_unis:
+                    score += 14.0
+                elif "universel" in ent_unis:
+                    score += 4.0
+                else:
+                    score -= 6.0
+
+            # 2. Espèce (nain -> brut, elfe -> distingué, orque, gobelin, skaven, androïde...)
+            ent_sp = entry.get("species", "humain")
+            if want_species:
+                if ent_sp in want_species:
+                    score += 28.0
+                elif ent_sp != "humain":
+                    score -= 14.0
+            elif ent_sp in ("gobelin", "orque", "skaven", "monstre", "androide", "mort_vivant"):
+                # Ne pas donner une voix de monstre/skaven/IA à un PNJ humain normal !
+                score -= 18.0
+
+            # 3. Accent / origine culturelle (japonais, chinois, américain, africain, maghrébin, britannique, slave...)
+            ent_acc = entry.get("accent", "francais_neutre")
+            if want_accents:
+                if ent_acc in want_accents:
+                    score += 26.0
+                elif any(a.startswith("africain") for a in want_accents) and ent_acc.startswith("africain"):
+                    score += 20.0
+                elif any(a in ("japonais", "chinois", "coreen") for a in want_accents) and ent_acc in ("japonais", "chinois", "coreen"):
+                    score += 14.0
+            else:
+                # Sans indice d'accent précis, léger bonus cosmopolite sur Cthulhu/Cyberpunk, neutre ailleurs
+                if uni in ("cthulhu", "cyberpunk") and ent_acc != "guttural_brut":
+                    score += 2.0
+                elif ent_acc in ("francais_neutre", "francais_rural", "francais_aristocrate", "francais_parisien"):
+                    score += 3.0
+
+            # 4. Genre
+            if want_f and not want_m:
+                score += 18.0 if entry.get("gender") == "F" else -25.0
+            elif want_m and not want_f:
+                score += 18.0 if entry.get("gender") == "M" else -25.0
+
+            # 5. Âge
+            if want_age and entry.get("age_group") == want_age:
+                score += 10.0
+
+            # 6. Tags & Archétype physique / timbre
             for tag in entry.get("tags") or []:
-                if tag in low:
-                    score += 10
-            want_f = any(w in low for w in ("femme", "reine", "dame", "elfe", "fille", "prêtresse", "sorcière", "voleuse", "espionne", "herboriste", "lyra", "lyana", "vespera", "morwen"))
-            want_m = any(w in low for w in ("homme", "roi", "nain", "forgeron", "garde", "aubergiste", "vieux", "guerrier", "capitaine", "gobelin", "orque", "bandit", "bram", "torin", "thorin", "vex", "malcor", "inquisiteur"))
-            if want_f and not want_m and entry.get("gender") == "F":
-                score += 6
-            elif want_m and not want_f and entry.get("gender") == "M":
-                score += 6
+                if tag and tag in low:
+                    score += 11.0
+            phys_blob = f"{entry.get('physical_archetype', '')} {entry.get('timbre', '')} {entry.get('label', '')}".lower()
+            overlap = sum(1 for tok in raw_tokens if tok in phys_blob)
+            score += min(18.0, overlap * 3.5)
+
             if score > best_score:
                 best_score = score
                 best_id = vid
-        return best_id or next(iter(self._entries.keys()))
+
+        return best_id or pool[0]["id"]
 
     def load_voice_clone_prompt(self, voice_id: str, device: str = "cuda", dtype: Any = None) -> tuple[dict[str, Any] | None, str]:
         """Charge depuis la RAM (ou le `.npz` disque) le `voice_clone_prompt` prêt pour FasterQwen3TTS."""
