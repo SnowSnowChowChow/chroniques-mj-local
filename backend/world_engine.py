@@ -254,6 +254,32 @@ class WorldEngine:
         players = self.db.list_players(campaign_id)
         loc_id = camp.get("current_location_id", "")
 
+        known = self.db.list_npcs(campaign_id)
+        valid = []
+        for enemy in enemies or []:
+            if not isinstance(enemy, dict):
+                continue
+            name = str(enemy.get("name") or "").strip().casefold()
+            if enemy.get("npc_id"):
+                npc = next((n for n in known if n["id"] == enemy["npc_id"]), None)
+            else:
+                npc = next((n for n in known if n["name"].casefold() == name), None)
+                if not npc and len(name) >= 4:
+                    matches = [n for n in known if n["name"].casefold().startswith(name + " ")]
+                    if len(matches) == 1:
+                        npc = matches[0]
+            if npc:
+                if (not npc["is_alive"] or npc["hp"] <= 0 or npc["location_id"] != loc_id
+                        or any(e.get("npc_id") == npc["id"] for e in valid)):
+                    continue
+                enemy = {**enemy, "name": npc["name"], "npc_id": npc["id"], "voice_speaker": npc["voice_speaker"],
+                         "hp_max": npc["hp_max"], "hp": npc["hp"]}
+            elif enemy.get("npc_id"):
+                continue
+            valid.append(enemy)
+        if not valid:
+            return camp.get("combat") or {"active": False}, [], ["Aucun adversaire disponible ici."]
+        enemies = valid
         combatants: list[dict[str, Any]] = []
         rolls: list[dict[str, Any]] = []
         notes: list[str] = [f"⚔️ {reason} ! Jets d'initiative :"]
@@ -303,7 +329,7 @@ class WorldEngine:
                     "name": ename,
                     "role": e.get("role", "Ennemi"),
                     "initiative": init_roll.total,
-                    "hp": hp_max,
+                    "hp": min(hp_max, int(e.get("hp", hp_max))) if e.get("npc_id") else hp_max,
                     "hp_max": hp_max,
                     "ac": ac,
                     "attack_bonus": atk,
@@ -475,9 +501,9 @@ class WorldEngine:
                     target["hp"] = max(0, old_hp - total_dmg)
                     if target["hp"] == 0:
                         target["alive"] = False
-                        # Mettre à jour aussi la table PNJ si c'était un PNJ nommé
-                        if self.db.get_npc(target["id"]):
-                            self.db.update_npc(target["id"], {"hp": 0, "is_alive": False})
+                    npc = self.db.get_npc(target["id"])
+                    if npc and npc["campaign_id"] == campaign_id:
+                        self.db.update_npc(target["id"], {"hp": target["hp"], "is_alive": target["hp"] > 0})
 
                     crit_tag = "COUP CRITIQUE ! " if atk_roll.is_critical_success else ""
                     state_tag = " — VAINCU !" if target["hp"] == 0 else f" ({target['hp']}/{target['hp_max']} PV restants)"
@@ -742,6 +768,7 @@ class WorldEngine:
             facts.append(
                 f"⏳ +{format_duration_fr(applied)} en jeu → Jour {new_day}, {format_world_clock(new_min)} ({new_tod})."
             )
+        facts.extend(self.director.advance_exposure(campaign_id, applied))
         return applied, hour_ticks, facts
 
     # ---------- Mutations d'état issues de la Phase 1 du MJ ----------
@@ -839,6 +866,8 @@ class WorldEngine:
             if not isinstance(nnpc, dict) or not nnpc.get("name"):
                 continue
             already = next((x for x in existing_npcs if x["name"].lower() == nnpc["name"].lower()), None)
+            if already and not already["is_alive"]:
+                continue
             if already:
                 self.db.update_npc(already["id"], {"location_id": cur_loc_id, "met_by_party": True})
                 continue
@@ -877,7 +906,7 @@ class WorldEngine:
                 (n for n in existing_npcs if n["id"].lower() == hint or (hint and hint in n["name"].lower())),
                 None,
             )
-            if not target_npc:
+            if not target_npc or not target_npc["is_alive"]:
                 continue
             patch: dict[str, Any] = {"met_by_party": True}
             if "relation_delta" in rchg:
@@ -899,10 +928,10 @@ class WorldEngine:
                 continue
             pid = pchg.get("player_id") or actor_player_id
             p = self.db.get_player(pid) if pid else None
-            if not p:
+            if not p or p["campaign_id"] != campaign_id or pid != actor_player_id:
                 continue
             patch = {}
-            if pchg.get("hp_delta"):
+            if pchg.get("hp_delta") and p["hp"] > 0:
                 delta = max(-30, min(30, int(pchg["hp_delta"])))
                 new_hp = max(0, min(int(p["hp_max"]), int(p["hp"]) + delta))
                 patch["hp"] = new_hp

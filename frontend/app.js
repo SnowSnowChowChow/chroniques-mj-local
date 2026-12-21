@@ -846,7 +846,7 @@
             ? '<span class="pill warn">Cachée (MJ)</span>'
             : `<span class="pill warn">${c.segments_filled}/${c.segments_max}</span>`;
         const gmControls =
-          showAll && c.status === "active"
+          showAll && c.status === "active" && !c.advance_on?.includes("exposure")
             ? `<div style="margin-top:6px;display:flex;gap:6px;">
                  <button class="btn btn-sm btn-outline" data-tick-clock="${c.id}" data-delta="1">+1 Segment</button>
                  <button class="btn btn-sm btn-outline" data-tick-clock="${c.id}" data-delta="-1">-1</button>
@@ -935,10 +935,29 @@
                 <span class="pill ${statusCls[n.status] || ""}">${statusLabels[n.status] || n.status}</span>
               </div>
               ${gmBlock}
+              ${!IS_PLAYER_MODE && n.status === "active" && n.location_id === state.snapshot.current_location?.id
+                ? `<button class="btn btn-sm btn-outline" data-confirm-node="${escapeHtml(n.id)}">Confirmer la résolution</button>` : ""}
             </div>
           `;
         })
         .join("") || '<div class="muted">Aucun nœud d\'histoire configuré.</div>';
+    $("directorNodesContent").querySelectorAll("[data-confirm-node]").forEach(btn => {
+      btn.onclick = async () => {
+        const node = nodes.find(n => n.id === btn.dataset.confirmNode);
+        if (!confirm("Cette étape est-elle terminée dans le récit ?\n" + node.title +
+                     "\nLa validation enregistrera ses conséquences dans la partie.")) return;
+        try {
+          btn.disabled = true;
+          const result = await api(`/api/campaigns/${state.campaignId}/director/nodes/${node.id}/confirm`,
+                                   {method: "POST"});
+          state.snapshot = result.state;
+          renderAll(false);
+        } catch (err) {
+          btn.disabled = false;
+          toast(err.message);
+        }
+      };
+    });
   }
 
   function renderNpcAndVoicesPanel() {
@@ -1050,6 +1069,7 @@
                 <strong>${escapeHtml(n.name)}</strong> ${inScene ? '<span class="pill ok">Ici</span>' : ""}${secretBadge}
                 <div class="pj-sub">${escapeHtml(n.role)} · ${escapeHtml(n.mood)}</div>
               </div>
+              ${inScene ? `<button class="btn btn-sm btn-outline" data-talk="${escapeHtml(n.id)}" title="Adresser une réplique à ce PNJ">Parler</button>` : ""}
               <button class="btn-icon" data-preview-npc="${n.id}" title="Écouter la voix de ${escapeHtml(n.name)}">🔊</button>
             </div>
             <div class="rel-bar"><div class="rel-fill" style="width:${relPct}%"></div></div>
@@ -1079,6 +1099,17 @@
         `;
       })
       .join("");
+
+    $("npcListContent").querySelectorAll("[data-talk]").forEach(btn => {
+      btn.onclick = () => {
+        const npc = npcs.find(n => n.id === btn.dataset.talk);
+        const input = $("actionInput");
+        input.value = `@${npc.name} : ` + input.value.replace(/^@[^:]+:\s*/, "");
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+        toast("Dialogue avec " + npc.name + " · La réplique reste visible à la table.");
+      };
+    });
 
     $("npcListContent").querySelectorAll("[data-upload-voice]").forEach((inp) => {
       inp.onchange = async () => {

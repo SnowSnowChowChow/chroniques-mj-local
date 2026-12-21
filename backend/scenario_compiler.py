@@ -1198,6 +1198,16 @@ def instantiate_scenario_pack(
 
     # 4. Horloges de Menace
     for clk in norm["threat_clocks"]:
+        # La malédiction du module de Prescott commence après une heure dans la tour.
+        if (norm["pack_id"] == "la_fleche_aveugle_au_ciel" and clk["clock_key"] == "clk_cecite_bleu"
+                and "loc_camp_ricalu" in loc_key_to_id):
+            meta = db.get_campaign(camp_id)["director_meta"]
+            meta["exposure_clock"] = {
+                "key": clk["clock_key"], "minutes": 60,
+                "locations": [lid for key, lid in loc_key_to_id.items() if key != "loc_camp_ricalu"],
+            }
+            db.update_campaign(camp_id, {"director_meta": meta})
+            clk = {**clk, "advance_on": ["exposure"], "milestones": []}
         db.upsert_threat_clock(camp_id, clk)
 
     # 5. Quêtes

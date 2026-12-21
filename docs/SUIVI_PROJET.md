@@ -6,12 +6,13 @@
 
 ---
 
-## 1. État actuel (V3.1)
+## 1. État actuel (V3.2)
 
-**Prochain jalon proposé · terminer un scénario long sans perdre les indices ni les engagements.** Le modèle reste Qwen4-35B-A3B en UD-IQ2_XS.
+**[Reprise rapide · PNJ et 100 tours](VALIDATION_100.md)** — Qwen4 inchangé. Prochaine tâche : fiabiliser la résolution des étapes sans aide du script. Reproduire le tour 100 sur une nouvelle copie de la Flèche.
 
 | Contrôle | Résultat et limite |
 |---|---|
+| PNJ | Mémoire individuelle persistante en dialogue direct. 100 tours guidés dont 85 dialogues, cinq PNJ et deux combats. La résolution finale a nécessité une confirmation. |
 | Import | Les 323 blocs des 50 PDF restituent tout le texte extrait. Qwen4 a conservé le dénouement d’un test de sept blocs. La fidélité des 50 scénarios reste à vérifier en jeu. |
 | Continuité | 50 tours, quatre lieux, deux combats et reprise au tour 26. Les deux questions finales ont échoué initialement puis réussi après correction sur une copie de la partie. |
 | Voix et ambiance | 20 références renouvelées sur 200. Cinq ambiances testées par programme. L’écoute avec le micro ouvert reste à faire. |
@@ -77,12 +78,15 @@
 
 ## 3. Ce qu'il reste à faire (Roadmap priorisée)
 
-### Priorité 1 — Vérifier la fidélité en jeu
+### Priorité 1 — Cohérence du MJ et mémoire des PNJ
 
-1. [ ] Choisir un module long et relever dans le PDF les indices obligatoires, leurs pages et les conditions du dénouement. Comparer le pack généré à cette liste et signaler les éléments manquants.
-2. [ ] Refaire les 50 tours après correctifs. Vérifier les promesses, les objets confiés, les dettes et les informations connues de chaque PNJ avant et après reprise.
-3. [ ] Tester les déplacements en texte libre et les combats. Comparer lieu, durée, PV et inventaire racontés à l’état SQLite. Signaler toute divergence au MJ.
-4. [ ] Permettre de reprendre une compilation interrompue au dernier bloc validé et afficher sa progression.
+- [x] Isoler la mémoire des dialogues directs et vérifier la reprise après 50 tours sur 100.
+- [x] Tester un scénario humain jusqu’au choix final, avec contrôle des prérequis, de la cécité au bleu et de la confirmation manuelle.
+- [x] Ajouter des protections contre les décisions imposées, les objets inventés et le retour des PNJ morts. Ces contrôles restent partiels.
+1. [ ] Comparer narration et SQLite avant chaque validation, signaler les écarts et refaire la fin sans validation du script.
+2. [ ] Modéliser les témoins, les rumeurs et les sources des informations. Tester objets confiés, dettes, mensonges et changements de relation.
+3. [ ] Restaurer le parcours des salles numérotées et les conséquences du vœu. Valider ensuite un module long avec références aux pages.
+4. [ ] Reprendre une compilation interrompue au dernier bloc validé et afficher sa progression.
 
 ### Priorité 2 — Confort de jeu et immersion
 

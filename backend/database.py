@@ -118,6 +118,16 @@ CREATE TABLE IF NOT EXISTS npcs (
     avatar_color TEXT NOT NULL DEFAULT '#7b9acc'
 );
 
+CREATE TABLE IF NOT EXISTS npc_dialogues (
+    seq INTEGER PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    npc_id TEXT NOT NULL REFERENCES npcs(id) ON DELETE CASCADE,
+    player_name TEXT NOT NULL,
+    utterance TEXT NOT NULL,
+    reply TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dialogues ON npc_dialogues(campaign_id,npc_id,seq);
+
 CREATE TABLE IF NOT EXISTS quests (
     id TEXT PRIMARY KEY,
     campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,

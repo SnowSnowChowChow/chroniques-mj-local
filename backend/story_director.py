@@ -116,6 +116,8 @@ class StoryDirector:
             return None, []
         nodes = self.db.list_story_nodes(campaign_id)
         for node in nodes:
+            if node["status"] == "locked":
+                continue
             clues = copy.deepcopy(node.get("clues") or [])
             for idx, clue in enumerate(clues):
                 if not isinstance(clue, dict) or clue.get("found"):
@@ -127,7 +129,9 @@ class StoryDirector:
                     clues[idx]["found"] = True
                     self.db.update_story_node(node["id"], {"clues": clues})
                     facts = [f"🔎 Indice découvert ({node['title']}) : {clue.get('text', cid)}"]
-                    if clue.get("flag"):
+                    completes_finale = (node.get("node_type") == "climax"
+                                        and clue.get("flag") in node.get("unlock_flags", []))
+                    if clue.get("flag") and not completes_finale:
                         _, f_facts = self.set_flag(
                             campaign_id,
                             clue["flag"],
@@ -153,6 +157,8 @@ class StoryDirector:
             ),
             None,
         )
+        if target and target["status"] == "locked":
+            return None, []
         if not target or target["status"] == "resolved":
             return target, []
 
@@ -197,7 +203,7 @@ class StoryDirector:
             ),
             None,
         )
-        if not target or target.get("secret_revealed"):
+        if not target or not target["is_alive"] or target.get("secret_revealed"):
             return target, []
 
         updated = self.db.update_npc(target["id"], {"secret_revealed": True, "met_by_party": True})
@@ -213,12 +219,36 @@ class StoryDirector:
         return updated, facts
 
     # ---------- Horloges de Menace (Blades in the Dark) ----------
+    def advance_exposure(self, campaign_id: str, minutes: int) -> list[str]:
+        """Les horloges d'exposition suivent les minutes dans la zone, pas le nombre de tours."""
+        camp = self.db.get_campaign(campaign_id)
+        meta = camp.get("director_meta") or {}
+        rule = meta.get("exposure_clock")
+        if not rule or camp["current_location_id"] not in rule["locations"]:
+            return []
+        clock = self.db.get_threat_clock_by_key(campaign_id, rule["key"])
+        if not clock or clock["status"] != "active":
+            return []
+        total = min(rule["minutes"], rule.get("elapsed", 0) + minutes)
+        rule["elapsed"] = total
+        due = total * clock["segments_max"] // rule["minutes"] - clock["segments_filled"]
+        facts = []
+        while due > 0:
+            _, notes, events = self.tick_clock(campaign_id, clock["id"], min(4, due),
+                                               reason=f"{total} min d’exposition", exposure=True)
+            facts.extend(notes)
+            meta["pending_events"] = (meta.get("pending_events", []) + events)[-4:]
+            due -= 4
+        self.db.update_campaign(campaign_id, {"director_meta": meta})
+        return facts
+
     def tick_clock(
         self,
         campaign_id: str,
         clock_hint: str,
         delta: int = 1,
         reason: str = "",
+        *, exposure: bool = False,
     ) -> tuple[dict[str, Any] | None, list[str], list[str]]:
         """Avance (ou recule) une horloge de menace et retourne `(clock, facts, director_events)`."""
         hint = (clock_hint or "").strip().lower()
@@ -234,6 +264,8 @@ class StoryDirector:
             None,
         )
         if not target or target["status"] != "active":
+            return target, [], []
+        if "exposure" in target["advance_on"] and not exposure:
             return target, [], []
 
         d = max(-4, min(4, int(delta or 0)))
@@ -291,7 +323,8 @@ class StoryDirector:
 
     # ---------- Hooks automatiques par tour (anti-stagnation) ----------
     def _pick_active_clock_for_trigger(self, campaign_id: str, trigger: str) -> dict[str, Any] | None:
-        clocks = [c for c in self.db.list_threat_clocks(campaign_id) if c["status"] == "active"]
+        clocks = [c for c in self.db.list_threat_clocks(campaign_id)
+                  if c["status"] == "active" and "exposure" not in c["advance_on"]]
         for c in clocks:
             if trigger in (c.get("advance_on") or []):
                 return c
@@ -393,6 +426,8 @@ class StoryDirector:
                 facts.extend(s_facts)
 
         # 3. Flags d'état posés
+        reserved = {flag for node in self.db.list_story_nodes(campaign_id)
+                    for flag in node.get("unlock_flags", [])}
         for fl in plan.get("flags_set") or []:
             if isinstance(fl, dict):
                 fkey = str(fl.get("key") or fl.get("flag") or "")
@@ -400,7 +435,7 @@ class StoryDirector:
             else:
                 fkey = str(fl or "")
                 flabel = ""
-            if fkey.strip():
+            if fkey.strip() and slugify_key(fkey) not in reserved:
                 is_new, f_facts = self.set_flag(campaign_id, fkey, label=flabel, source="gm_state")
                 if is_new:
                     progress = True
@@ -540,7 +575,7 @@ class StoryDirector:
         # 1. Nœud actif de la scène courante (ou le 1er disponible)
         active = [n for n in nodes if n["status"] == "active"]
         if not active and cur_loc_id:
-            active = [n for n in nodes if n["location_id"] == cur_loc_id and n["status"] != "resolved"]
+            active = [n for n in nodes if n["location_id"] == cur_loc_id and n["status"] == "available"]
         if not active:
             active = [n for n in nodes if n["status"] == "available"][:1]
 

@@ -15,7 +15,7 @@ import httpx
 import qrcode
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .config import (
@@ -35,6 +35,7 @@ from .dice import roll_expression
 from .gm_orchestrator import GMOrchestrator
 from .llama_service import llama_service
 from .memory import MemoryManager
+from .npc_dialogue import DialogueError
 from .models import (
     CreateCampaignRequest,
     CreatePlayerRequest,
@@ -137,6 +138,11 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Chroniques — MJ IA Local", version="1.0.0", lifespan=lifespan)
+
+@app.exception_handler(DialogueError)
+async def dialogue_error(_request, exc):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -570,11 +576,32 @@ async def get_campaign_director(campaign_id: str) -> dict[str, Any]:
     return engine.director.get_director_state(campaign_id)
 
 
+@app.post("/api/campaigns/{campaign_id}/director/nodes/{node_id}/confirm")
+async def confirm_scene(campaign_id: str, node_id: str) -> dict[str, Any]:
+    node = db.get_story_node(node_id)
+    if not node or node["campaign_id"] != campaign_id:
+        raise HTTPException(404, "Étape inconnue.")
+    camp = db.get_campaign(campaign_id)
+    if hub.get_turn_lock(campaign_id).locked() or (camp.get("combat") or {}).get("active"):
+        raise HTTPException(409, "Attendez la fin du tour ou du combat.")
+    if (node["status"] != "active" or node["location_id"] != camp["current_location_id"]
+            or not all(db.has_story_flag(campaign_id, key) for key in node["required_flags"])):
+        raise HTTPException(409, "Cette étape ne peut pas être validée ici.")
+    _, facts = engine.director.resolve_node(campaign_id, node_id)
+    snap = engine.get_snapshot(campaign_id)
+    await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": [], "facts": facts})
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"facts": facts, "state": snap}
+
+
 @app.post("/api/campaigns/{campaign_id}/director/clocks/{clock_id}/tick")
 async def tick_campaign_clock(campaign_id: str, clock_id: str, req: TickClockRequest) -> dict[str, Any]:
     if not db.get_campaign(campaign_id):
         raise HTTPException(status_code=404, detail="Campagne introuvable")
-    clk, facts, events = engine.director.tick_clock(campaign_id, clock_id, delta=req.delta, reason=req.reason)
+    # Un ajustement explicite du meneur reste possible, même sur une horloge temporisée.
+    clk, facts, events = engine.director.tick_clock(
+        campaign_id, clock_id, delta=req.delta, reason=req.reason, exposure=True
+    )
     if not clk:
         raise HTTPException(status_code=404, detail="Horloge introuvable ou inactive")
     if events:
