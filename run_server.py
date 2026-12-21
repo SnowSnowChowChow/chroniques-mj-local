@@ -9,6 +9,7 @@ import uvicorn
 
 from backend.certs import ensure_tls_certificate
 from backend.config import get_lan_ip, settings
+from backend.llama_service import llama_service
 from backend.main import app
 
 logger = logging.getLogger("chroniques.launcher")
@@ -26,8 +27,8 @@ async def run_dual_servers() -> None:
     print("=" * 68)
     print(f"  Table PC (sans alerte HTTPS) : http://localhost:{http_port}")
     print(f"  Téléphones / Wi-Fi (Micro!)  : https://{lan_ip}:{https_port}/?mode=player")
-    print(f"  LLM Ollama actif             : {settings.get('llm_model')}")
-    print(f"  TTS Multi-voix GPU           : {settings.get('tts_engine')}")
+    print(f"  Cerveau LLM actif            : {llama_service.active_backend()} — {llama_service.active_model_label()}")
+    print(f"  TTS Multi-voix Streaming GPU : {settings.get('tts_engine')} (FasterQwen3TTS PCM)")
     print(f"  STT Reconnaissance vocale    : faster-whisper ({settings.get('stt_model')} sur {settings.get('stt_device')})")
     print("=" * 68)
     print("  Astuce téléphones : scannez le QR Code dans l'interface PC, puis")

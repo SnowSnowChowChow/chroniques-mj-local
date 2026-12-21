@@ -15,6 +15,10 @@
     audioQueue: [],
     audioPlaying: false,
     currentAudioEl: null,
+    pcmAudioCtx: null,
+    pcmNextTime: 0,
+    pcmActiveSources: new Set(),
+    streamCards: {},
     isRecording: false,
     mediaRecorder: null,
     recordedChunks: [],
@@ -150,11 +154,140 @@
     }
   }
 
+  function getPcmAudioCtx() {
+    if (!state.pcmAudioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) state.pcmAudioCtx = new AC();
+    }
+    if (state.pcmAudioCtx && state.pcmAudioCtx.state === "suspended") {
+      state.pcmAudioCtx.resume().catch(() => {});
+    }
+    return state.pcmAudioCtx;
+  }
+
+  function decodeBase64Pcm16(b64) {
+    const bin = atob(b64);
+    const len = bin.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+    const int16 = new Int16Array(bytes.buffer);
+    const float32 = new Float32Array(int16.length);
+    for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 32768.0;
+    return float32;
+  }
+
+  function connectFxChain(ctx, src, fx) {
+    const key = fx || "none";
+    if (key === "narrator") {
+      const eq = ctx.createBiquadFilter();
+      eq.type = "lowshelf";
+      eq.frequency.value = 130;
+      eq.gain.value = 2.5;
+      src.connect(eq);
+      eq.connect(ctx.destination);
+      return 1.0;
+    }
+    if (key === "deep") {
+      src.playbackRate.value = 0.9;
+      const eq = ctx.createBiquadFilter();
+      eq.type = "lowshelf";
+      eq.frequency.value = 110;
+      eq.gain.value = 3.5;
+      src.connect(eq);
+      eq.connect(ctx.destination);
+      return 0.9;
+    }
+    if (key === "monster") {
+      src.playbackRate.value = 0.8;
+      const eq = ctx.createBiquadFilter();
+      eq.type = "lowshelf";
+      eq.frequency.value = 95;
+      eq.gain.value = 5.0;
+      src.connect(eq);
+      eq.connect(ctx.destination);
+      return 0.8;
+    }
+    if (key === "goblin") {
+      src.playbackRate.value = 1.16;
+      src.connect(ctx.destination);
+      return 1.16;
+    }
+    if (key === "radio") {
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 450;
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 3200;
+      src.connect(hp);
+      hp.connect(lp);
+      lp.connect(ctx.destination);
+      return 1.0;
+    }
+    if (key === "ethereal") {
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 220;
+      const delay = ctx.createDelay(0.3);
+      delay.delayTime.value = 0.075;
+      const wet = ctx.createGain();
+      wet.gain.value = 0.28;
+      src.connect(hp);
+      hp.connect(ctx.destination);
+      hp.connect(delay);
+      delay.connect(wet);
+      wet.connect(ctx.destination);
+      return 1.0;
+    }
+    src.connect(ctx.destination);
+    return 1.0;
+  }
+
+  function enqueuePcmChunk(evt) {
+    if (!shouldPlayAudioHere() || !evt.pcm_b64) return;
+    const ctx = getPcmAudioCtx();
+    if (!ctx) return;
+
+    try {
+      const samples = decodeBase64Pcm16(evt.pcm_b64);
+      if (!samples.length) return;
+      const sr = evt.sr || 24000;
+      const buf = ctx.createBuffer(1, samples.length, sr);
+      buf.copyToChannel(samples, 0);
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const rate = connectFxChain(ctx, src, evt.fx);
+      const effDur = buf.duration / rate;
+
+      const now = ctx.currentTime;
+      const startAt = Math.max(now + 0.025, state.pcmNextTime || 0);
+      state.pcmNextTime = startAt + effDur;
+      state.pcmActiveSources.add(src);
+      setSpeakingIndicator(evt.speaker_name || "MJ");
+
+      src.onended = () => {
+        state.pcmActiveSources.delete(src);
+        if (state.pcmActiveSources.size === 0 && !state.audioPlaying) {
+          setSpeakingIndicator("");
+        }
+      };
+      src.start(startAt);
+    } catch (err) {
+      console.warn("Erreur lecture PCM stream:", err);
+    }
+  }
+
   function skipCurrentVoice() {
     if (state.currentAudioEl) {
       state.currentAudioEl.pause();
       state.currentAudioEl = null;
     }
+    for (const src of Array.from(state.pcmActiveSources)) {
+      try { src.stop(); } catch {}
+    }
+    state.pcmActiveSources.clear();
+    state.pcmNextTime = 0;
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     playNextVoice();
   }
@@ -218,9 +351,57 @@
           }
         }
         break;
+      case "message_stream_start":
+        if (evt.message && state.snapshot) {
+          const exists = state.snapshot.messages.some((m) => m.id === evt.message.id);
+          if (!exists) {
+            state.snapshot.messages.push(evt.message);
+            const card = appendMessageToFeed(evt.message);
+            state.streamCards[evt.message.id] = card;
+            scrollFeedToBottom();
+          }
+        }
+        break;
+      case "message_stream_delta":
+        if (evt.message_id && evt.delta) {
+          const card = state.streamCards[evt.message_id];
+          if (card) {
+            const txtEl = card.querySelector(".msg-text");
+            if (txtEl) txtEl.textContent += evt.delta;
+          }
+          if (state.snapshot) {
+            const target = state.snapshot.messages.find((m) => m.id === evt.message_id);
+            if (target) target.text = (target.text || "") + evt.delta;
+          }
+          scrollFeedToBottom();
+        }
+        break;
+      case "message_stream_end":
+        if (evt.message) {
+          const card = state.streamCards[evt.message.id];
+          if (card) {
+            const txtEl = card.querySelector(".msg-text");
+            if (txtEl) txtEl.textContent = evt.message.text || "";
+            delete state.streamCards[evt.message.id];
+          }
+          if (state.snapshot) {
+            const idx = state.snapshot.messages.findIndex((m) => m.id === evt.message.id);
+            if (idx >= 0) {
+              state.snapshot.messages[idx] = { ...state.snapshot.messages[idx], ...evt.message };
+            } else {
+              state.snapshot.messages.push(evt.message);
+              appendMessageToFeed(evt.message);
+            }
+          }
+          scrollFeedToBottom();
+        }
+        break;
       case "mechanics":
         appendMechanicsBanner(evt.rolls || [], evt.facts || []);
         scrollFeedToBottom();
+        break;
+      case "voice_pcm_chunk":
+        enqueuePcmChunk(evt);
         break;
       case "voice_ready":
         if (state.snapshot) {
@@ -231,7 +412,9 @@
             if (!target.audio_url) target.audio_url = evt.audio_url;
           }
         }
-        enqueueVoice(evt);
+        if (!evt.already_streamed) {
+          enqueueVoice(evt);
+        }
         break;
       case "gm_status":
         setGmStatus(evt.status, evt.detail);
@@ -250,6 +433,9 @@
           renderAll(false);
         }
         renderSuggestions(evt.suggested_actions || []);
+        if (evt.timings && evt.timings.t_first_audio != null) {
+          setGmStatus("idle", `Prêt (1re voix en ${evt.timings.t_first_audio}s)`);
+        }
         refreshSystemInfo();
         break;
     }
@@ -485,6 +671,7 @@
     }
 
     feed.appendChild(card);
+    return card;
   }
 
   function renderRollChip(r) {
@@ -508,6 +695,7 @@
       ${rollsHtml}
     `;
     feed.appendChild(card);
+    return card;
   }
 
   function renderSuggestions(list) {
@@ -617,8 +805,26 @@
     const fxPresets = state.system?.voice_fx_presets || {};
     const narr = camp?.narrator_voice || { speaker: "Ryan", style: "", fx: "narrator" };
 
-    const spOpts = (sel) =>
-      speakers.map((v) => `<option value="${v.id}" ${v.id === sel ? "selected" : ""}>${escapeHtml(v.label)}</option>`).join("");
+    const LEGACY_MAP = {
+      Ryan: "narrateur_cinema",
+      Uncle_Fu: "aubergiste_bourru",
+      Eric: "nain_forgeron",
+      Aiden: "jeune_eclaireur",
+      Dylan: "voleur_nerveux",
+      Serena: "dame_noble",
+      Vivian: "sorciere_mystique",
+      Ono_Anna: "aventuriere_vive",
+      Sohee: "pretresse_douce",
+    };
+    const resolveSp = (sel) => {
+      if (speakers.some((v) => v.id === sel)) return sel;
+      if (LEGACY_MAP[sel] && speakers.some((v) => v.id === LEGACY_MAP[sel])) return LEGACY_MAP[sel];
+      return speakers[0]?.id || sel;
+    };
+    const spOpts = (sel) => {
+      const active = resolveSp(sel);
+      return speakers.map((v) => `<option value="${v.id}" ${v.id === active ? "selected" : ""}>${escapeHtml(v.label)}</option>`).join("");
+    };
     const fxOpts = (sel) =>
       Object.entries(fxPresets)
         .map(([k, v]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${escapeHtml(v.label)}</option>`)
@@ -1011,18 +1217,36 @@
       state.system = info;
 
       const pOl = $("pillOllama");
-      pOl.textContent = info.ollama.online ? `LLM: ${info.settings.llm_model.split(":")[0]}` : "LLM: Hors ligne";
-      pOl.className = "pill " + (info.ollama.online ? "ok" : "err");
+      const llm = info.llm || {};
+      if (llm.backend === "llama_cpp") {
+        const shortName = (llm.active_model || "GGUF").replace(/-UD-|-it-uncensored/gi, " ").slice(0, 22);
+        pOl.textContent =
+          llm.state === "ready"
+            ? `LLM: ${shortName} ✓`
+            : llm.state === "loading"
+            ? "LLM: Chargement MoE..."
+            : `LLM: ${shortName} (prêt)`;
+        pOl.className = "pill " + (llm.state === "ready" ? "ok" : llm.state === "error" ? "err" : "warn");
+      } else {
+        pOl.textContent = info.ollama.online ? `Ollama: ${info.settings.llm_model.split(":")[0]}` : "LLM: Hors ligne";
+        pOl.className = "pill " + (info.ollama.online ? "ok" : "err");
+      }
 
       const pTts = $("pillTts");
       const ttsSt = info.tts.state;
+      const bankCount = info.tts.bank_voices_count || 0;
+      const isBank = info.settings.tts_engine === "qwen3_bank" && bankCount > 0;
       pTts.textContent =
         ttsSt === "ready"
-          ? "Voix: Qwen3 GPU ✓"
+          ? isBank
+            ? `Voix: Banque FR (${bankCount}) ✓`
+            : "Voix: Qwen3 GPU ✓"
           : ttsSt === "loading"
           ? "Voix: Chargement..."
           : ttsSt === "browser_only"
           ? "Voix: Navigateur"
+          : isBank
+          ? `Voix: Banque FR (${bankCount})`
           : "Voix: Prête (à la demande)";
       pTts.className = "pill " + (ttsSt === "ready" ? "ok" : ttsSt === "error" ? "err" : "warn");
 
@@ -1048,6 +1272,22 @@
   }
 
   function populateSettingsModal(info) {
+    if ($("setLlmBackend")) {
+      $("setLlmBackend").value = info.settings.llm_backend || "llama_cpp";
+    }
+    const ggufs = info.llm?.gguf_models || [];
+    if ($("setLlamaModel")) {
+      $("setLlamaModel").innerHTML = ggufs.length
+        ? ggufs
+            .map(
+              (g) =>
+                `<option value="${escapeHtml(g.path)}" ${
+                  g.path === (info.llm?.llama_model_path || info.settings.llama_model_path) ? "selected" : ""
+                }>${escapeHtml(g.name)} (${g.size_gb} Go)</option>`
+            )
+            .join("")
+        : `<option value="">Aucun modèle .gguf dans data/models/</option>`;
+    }
     const models = info.ollama.models?.length ? info.ollama.models : [info.settings.llm_model];
     $("setLlmModel").innerHTML = models
       .map((m) => `<option value="${escapeHtml(m)}" ${m === info.settings.llm_model ? "selected" : ""}>${escapeHtml(m)}</option>`)
@@ -1230,22 +1470,29 @@
       setGmStatus("idle", "Prêt");
     };
 
-    // Préchauffage IA
+    // Préchauffage IA (llama-server MoE + Qwen3-TTS CUDA Graphs + Whisper CPU)
     $("warmupBtn").onclick = async () => {
+      getPcmAudioCtx();
       $("warmupBtn").disabled = true;
-      setGmStatus("loading", "Chargement Whisper (CPU) et Qwen3-TTS (RTX 5070)...");
-      toast("Chargement des modèles vocaux lancé en arrière-plan (1er lancement : téléchargement ~1.5 Go).");
+      setGmStatus("loading", "Chargement Cerveau MoE + Qwen3-TTS (RTX 5070) + Whisper...");
+      toast("Préchauffage complet lancé : Cerveau MoE → Qwen3-TTS CUDA Graphs → Whisper.");
       try {
         await api("/api/system/warmup", { method: "POST" });
         const poll = setInterval(async () => {
           await refreshSystemInfo();
-          if (state.system?.tts?.state === "ready" || state.system?.tts?.state === "error") {
+          const llmDone = state.system?.llm?.backend !== "llama_cpp" || ["ready", "error"].includes(state.system?.llm?.state);
+          const ttsDone = state.system?.tts?.state === "ready" || state.system?.tts?.state === "error" || state.system?.tts?.state === "browser_only";
+          if (llmDone && ttsDone) {
             clearInterval(poll);
             $("warmupBtn").disabled = false;
-            setGmStatus("idle", "Modèles vocaux prêts !");
-            toast(state.system.tts.state === "ready" ? "✅ Qwen3-TTS & Whisper prêts !" : `⚠️ ${state.system.tts.error}`);
+            setGmStatus("idle", "Cerveau MoE & Voix prêts !");
+            toast(
+              state.system.tts.state === "ready"
+                ? `✅ ${state.system?.llm?.active_model || "LLM"} + Qwen3-TTS Streaming prêts !`
+                : `⚠️ ${state.system.tts.error || state.system.llm?.error}`
+            );
           }
-        }, 3000);
+        }, 2500);
       } catch (err) {
         $("warmupBtn").disabled = false;
         toast(err.message);
@@ -1363,6 +1610,8 @@
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            llm_backend: $("setLlmBackend")?.value,
+            llama_model_path: $("setLlamaModel")?.value,
             llm_model: $("setLlmModel").value,
             tts_engine: $("setTtsEngine").value,
             stt_model: $("setSttModel").value,
@@ -1391,6 +1640,15 @@
   // ===================== BOOT =====================
 
   async function init() {
+    // Débloquer l'AudioContext dès la 1re interaction utilisateur pour un streaming PCM sans délai
+    const unlockAudio = () => {
+      getPcmAudioCtx();
+      document.removeEventListener("pointerdown", unlockAudio);
+      document.removeEventListener("keydown", unlockAudio);
+    };
+    document.addEventListener("pointerdown", unlockAudio, { once: true });
+    document.addEventListener("keydown", unlockAudio, { once: true });
+
     bindEvents();
     await refreshSystemInfo();
     await loadCampaignsAndOpen(INITIAL_CAMPAIGN_PARAM);

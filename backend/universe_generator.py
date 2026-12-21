@@ -10,6 +10,7 @@ import httpx
 
 from .config import settings
 from .database import Database, new_id
+from .llama_service import llama_service
 from .world_engine import AVATAR_PALETTE, WorldEngine
 
 logger = logging.getLogger("chroniques.generator")
@@ -123,32 +124,14 @@ Retourne UNIQUEMENT un objet JSON valide respectant exactement cette structure :
 }}
 Génère 4 lieux et 4 PNJ variés (dont 2 dans loc_1)."""
 
-        url = f"{settings.get('ollama_url').rstrip('/')}/api/chat"
-        model = settings.get("llm_model", "gemma4:e4b-it-q4_K_M")
-        is_reasoning = any(k in model.lower() for k in ("gemma4", "qwen3", "qwen4", "deepseek-r1"))
-        payload: dict[str, Any] = {
-            "model": model,
-            "stream": False,
-            "options": {"temperature": 0.8, "num_ctx": 8192, "num_predict": 1800},
-            "messages": [
-                {"role": "system", "content": "Tu réponds uniquement en JSON valide en français, sans texte autour."},
-                {"role": "user", "content": prompt},
-            ],
-        }
-        if is_reasoning:
-            payload["think"] = False
-        else:
-            payload["format"] = "json"
         try:
-            async with httpx.AsyncClient(timeout=90.0) as client:
-                resp = await client.post(url, json=payload)
-                if resp.status_code == 400 and "think" in payload:
-                    payload.pop("think", None)
-                    payload["format"] = "json"
-                    resp = await client.post(url, json=payload)
-                if resp.status_code == 200:
-                    content = (resp.json().get("message") or {}).get("content", "")
-                    generated = _extract_json_block(content)
+            content = await llama_service.chat(
+                system_prompt="Tu réponds uniquement en JSON valide en français, sans texte autour.",
+                user_prompt=prompt,
+                temperature=0.8,
+                max_tokens=1800,
+            )
+            generated = _extract_json_block(content)
         except Exception as exc:
             logger.warning("Génération IA univers échouée, utilisation du squelette propre: %s", exc)
 

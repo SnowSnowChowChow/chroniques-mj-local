@@ -89,6 +89,9 @@ class VoicePreviewRequest(BaseModel):
 
 
 class SettingsPatchRequest(BaseModel):
+    llm_backend: str | None = None
+    llama_model_path: str | None = None
+    llama_fit_target_mb: int | None = None
     llm_model: str | None = None
     embed_model: str | None = None
     llm_temperature: float | None = None

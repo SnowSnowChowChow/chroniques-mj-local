@@ -334,14 +334,28 @@
       <form id="settingsForm" class="stack-form">
         <div class="form-row-2">
           <label>
-            Modèle MJ (Ollama)
+            Moteur Cerveau IA (LLM)
+            <select id="setLlmBackend">
+              <option value="llama_cpp">llama.cpp MoE Hybride (RTX 5070 + RAM — Ultra-rapide)</option>
+              <option value="ollama">Ollama (Local)</option>
+            </select>
+          </label>
+          <label>
+            Modèle GGUF (llama.cpp)
+            <select id="setLlamaModel"></select>
+          </label>
+        </div>
+        <div class="form-row-2">
+          <label>
+            Modèle Ollama (si mode Ollama)
             <select id="setLlmModel"></select>
           </label>
           <label>
             Moteur Voix Multi-PNJ (TTS)
             <select id="setTtsEngine">
-              <option value="qwen3_custom">Qwen3-TTS 0.6B CustomVoice (GPU ~2.8 Go, 9 voix + émotions)</option>
-              <option value="qwen3_clone">Qwen3-TTS 0.6B Clonage Vocal (GPU, samples .wav par PNJ)</option>
+              <option value="qwen3_bank">Banque de Voix FR Verrouillées (18 voix FR .npz, 0.6B-Base ~2.3 Go)</option>
+              <option value="qwen3_custom">Qwen3-TTS 0.6B CustomVoice (9 voix presets, ~2.3 Go)</option>
+              <option value="qwen3_clone">Qwen3-TTS 0.6B Clonage par PNJ (samples .wav individuels)</option>
               <option value="browser">Voix navigateur secours (0 Go VRAM)</option>
             </select>
           </label>

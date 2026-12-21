@@ -49,8 +49,12 @@ class MemoryManager:
         url = f"{settings.get('ollama_url').rstrip('/')}/api/embed"
         model = settings.get("embed_model", "embeddinggemma-2:270m")
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.post(url, json={"model": model, "input": text})
+            async with httpx.AsyncClient(timeout=1.8) as client:
+                # num_gpu=0 garde 100% de la VRAM libre pour Qwen4 + FasterQwen3TTS (Ryzen 9800X3D = ~15ms)
+                resp = await client.post(
+                    url,
+                    json={"model": model, "input": text, "options": {"num_gpu": 0}},
+                )
                 if resp.status_code == 200:
                     data = resp.json()
                     embs = data.get("embeddings")
@@ -95,6 +99,20 @@ class MemoryManager:
         rows = self.db.list_memories(campaign_id)
         if not rows:
             return []
+
+        # Fast-path : s'il y a peu de souvenirs, inutile d'attendre un appel d'embedding réseau
+        if len(rows) <= top_k:
+            return [
+                {
+                    "id": r["id"],
+                    "kind": r["kind"],
+                    "entity_id": r["entity_id"],
+                    "content": r["content"],
+                    "importance": r["importance"],
+                    "score": 1.0,
+                }
+                for r in rows
+            ]
 
         q_vec_list = await self._embed(query)
         q_vec = None

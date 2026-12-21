@@ -11,13 +11,73 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 AUDIO_CACHE_DIR = DATA_DIR / "audio_cache"
 VOICES_DIR = DATA_DIR / "voices"
+MODELS_DIR = DATA_DIR / "models"
+LLAMA_CPP_DIR = DATA_DIR / "llama_cpp"
 CERTS_DIR = DATA_DIR / "certs"
 DB_PATH = DATA_DIR / "chroniques.db"
 SETTINGS_PATH = DATA_DIR / "settings.json"
 FRONTEND_DIR = BASE_DIR / "frontend"
 
-for _d in (DATA_DIR, AUDIO_CACHE_DIR, VOICES_DIR, CERTS_DIR):
+for _d in (DATA_DIR, AUDIO_CACHE_DIR, VOICES_DIR, MODELS_DIR, CERTS_DIR):
     _d.mkdir(parents=True, exist_ok=True)
+
+
+def discover_gguf_models() -> list[dict[str, Any]]:
+    """Découvre les fichiers GGUF exécutables dans data/models/ (fusionne les shards 00001-of-0000N)."""
+    found: list[dict[str, Any]] = []
+    if not MODELS_DIR.exists():
+        return found
+    for p in sorted(MODELS_DIR.rglob("*.gguf")):
+        name_low = p.name.lower()
+        # Ignorer les shards secondaires, mmproj vision, tables ngram isolées et LoRAs
+        if any(skip in name_low for skip in ("mmproj", "lora", "-ngram-")):
+            continue
+        if "-of-" in name_low and "-00001-of-" not in name_low:
+            continue
+        # Calculer taille totale si modèle multi-shards
+        total_bytes = p.stat().st_size
+        if "-00001-of-" in p.name:
+            prefix = p.name.split("-00001-of-")[0]
+            total_bytes = sum(s.stat().st_size for s in p.parent.glob(f"{prefix}-*-of-*.gguf"))
+        rel = str(p.relative_to(MODELS_DIR)).replace("\\", "/")
+        label = p.stem.replace("-00001-of-00002", "").replace("-00001-of-00003", "")
+        found.append(
+            {
+                "path": str(p),
+                "relative_path": rel,
+                "name": label,
+                "size_gb": round(total_bytes / (1024**3), 2),
+            }
+        )
+    # Prioriser Qwen4 puis Gemma4 en tête de liste
+    def _rank(item: dict[str, Any]) -> tuple[int, str]:
+        n = item["name"].lower()
+        if "qwen4" in n:
+            return (0, n)
+        if "gemma-4" in n or "gemma4" in n:
+            return (1, n)
+        return (2, n)
+
+    found.sort(key=_rank)
+    return found
+
+
+def _default_gguf_path() -> str:
+    env_p = os.environ.get("MJ_LLAMA_MODEL", "").strip()
+    if env_p:
+        return env_p
+    models = discover_gguf_models()
+    return models[0]["path"] if models else ""
+
+
+def _default_llm_backend() -> str:
+    env_b = os.environ.get("MJ_LLM_BACKEND", "").strip().lower()
+    if env_b in ("llama_cpp", "ollama"):
+        return env_b
+    exe = LLAMA_CPP_DIR / "llama-server.exe"
+    if exe.exists() and _default_gguf_path():
+        return "llama_cpp"
+    return "ollama"
 
 
 def get_lan_ip() -> str:
@@ -41,22 +101,40 @@ def get_lan_ip() -> str:
     return "127.0.0.1"
 
 
+def _default_tts_engine() -> str:
+    env_t = os.environ.get("MJ_TTS_ENGINE", "").strip().lower()
+    if env_t:
+        return env_t
+    bank_dir = DATA_DIR / "voice_bank"
+    if bank_dir.exists() and any(bank_dir.glob("*.npz")):
+        return "qwen3_bank"
+    return "qwen3_custom"
+
+
 DEFAULT_SETTINGS: dict[str, Any] = {
+    # Moteur LLM : "llama_cpp" (MoE hybride GPU+RAM ultra-rapide) ou "ollama"
+    "llm_backend": _default_llm_backend(),
+    "llama_model_path": _default_gguf_path(),
+    "llama_server_port": int(os.environ.get("MJ_LLAMA_PORT", "8089")),
+    "llama_fit_target_mb": int(os.environ.get("MJ_LLAMA_FIT_TARGET_MB", "4200")),
+    "llama_threads": int(os.environ.get("MJ_LLAMA_THREADS", "8")),
     # Ollama LLM & Embeddings
     "ollama_url": os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434"),
     "llm_model": os.environ.get("MJ_LLM_MODEL", "qwen3.5:9b"),
     "embed_model": os.environ.get("MJ_EMBED_MODEL", "embeddinggemma-2:270m"),
     "llm_temperature": 0.78,
-    "llm_num_ctx": 4096,
+    "llm_num_ctx": 8192,
     # TTS Multi-Voix Cinéma (GPU RTX 5070)
-    # Modes: "qwen3_custom" (9 voix FR expressives GPU ~2.8 Go),
-    #        "qwen3_clone" (clonage 0.6B-Base avec samples .wav),
+    # Modes: "qwen3_bank" (Banque de 18+ voix FR verrouillées .npz sur 0.6B-Base, ~2.3 Go VRAM),
+    #        "qwen3_custom" (9 voix natives CustomVoice ~2.3 Go VRAM),
+    #        "qwen3_clone" (clonage 0.6B-Base avec samples .wav par PNJ),
     #        "browser" (Web Speech API secours, 0 Go VRAM)
-    "tts_engine": os.environ.get("MJ_TTS_ENGINE", "qwen3_custom"),
+    "tts_engine": _default_tts_engine(),
     "tts_model_custom": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
     "tts_model_clone": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
     "tts_device": "cuda:0",
     "tts_enabled": True,
+    "tts_stream_chunk_tokens": int(os.environ.get("MJ_TTS_STREAM_CHUNK", "10")),
     # STT Reconnaissance vocale (CPU Ryzen 9800X3D -> 0 Go VRAM)
     "stt_model": os.environ.get("MJ_STT_MODEL", "small"),
     "stt_device": "cpu",

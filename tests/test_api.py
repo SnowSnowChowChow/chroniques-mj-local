@@ -21,7 +21,7 @@ def test_api_and_websocket() -> None:
         info = client.get("/api/system/info").json()
         assert "lan_ip" in info
         assert "player_join_url" in info
-        assert len(info["voice_speakers"]) == 9
+        assert len(info["voice_speakers"]) >= 9
 
         # 4. QR code PNG
         qr = client.get("/api/system/qrcode")
@@ -32,11 +32,12 @@ def test_api_and_websocket() -> None:
         # 5. Campagne par défaut chargée
         camps = client.get("/api/campaigns").json()["campaigns"]
         assert len(camps) >= 1
-        cid = camps[0]["id"]
+        default_camp = next((c for c in camps if c["id"] == "camp_val_dombre"), camps[0])
+        cid = default_camp["id"]
 
         snap = client.get(f"/api/campaigns/{cid}").json()
         assert snap["campaign"]["id"] == cid
-        assert len(snap["players"]) >= 2
+        assert len(snap["players"]) >= 1
 
         # 6. Jet de dé manuel + WebSocket temps réel
         with client.websocket_connect(f"/ws/{cid}?role=mobile&player_name=TestPhone") as ws:

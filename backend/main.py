@@ -31,6 +31,7 @@ from .database import Database, new_id
 from .default_campaign import PLAYER_TEMPLATES, seed_default_fantasy_campaign
 from .dice import roll_expression
 from .gm_orchestrator import GMOrchestrator
+from .llama_service import llama_service
 from .memory import MemoryManager
 from .models import (
     CreateCampaignRequest,
@@ -46,6 +47,7 @@ from .models import (
 from .stt_service import stt_service
 from .tts_service import tts_service
 from .universe_generator import generate_custom_campaign
+from .voice_bank import VOICE_BANK_DIR, voice_bank
 from .world_engine import AVATAR_PALETTE, WorldEngine
 
 logging.basicConfig(
@@ -112,7 +114,10 @@ hub = ConnectionHub()
 async def lifespan(_app: FastAPI):
     seed_default_fantasy_campaign(db)
     logger.info("Base SQLite initialisée et campagne par défaut prête.")
-    yield
+    try:
+        yield
+    finally:
+        await llama_service.stop()
 
 
 app = FastAPI(title="Chroniques — MJ IA Local", version="1.0.0", lifespan=lifespan)
@@ -180,17 +185,23 @@ async def get_system_info() -> dict[str, Any]:
     https_port = settings.get("https_port", 8443)
     http_port = settings.get("http_port", 8000)
     ollama_info = await _check_ollama()
+    voice_bank.reload()
+    bank_list = voice_bank.list_voices()
+    use_bank_list = settings.get("tts_engine") == "qwen3_bank" and voice_bank.has_ready_bank()
     return {
         "lan_ip": lan_ip,
         "https_url": f"https://{lan_ip}:{https_port}",
         "player_join_url": f"https://{lan_ip}:{https_port}/?mode=player",
         "local_http_url": f"http://localhost:{http_port}",
         "gpu": _gpu_info(),
+        "llm": llama_service.status(),
         "ollama": ollama_info,
         "stt": stt_service.status(),
         "tts": tts_service.status(),
         "settings": settings.all(),
-        "voice_speakers": VOICE_SPEAKERS,
+        "voice_speakers": bank_list if use_bank_list else VOICE_SPEAKERS,
+        "voice_speakers_custom": VOICE_SPEAKERS,
+        "voice_bank": bank_list,
         "voice_fx_presets": VOICE_FX_PRESETS,
         "voice_samples": tts_service.list_voice_samples(),
         "player_templates": PLAYER_TEMPLATES,
@@ -217,28 +228,52 @@ async def get_join_qrcode(campaign_id: str = "") -> Response:
 async def patch_settings(req: SettingsPatchRequest) -> dict[str, Any]:
     patch = {k: v for k, v in req.model_dump().items() if v is not None}
     old_tts = settings.get("tts_engine")
+    old_backend = settings.get("llm_backend")
+    old_gguf = settings.get("llama_model_path")
+    old_fit = settings.get("llama_fit_target_mb")
     updated = settings.update(patch)
     if "tts_engine" in patch and patch["tts_engine"] != old_tts and patch["tts_engine"] == "browser":
         tts_service.unload()
-    return {"settings": updated, "tts": tts_service.status(), "stt": stt_service.status()}
+    if (
+        updated.get("llm_backend") != old_backend
+        or updated.get("llama_model_path") != old_gguf
+        or updated.get("llama_fit_target_mb") != old_fit
+    ):
+        await llama_service.stop()
+    return {
+        "settings": updated,
+        "llm": llama_service.status(),
+        "tts": tts_service.status(),
+        "stt": stt_service.status(),
+    }
 
 
 @app.post("/api/system/warmup")
 async def warmup_models() -> dict[str, Any]:
-    """Préchauffe faster-whisper (CPU) et Qwen3-TTS (GPU) en tâche de fond."""
+    """Préchauffe dans l'ordre optimal : llama-server (réserve 3 Go) → Qwen3-TTS CUDA Graphs → Whisper CPU."""
     async def _run():
         try:
-            await stt_service.warmup()
+            if llama_service.active_backend() == "llama_cpp":
+                await llama_service.warmup()
         except Exception as e:
-            logger.warning("Warmup STT échoué: %s", e)
+            logger.warning("Warmup LLM échoué: %s", e)
         try:
             if settings.get("tts_enabled", True) and settings.get("tts_engine") != "browser":
                 await tts_service.warmup()
         except Exception as e:
             logger.warning("Warmup TTS échoué: %s", e)
+        try:
+            await stt_service.warmup()
+        except Exception as e:
+            logger.warning("Warmup STT échoué: %s", e)
 
     asyncio.create_task(_run())
-    return {"started": True, "stt": stt_service.status(), "tts": tts_service.status()}
+    return {
+        "started": True,
+        "llm": llama_service.status(),
+        "stt": stt_service.status(),
+        "tts": tts_service.status(),
+    }
 
 
 @app.post("/api/voices/preview")
@@ -277,6 +312,56 @@ async def upload_npc_voice_sample(npc_id: str, audio: UploadFile = File(...)) ->
 
     updated = db.update_npc(npc_id, {"voice_ref_audio": str(out_wav)})
     return {"npc": updated, "sample_path": str(out_wav)}
+
+
+@app.post("/api/voices/bank/upload")
+async def upload_bank_voice(
+    audio: UploadFile = File(...),
+    voice_id: str = Form(...),
+    label: str = Form(""),
+    gender: str = Form("M"),
+    ref_text: str = Form(""),
+) -> dict[str, Any]:
+    """Importe un sample (.wav/.mp3, ex. VoiceStudio) dans la Banque de Voix FR et verrouille son .npz."""
+    import re as _re
+
+    safe_id = _re.sub(r"[^a-zA-Z0-9_-]+", "_", voice_id.strip().lower()).strip("_")
+    if not safe_id:
+        raise HTTPException(status_code=400, detail="Identifiant de voix invalide")
+    raw = await audio.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Fichier audio vide")
+
+    out_wav = VOICE_BANK_DIR / f"{safe_id}.wav"
+    with tempfile.TemporaryDirectory() as tmp:
+        in_path = Path(tmp) / (audio.filename or "voice.wav")
+        in_path.write_bytes(raw)
+        res = subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(in_path), "-ac", "1", "-ar", "24000", str(out_wav)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if res.returncode != 0:
+            raise HTTPException(status_code=400, detail=f"Conversion audio impossible: {res.stderr}")
+
+    final_ref_text = ref_text.strip()
+    if not final_ref_text:
+        try:
+            stt_res = await stt_service.transcribe(out_wav.read_bytes(), filename=out_wav.name)
+            final_ref_text = (stt_res.get("text") or "").strip()
+        except Exception:
+            final_ref_text = "Bonjour, ceci est ma voix de référence en français."
+
+    voice_bank.reload()
+    if safe_id in voice_bank._entries:
+        voice_bank._entries[safe_id]["label"] = label.strip() or f"Voix perso — {safe_id}"
+        voice_bank._entries[safe_id]["gender"] = gender.upper()[:1] if gender else "M"
+        voice_bank._entries[safe_id]["ref_text"] = final_ref_text
+
+    npz_path = await tts_service.extract_bank_voice(safe_id, out_wav, final_ref_text)
+    voice_bank.reload()
+    return {"voice_id": safe_id, "npz_path": str(npz_path), "ref_text": final_ref_text, "voice_bank": voice_bank.list_voices()}
 
 
 # ===================== CAMPAGNES & CRÉATEUR D'UNIVERS =====================
@@ -521,7 +606,7 @@ async def move_location(campaign_id: str, req: MoveLocationRequest) -> dict[str,
 
 @app.post("/api/campaigns/{campaign_id}/speak/{message_id}")
 async def speak_message(campaign_id: str, message_id: str) -> dict[str, Any]:
-    """Synthétise (ou renvoie du cache) la voix d'une réplique existante (ex: scène d'intro)."""
+    """Synthétise en streaming audio sub-seconde la voix d'une réplique existante."""
     msgs = db.list_messages(campaign_id, limit=200)
     msg = next((m for m in msgs if m["id"] == message_id), None)
     if not msg:
@@ -531,39 +616,47 @@ async def speak_message(campaign_id: str, message_id: str) -> dict[str, Any]:
         campaign_id, msg["speaker_id"], msg["speaker_name"]
     )
     instruct = f"{def_style}. Émotion : {msg['emotion']}." if msg.get("emotion") else def_style
-    last_payload: dict[str, Any] = {}
-    first_saved = False
 
-    async def _on_chunk(chunk_idx: int, sentence_txt: str, res: dict[str, Any]) -> None:
-        nonlocal last_payload, first_saved
-        audio_url = res.get("audio_url", "")
-        if audio_url and not first_saved:
-            db.update_message_audio(msg["id"], audio_url)
-            first_saved = True
-        payload = {
-            "type": "voice_ready",
-            "message_id": msg["id"],
-            "chunk_index": chunk_idx,
-            "speaker_id": msg["speaker_id"],
-            "speaker_name": msg["speaker_name"],
-            "text": sentence_txt,
-            "audio_url": audio_url,
-            "engine": res.get("engine", "browser"),
-            "voice_speaker": q_speaker,
-            "elapsed_sec": res.get("elapsed_sec", 0.0),
-        }
-        last_payload = payload
-        await hub.broadcast(campaign_id, payload)
+    async def _on_pcm(pkt: dict[str, Any]) -> None:
+        await hub.broadcast(
+            campaign_id,
+            {
+                "type": "voice_pcm_chunk",
+                "message_id": msg["id"],
+                "sentence_index": 0,
+                "speaker_id": msg["speaker_id"],
+                "speaker_name": msg["speaker_name"],
+                "voice_speaker": q_speaker,
+                **pkt,
+            },
+        )
 
-    await tts_service.synthesize_streaming(
+    res = await tts_service.stream_utterance_pcm(
         text=msg["text"],
         speaker=q_speaker,
         instruct=instruct,
         fx=fx,
         ref_audio=ref_audio,
-        on_chunk=_on_chunk,
+        on_pcm_chunk=_on_pcm,
     )
-    return last_payload
+    audio_url = res.get("audio_url", "")
+    if audio_url:
+        db.update_message_audio(msg["id"], audio_url)
+    payload = {
+        "type": "voice_ready",
+        "message_id": msg["id"],
+        "chunk_index": 0,
+        "speaker_id": msg["speaker_id"],
+        "speaker_name": msg["speaker_name"],
+        "text": msg["text"],
+        "audio_url": audio_url,
+        "engine": res.get("engine", "browser"),
+        "voice_speaker": q_speaker,
+        "elapsed_sec": res.get("elapsed_sec", 0.0),
+        "already_streamed": bool(res.get("streamed", False)),
+    }
+    await hub.broadcast(campaign_id, payload)
+    return payload
 
 
 @app.patch("/api/campaigns/{campaign_id}/npcs/{npc_id}/voice")

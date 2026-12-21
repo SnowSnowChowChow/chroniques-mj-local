@@ -10,7 +10,7 @@ import copy
 import random
 from typing import Any
 
-from .config import VOICE_SPEAKERS
+from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
     SKILL_TO_STAT,
@@ -20,6 +20,7 @@ from .dice import (
     roll_expression,
     stat_modifier,
 )
+from .voice_bank import voice_bank
 
 TIME_CYCLE = ["Aube", "Matin", "Midi", "Après-midi", "Crépuscule", "Nuit"]
 AVATAR_PALETTE = [
@@ -91,8 +92,16 @@ class WorldEngine:
 
     # ---------- Choix de voix unique pour nouveaux PNJ ----------
     def pick_voice_for_npc(self, campaign_id: str, hint: str = "") -> tuple[str, str, str]:
-        """Choisit une voix Qwen3-TTS peu utilisée dans la campagne."""
+        """Choisit une voix française verrouillée (ou CustomVoice en repli) peu utilisée dans la campagne."""
         npcs = self.db.list_npcs(campaign_id)
+        if settings.get("tts_engine", "qwen3_bank") == "qwen3_bank" and voice_bank.has_ready_bank():
+            used = {voice_bank.resolve_voice_id(n.get("voice_speaker", "")) for n in npcs if n.get("voice_speaker")}
+            chosen = voice_bank.pick_voice_for_hint(hint, exclude_ids=used)
+            entry = voice_bank.get(chosen) or {}
+            fx = entry.get("default_fx", "none")
+            style = entry.get("archetype") or f"Voix française verrouillée : {hint or 'personnage'}"
+            return chosen, style, fx
+
         usage: dict[str, int] = {v["id"]: 0 for v in VOICE_SPEAKERS}
         # Réserver légèrement Ryan au narrateur
         usage["Ryan"] = 2
