@@ -8,12 +8,13 @@ from typing import Any
 import json
 
 BASE_DIR = Path(__file__).resolve().parent.parent
-DATA_DIR = BASE_DIR / "data"
+INSTALL_DATA = BASE_DIR / "data"
+DATA_DIR = Path(os.environ.get("CHRONIQUES_DATA_DIR") or INSTALL_DATA).resolve()
 AUDIO_CACHE_DIR = DATA_DIR / "audio_cache"
 VOICES_DIR = DATA_DIR / "voices"
-MODELS_DIR = DATA_DIR / "models"
+MODELS_DIR = INSTALL_DATA / "models"
 SCENARIOS_DIR = DATA_DIR / "scenarios"
-LLAMA_CPP_DIR = DATA_DIR / "llama_cpp"
+LLAMA_CPP_DIR = INSTALL_DATA / "llama_cpp"
 CERTS_DIR = DATA_DIR / "certs"
 DB_PATH = DATA_DIR / "chroniques.db"
 SETTINGS_PATH = DATA_DIR / "settings.json"

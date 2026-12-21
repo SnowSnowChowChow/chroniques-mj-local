@@ -1150,3 +1150,7 @@ select:focus, input:focus, textarea:focus {
   .stats-edit-grid { grid-template-columns: repeat(3, 1fr); }
   .form-row-2, .form-row-3 { grid-template-columns: 1fr; }
 }
+#travelDialog { color:var(--text); background:#191a20; border:1px solid var(--border); border-radius:14px; padding:24px; width:min(400px,90vw); margin:auto }
+#travelDialog::backdrop { background:#07070ac9 }
+#travelDialog h3, #sceneStatus { color:var(--gold) }
+#sceneLevel { accent-color:var(--gold); width:100% }

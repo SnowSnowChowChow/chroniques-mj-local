@@ -306,6 +306,12 @@ def test_fiction_clock_3tier_memory_and_200_voice_matching() -> None:
         assert len(db.query_voice_catalog(accent="japonais")) >= 6
         assert len(db.query_voice_catalog(accent="americain")) >= 10
         assert len(db.query_voice_catalog(accent="africain_ouest")) >= 6
+        for hint in ("nain brasseur jovial", "orque chef brutal", "guerrière nordique"):
+            first = voice_bank.pick_voice_for_hint(hint)
+            assert voice_bank.pick_voice_for_hint(hint, exclude_ids={first}) != first
+        for hint, gender in (("journaliste homme", "M"), ("femme garde", "F")):
+            picked = voice_bank.pick_voice_for_hint(hint)
+            assert voice_bank.get(picked)["gender"] == gender
 
 
 if __name__ == "__main__":

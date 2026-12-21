@@ -155,7 +155,11 @@ FORMAT STRICT (streaming vocal temps réel) :
         camp = snapshot["campaign"]
         loc = snapshot.get("current_location") or {}
         loc_map = {l["id"]: l["name"] for l in snapshot["locations"]}
-        connected_names = [loc_map.get(cid, cid) for cid in (loc.get("connections") or [])]
+        connected_names = [f"{loc_map.get(cid, cid)} ({cid})" for cid in (loc.get("connections") or [])]
+        revealed = [
+            f"{npc['name']} : {npc['secrets']}" for npc in snapshot.get("npcs", [])
+            if npc.get("secret_revealed") and npc.get("secrets")
+        ]
 
         # 1. Blocs quasi-stables en tête (maximise le LCP KV-cache entre deux tours dans la même scène !)
         npcs_lines = []
@@ -256,7 +260,10 @@ QUÊTES :
 {chr(10).join(quests_lines) or 'Aucune.'}
 PJ :
 {chr(10).join(players_lines) or 'Aucun.'}{director_section}{recap_section}
+SECRETS DÉJÀ APPRIS PAR LE GROUPE : {' | '.join(revealed) or 'Aucun.'}
 SOUVENIRS LONG TERME (RAG) : {mem_block}
+Respecte qui a fait chaque promesse. Les faits du moteur priment sur les résumés.
+Si le joueur part, ne transforme pas son action en dialogue. Pour tout trajet accompli, indique dans [STATE] move_to_location avec l'identifiant de destination et elapsed_minutes en minutes.
 MÉMOIRE INSTANTANÉE DE LA SCÈNE ({len(history_lines)} répliques) :
 {chr(10).join(history_lines) or '(Début)'}
 COMBAT : {combat_block}{events_line}
@@ -896,7 +903,6 @@ MÉCANIQUE : {facts_block}"""
         snapshot = self.engine.get_snapshot(campaign_id)
         camp = snapshot["campaign"]
         loc_id = camp.get("current_location_id", "")
-        turn_director_events: list[str] = self.engine.director.consume_pending_events(campaign_id)
 
         player = self.db.get_player(player_id) if player_id else None
         if not player and snapshot["players"]:
@@ -904,6 +910,13 @@ MÉCANIQUE : {facts_block}"""
             player = next((p for p in snapshot["players"] if p["name"].lower() == low), snapshot["players"][0])
         actual_pid = player["id"] if player else ""
         actual_pname = player["name"] if player else (player_name or "Joueur")
+        quotes = []
+        if action_type == "narrative" and re.match(
+            r"^\s*(?:quel(?:le)?s?\b|qu['’]ai-je\b|rappelle[- ]moi\b|à qui\b|que (?:t['’])?ai-je\b)",
+            player_text, re.I,
+        ) and re.search(r"\b(?:ai-je|promis(?:e|es|s)?|promesses?|juré|engagements?)\b", player_text, re.I):
+            quotes = self.memory.commitments(campaign_id, actual_pid, player_text)
+        turn_director_events = [] if quotes else self.engine.director.consume_pending_events(campaign_id)
 
         # 1. Enregistrer et diffuser immédiatement le message du joueur
         player_msg = self.db.add_message(
@@ -938,6 +951,7 @@ MÉCANIQUE : {facts_block}"""
         facts: list[str] = []
         allow_roll = True
 
+        started_in_combat = bool((snapshot.get("combat") or {}).get("active"))
         # 3. Si action de combat explicite via bouton UI → exécution déterministe immédiate (0 ms LLM)
         if action_type in ("combat_attack", "combat_item", "combat_defend", "combat_flee") and (snapshot.get("combat") or {}).get("active"):
             old_round = int((snapshot.get("combat") or {}).get("round", 1))
@@ -983,6 +997,18 @@ MÉCANIQUE : {facts_block}"""
             allow_roll=allow_roll,
             director_events=turn_director_events,
         )
+
+        if quotes:
+            allow_roll = False
+            system_prompt = (
+                "Tu consultes le journal de campagne. Réponds en français au joueur en une phrase "
+                "commençant par [NARRATEUR]. Cite fidèlement ses paroles, le destinataire et tous les "
+                "détails matériels. Aucune invention, aucune scène, aucune autre balise."
+            )
+            user_prompt = (
+                f"Déclarations de {actual_pname} dans l'ordre : {json.dumps(quotes, ensure_ascii=False)}"
+                f"\nQuestion sur ces déclarations : {player_text}"
+            )
 
         pass_res = await self._run_streamed_pass(
             campaign_id=campaign_id,
@@ -1047,7 +1073,7 @@ MÉCANIQUE : {facts_block}"""
                     "speaker_id": "narrator",
                     "speaker_name": "Maître du Jeu",
                     "emotion": "calme",
-                    "text": "Un silence lourd s'installe un instant autour de vous. Que faites-vous ?",
+                    "text": " ".join(facts[:3]) or "Un silence lourd s'installe un instant autour de vous. Que faites-vous ?",
                     "rolls": rolls,
                     "location_id": loc_id,
                 },
@@ -1056,14 +1082,16 @@ MÉCANIQUE : {facts_block}"""
             await _emit({"type": "message", "message": fallback})
 
         # 5. Appliquer les mises à jour d'état de fin de tour ([STATE]) + Directeur d'Histoire + Horloge fictionnelle
-        state_patch = pass_res.get("state_patch") or {}
+        state_patch = {} if quotes else pass_res.get("state_patch") or {}
         end_facts: list[str] = []
         end_rolls: list[dict[str, Any]] = []
         end_director_events: list[str] = []
         moved_loc = False
         time_hour_ticks = 0
         made_story_progress = False
-        was_in_combat = bool((snapshot.get("combat") or {}).get("active"))
+        was_in_combat = started_in_combat or bool((snapshot.get("combat") or {}).get("active"))
+        if started_in_combat and action_type.startswith("combat_"):
+            state_patch["elapsed_minutes"] = 1
 
         if state_patch:
             # Ne pas re-déclencher de skill_checks en fin de tour
@@ -1100,7 +1128,7 @@ MÉCANIQUE : {facts_block}"""
 
             if mins_to_apply > 0:
                 _, time_hour_ticks, t_facts = self.engine.advance_world_minutes(
-                    campaign_id, mins_to_apply, in_combat=in_combat_mid
+                    campaign_id, mins_to_apply, in_combat=in_combat_mid or was_in_combat
                 )
                 end_facts.extend(t_facts)
 
@@ -1122,7 +1150,7 @@ MÉCANIQUE : {facts_block}"""
         fresh_camp = self.db.get_campaign(campaign_id) or camp
         in_combat_now = bool((fresh_camp.get("combat") or {}).get("active"))
         combat_just_ended = was_in_combat and not in_combat_now
-        stag_facts, _ = self.engine.director.finalize_turn(
+        stag_facts, _ = ([], []) if quotes else self.engine.director.finalize_turn(
             campaign_id,
             made_progress=(made_story_progress or bool(turn_director_events) or combat_just_ended),
             in_combat=in_combat_now,
@@ -1136,7 +1164,7 @@ MÉCANIQUE : {facts_block}"""
             await _emit({"type": "mechanics", "rolls": end_rolls, "facts": end_facts})
 
         # 6. Enregistrer la note en mémoire RAG + mettre à jour la Chronique Globale glissante en tâche de fond
-        memory_note = pass_res.get("memory_note") or ""
+        memory_note = "" if quotes else pass_res.get("memory_note") or ""
         if memory_note:
             fresh_loc_id = fresh_camp.get("current_location_id", loc_id)
             asyncio.create_task(

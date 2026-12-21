@@ -44,6 +44,7 @@ class MemoryManager:
 
     def __init__(self, db: Database) -> None:
         self.db = db
+        self.last_recall_mode = "aucune recherche"
 
     async def _embed(self, text: str) -> list[float] | None:
         url = f"{settings.get('ollama_url').rstrip('/')}/api/embed"
@@ -78,16 +79,51 @@ class MemoryManager:
         clean = (content or "").strip()
         if not clean:
             return ""
-        vec = await self._embed(clean)
-        blob = _vec_to_blob(vec) if vec else None
-        return self.db.add_memory(
+        mid = self.db.add_memory(
             campaign_id=campaign_id,
             content=clean,
             entity_id=entity_id,
             kind=kind,
             importance=importance,
-            embedding_blob=blob,
         )
+        if await self.index_note(mid, clean):
+            # Réparer progressivement les notes écrites pendant un démarrage à froid.
+            with self.db.transaction() as conn:
+                missing = conn.execute(
+                    "SELECT id, content FROM memories WHERE campaign_id=? AND embedding_blob IS NULL "
+                    "ORDER BY created_at LIMIT 1", (campaign_id,)
+                ).fetchone()
+            if missing:
+                await self.index_note(missing["id"], missing["content"])
+        return mid
+
+    async def index_note(self, mid: str, content: str) -> bool:
+        vec = await self._embed(content)
+        if not vec:
+            return False
+        with self.db.transaction() as conn:
+            conn.execute("UPDATE memories SET embedding_blob=? WHERE id=? AND embedding_blob IS NULL",
+                         (_vec_to_blob(vec), mid))
+        return True
+
+    def commitments(self, campaign_id: str, player_id: str, query: str) -> list[str]:
+        """Citations du joueur pour départager des souvenirs contradictoires."""
+        if not re.search(r"\b(prom(?:is|et|ess)\w*|jur\w*|serments?|engagements?)\b", query, re.I):
+            return []
+        with self.db.transaction() as conn:
+            rows = conn.execute(
+                "SELECT text FROM messages WHERE campaign_id=? AND role='player' AND speaker_id=? "
+                "AND (lower(text) LIKE '%promet%' OR lower(text) LIKE '%jure%' "
+                "OR lower(text) LIKE '%engage%') ORDER BY created_at",
+                (campaign_id, player_id),
+            ).fetchall()
+        quotes = [r["text"][:400] for r in rows if "?" not in r["text"] and
+                  re.search(r"\b(je (?:te |lui |vous |le )?(?:promets|jure)|je m['’]engage|nous promettons)\b",
+                            r["text"], re.I)]
+        if len(quotes) > 4:
+            best = sorted(range(1, len(quotes)), key=lambda i: _lexical_overlap(query, quotes[i]), reverse=True)
+            quotes = [quotes[0]] + [quotes[i] for i in sorted(best[:3])]
+        return quotes
 
     async def recall(
         self,
@@ -98,10 +134,12 @@ class MemoryManager:
     ) -> list[dict[str, Any]]:
         rows = self.db.list_memories(campaign_id)
         if not rows:
+            self.last_recall_mode = "aucun souvenir"
             return []
 
         # Fast-path : s'il y a peu de souvenirs, inutile d'attendre un appel d'embedding réseau
         if len(rows) <= top_k:
+            self.last_recall_mode = "lecture directe"
             return [
                 {
                     "id": r["id"],
@@ -125,13 +163,15 @@ class MemoryManager:
         entity_set = set(entity_ids or [])
         scored: list[tuple[float, dict[str, Any]]] = []
 
+        vector_count = 0
         for row in rows:
-            sim = 0.0
+            lexical = _lexical_overlap(query, row["content"])
             r_vec = _blob_to_vec(row.get("embedding_blob"))
             if q_vec is not None and r_vec is not None and r_vec.shape == q_vec.shape:
-                sim = float(np.dot(q_vec, r_vec))
+                vector_count += 1
+                sim = 0.8 * float(np.dot(q_vec, r_vec)) + 0.2 * lexical
             else:
-                sim = _lexical_overlap(query, row["content"])
+                sim = lexical
 
             # Bonus léger si souvenir lié à un PNJ ou lieu présent + importance
             bonus = 0.12 if (row.get("entity_id") and row["entity_id"] in entity_set) else 0.0
@@ -139,6 +179,9 @@ class MemoryManager:
             score = sim + bonus
             scored.append((score, row))
 
+        self.last_recall_mode = (
+            f"hybride · {vector_count}/{len(rows)} vecteurs" if vector_count else "lexicale"
+        )
         scored.sort(key=lambda x: x[0], reverse=True)
         results: list[dict[str, Any]] = []
         for score, r in scored[:top_k]:

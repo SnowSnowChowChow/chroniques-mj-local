@@ -73,6 +73,7 @@ class ManualRollRequest(BaseModel):
 
 class MoveLocationRequest(BaseModel):
     location_id: str
+    elapsed_minutes: int = Field(default=0, ge=0, le=720)
 
 
 class UpdateNpcVoiceRequest(BaseModel):

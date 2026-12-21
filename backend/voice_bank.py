@@ -576,6 +576,9 @@ class VoiceBankManager:
             return ""
 
         excl = exclude_ids or set()
+        available = [e for e in pool if e["id"] not in excl]
+        if available:
+            pool = available
         low = (hint or "").lower()
         uni = (universe or "").lower().strip() or detect_universe_slug(low)
 
@@ -604,6 +607,10 @@ class VoiceBankManager:
             )
         )
 
+        words = low.replace("-", " ").replace("'", " ").split()
+        if ("femme" in words) != ("homme" in words):
+            want_f, want_m = "femme" in words, "homme" in words
+
         # Détecter espèce, accent et tranche d'âge
         want_species = {sp for sp, kws in _SPECIES_KEYWORDS.items() if any(k in low for k in kws)}
         want_accents = {ac for ac, kws in _ACCENT_KEYWORDS.items() if any(k in low for k in kws)}
@@ -627,10 +634,6 @@ class VoiceBankManager:
                 score -= 40.0
             elif is_narr and want_narrator:
                 score += 25.0
-
-            # Éviter de réutiliser une voix déjà attribuée dans la campagne
-            if vid in excl:
-                score -= 22.0
 
             # 1. Univers (Cyberpunk, Cthulhu, Warhammer, Fantasy, Médiéval...)
             ent_unis = entry.get("universes") or []

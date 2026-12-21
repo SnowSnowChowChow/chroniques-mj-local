@@ -4,6 +4,10 @@ Un Maître du Jeu vocal **100 % local** inspiré de **Voyage.io**, optimisé pou
 
 > 📋 **Suivi du projet & Roadmap :** [docs/SUIVI_PROJET.md](docs/SUIVI_PROJET.md) · **Benchmarks RTX 5070 :** [docs/BENCHMARK_LLM.md](docs/BENCHMARK_LLM.md) · **Scénarios humains gratuits :** [docs/SCENARIOS_HUMAINS.md](docs/SCENARIOS_HUMAINS.md)
 
+[Validation des 50 tours et guide des sauvegardes](docs/VALIDATION_50.md) · [Audit initial](docs/AUDIT_PROJET.md)
+
+Les campagnes, PDF, voix et modèles restent locaux dans le dossier `data/`. Un clone GitHub seul ne restaure pas ces fichiers.
+
 ---
 
 ## Architecture optimisée pour 12 Go VRAM + 32 Go RAM

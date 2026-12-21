@@ -402,6 +402,7 @@
         <button class="btn-icon close-modal" data-close="settingsModal">✕</button>
       </div>
       <form id="settingsForm" class="stack-form">
+        <p class="muted" id="memoryMode"></p>
         <div class="form-row-2">
           <label>
             Moteur Cerveau IA (LLM)
@@ -453,6 +454,26 @@
         </label>
 
         <div class="voice-tester-box">
+          <div class="section-mini-title">Ambiance locale · <span id="sceneStatus">Désactivée</span></div>
+          <div class="form-row-2">
+            <label>Paysage sonore
+              <select id="sceneMode">
+                <option value="off">Désactivé</option>
+                <option value="auto">Automatique selon la scène</option>
+                <option value="fire">Feu de bois</option>
+                <option value="rain">Pluie</option>
+                <option value="wind">Vent</option>
+                <option value="depths">Souterrain</option>
+                <option value="battle">Tambours de combat</option>
+              </select>
+            </label>
+            <label>Volume du fond sonore
+              <input id="sceneLevel" type="range" min="0" max="100" value="35">
+            </label>
+          </div>
+          <p class="muted">Réglage immédiat sur cet appareil. Le fond baisse pendant les dialogues et se coupe au micro.</p>
+        </div>
+        <div class="voice-tester-box">
           <div class="section-mini-title">🎙️ Explorateur &amp; Testeur de la Base de Voix (<span id="voiceCatalogCount">...</span>)</div>
           <div class="form-row-3">
             <select id="voiceFilterUniverse" title="Filtrer par univers">
@@ -493,9 +514,23 @@
     </div>
   </div>
 
+  <dialog id="travelDialog">
+    <form method="dialog" class="stack-form">
+      <h3 id="travelTitle">Voyager</h3>
+      <label>Durée en minutes
+        <input id="travelMinutes" type="number" min="0" max="720" step="1" required value="0">
+      </label>
+      <p class="muted">5 heures = 300 minutes. Gardez 0 si le MJ a déjà compté le trajet.</p>
+      <div class="modal-footer">
+        <button class="btn btn-outline" value="cancel" formnovalidate>Annuler</button>
+        <button class="btn btn-gold" value="go">Partir</button>
+      </div>
+    </form>
+  </dialog>
   <!-- Toast notifications -->
   <div class="toast-container" id="toastContainer"></div>
 
+  <script src="/static/scene_audio.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

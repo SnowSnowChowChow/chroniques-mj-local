@@ -6,7 +6,7 @@ Pipeline hors-partie :
 3. Compilation structurée (1 passe ou map-reduce si PDF long) en un **Pack Scénario JSON** :
    - Lieux connectés (graphe navigable)
    - PNJ avec les 3 champs stricts (`motivations`, `knows`, `secrets` + `crack_condition`)
-     et casting automatique sur les **18 voix FR verrouillées** (`.npz`)
+     et casting automatique sur la banque locale de voix FR (`.npz`)
    - Graphe de Nœuds (`story_nodes`) avec indices découvrables, flags et rencontres prêtes
    - Horloges de Menace (`threat_clocks`, façon *Blades in the Dark*)
    - Quêtes, prétirés et scène d'ouverture multi-voix.
@@ -25,12 +25,12 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .config import BASE_DIR, SCENARIOS_DIR, settings
+from .config import SCENARIOS_DIR, settings
 from .database import Database, new_id
 from .default_campaign import PLAYER_TEMPLATES
 from .llama_service import llama_service
 from .story_director import slugify_key
-from .voice_bank import voice_bank
+from .voice_bank import detect_universe_slug, voice_bank
 from .world_engine import AVATAR_PALETTE, WorldEngine
 
 logger = logging.getLogger("chroniques.compiler")
@@ -168,23 +168,59 @@ def _extract_json_block(text: str) -> dict[str, Any] | None:
 
 
 def _split_into_chunks(text: str, max_chars: int = 9500) -> list[str]:
-    if len(text) <= max_chars:
-        return [text]
-    chunks: list[str] = []
-    paragraphs = text.split("\n\n")
-    buf: list[str] = []
-    cur_len = 0
-    for para in paragraphs:
-        if cur_len + len(para) + 2 > max_chars and buf:
-            chunks.append("\n\n".join(buf))
-            buf = [para[:max_chars]]
-            cur_len = len(buf[0])
-        else:
-            buf.append(para)
-            cur_len += len(para) + 2
-    if buf:
-        chunks.append("\n\n".join(buf))
-    return chunks
+    """Conserve chaque caractère, y compris les paragraphes sans saut de ligne."""
+    if max_chars < 1:
+        raise ValueError("Taille de bloc invalide")
+    chunks = []
+    start = 0
+    while start + max_chars < len(text):
+        end = start + max_chars
+        for separator in ("\n\n", "\n", ". ", " "):
+            cut = text.rfind(separator, start + max_chars // 2, end)
+            if cut >= 0:
+                end = cut + len(separator)
+                break
+        chunks.append(text[start:end])
+        start = end
+    return chunks + [text[start:]]
+
+
+async def _condense_source(source: str) -> str:
+    """Réduire par niveaux, en gardant la fin et les liens entre les indices."""
+    chunks = _split_into_chunks(source)
+    if len(chunks) == 1:
+        return source
+    level = 1
+    while True:
+        summaries = []
+        for i, chunk in enumerate(chunks, 1):
+            label = f"niveau {level}, bloc {i}/{len(chunks)}"
+            logger.info("Compilation du scénario, %s", label)
+            try:
+                result = await llama_service.chat(
+                    system_prompt="Archiviste JDR. Résume fidèlement en français sans rien inventer.",
+                    user_prompt=(
+                        f"Condense ce texte ({label}) en moins de 2400 caractères. "
+                        "Conserve les noms, lieux, connexions, enjeux, PNJ, secrets, objets, "
+                        "indices et leurs conséquences, statistiques, chronologie et dénouement. "
+                        "Garde les références de pages disponibles. Fusionne les doublons.\n"
+                        f"TEXTE SOURCE :\n{chunk}"
+                    ),
+                    temperature=0.25, max_tokens=900,
+                )
+                if not result or not result.strip():
+                    raise ValueError("résumé vide")
+            except Exception as exc:
+                raise RuntimeError(f"Compilation interrompue ({label}) : {exc}") from exc
+            summaries.append(result.strip())
+        combined = "\n\n".join(summaries)
+        if len(combined) <= 11500:
+            return combined
+        reduced = _split_into_chunks(combined)
+        if len(reduced) >= len(chunks):
+            raise RuntimeError(f"Résumés trop longs au niveau {level}, aucune partie supprimée.")
+        chunks = reduced
+        level += 1
 
 
 def _pick_narrator_voice_id(genre: str, tone: str) -> str:
@@ -387,35 +423,7 @@ async def compile_text_to_pack(
             source_language=src_lang,
         )
 
-    # Si le document est long, on fait une passe de condensation fidèle par morceaux (Map-Reduce)
-    chunks = _split_into_chunks(source_text, max_chars=9500)
-    condensed_source = source_text
-    if len(chunks) > 1:
-        logger.info("Compilation scénario multi-blocs (%d segments)...", len(chunks))
-        digests: list[str] = []
-        for idx, ch in enumerate(chunks[:6]):
-            digest_prompt = f"""Analyse cet extrait ({idx + 1}/{min(len(chunks), 6)}) d'un vrai scénario JDR écrit par un humain.
-Extrais en FRANÇAIS une fiche factuelle ultra-dense (sans rien inventer ni édulcorer) :
-- Lieux / salles (noms, connexions, pièges, ambiance)
-- PNJ / factions (noms, rôle, ce qu'ils veulent, ce qu'ils savent, ce qu'ils cachent)
-- Indices, secrets, énigmes et objets clés
-- Menaces, monstres (stats/dangers) et événements chronologiques.
-
-TEXTE SOURCE :
-{ch}"""
-            try:
-                d_out = await llama_service.chat(
-                    system_prompt="Tu es un archiviste JDR rigoureux. Tu résumes fidèlement en français sans inventer de contenu.",
-                    user_prompt=digest_prompt,
-                    temperature=0.35,
-                    max_tokens=900,
-                )
-                if d_out:
-                    digests.append(f"=== SEGMENT {idx + 1} ===\n{d_out}")
-            except Exception as exc:
-                logger.warning("Digest bloc %d échoué: %s", idx + 1, exc)
-                digests.append(ch[:2000])
-        condensed_source = "\n\n".join(digests)
+    condensed_source = await _condense_source(source_text)
 
     lang_instruction = (
         "Le scénario source est en ANGLAIS : traduis et adapte TOUT (titres, lieux, descriptions, indices, horloges, PNJ, narration d'ouverture) dans un FRANÇAIS littéraire, idiomatique et percutant."
@@ -423,11 +431,16 @@ TEXTE SOURCE :
         else "Le scénario source est en FRANÇAIS : préserve fidèlement son style, ses noms propres, ses secrets et sa noirceur."
     )
 
-    voice_catalog_hint = ", ".join(v["id"] for v in voice_bank.list_voices()[:18]) or "narrateur_cinema, aubergiste_bourru, dame_noble"
+    universe = detect_universe_slug(f"{genre_override} {default_title}")
+    voice_catalog_hint = ", ".join(
+        v["id"] for v in voice_bank.list_voices()
+        if v.get("locked") and not v["id"].startswith("narr")
+        and (not universe or universe in v["universes"] or "universel" in v["universes"])
+    ) or "laisser vide pour le casting automatique"
     shared_sys = "Tu es un compilateur JSON strict pour le moteur JDR Chroniques. Réponds UNIQUEMENT par un objet JSON valide, concis, en français."
     shared_prefix = (
         f"SCÉNARIO SOURCE ({'EN -> traduire intégralement en FRANÇAIS' if src_lang == 'en' else 'FR'}) :\n"
-        f"{condensed_source[:11500]}\n\n"
+        f"{condensed_source}\n\n"
         f"CONSIGNE : {lang_instruction} Reste fidèle au module humain, sans clichés IA, concis (1-2 phrases courtes par champ).\n"
     )
 
@@ -981,6 +994,11 @@ def load_scenario_pack_by_id(pack_id: str, directory: Path = SCENARIOS_DIR) -> d
 SOURCE_CATALOG_PATH = SCENARIOS_DIR / "source_catalog.json"
 
 
+def catalog_pdf_path(item: dict[str, Any]) -> Path:
+    rel = Path(item["rel_path"])
+    return SCENARIOS_DIR / rel.relative_to("data/scenarios")
+
+
 def list_source_catalog(category: str = "") -> dict[str, Any]:
     """Retourne le catalogue des 50 scénarios PDF humains téléchargés localement par catégorie."""
     if not SOURCE_CATALOG_PATH.exists():
@@ -1000,7 +1018,7 @@ def list_source_catalog(category: str = "") -> dict[str, Any]:
         if c not in cat_counts:
             cat_counts[c] = {"slug": c, "label": clabel, "count": 0}
         cat_counts[c]["count"] += 1
-        file_exists = (BASE_DIR / item.get("rel_path", "")).exists()
+        file_exists = catalog_pdf_path(item).is_file()
         if not file_exists:
             continue
         pack_guess = slugify_key(item.get("title", ""))
@@ -1115,7 +1133,9 @@ def instantiate_scenario_pack(
         lid = loc_key_to_id.get(npc["location_key"], first_loc_id)
         hint = f"{npc['name']} {npc['role']} {npc.get('voice_hint', '')} {npc['personality']}"
         raw_sp = npc.get("voice_speaker", "")
-        if use_bank and raw_sp and voice_bank.get(raw_sp) and raw_sp not in used_voices:
+        if use_bank and raw_sp and raw_sp not in used_voices and any(
+            v["id"] == raw_sp and v.get("locked") for v in voice_bank.list_voices()
+        ):
             sp = voice_bank.resolve_voice_id(raw_sp, hint)
             entry = voice_bank.get(sp) or {}
             style = npc.get("voice_hint") or entry.get("archetype") or "Voix française verrouillée"

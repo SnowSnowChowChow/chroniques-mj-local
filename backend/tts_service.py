@@ -72,6 +72,13 @@ def split_sentences_for_streaming(text: str, max_chars: int = 145) -> list[str]:
     return chunks or [clean]
 
 
+def _voice_revision(bank_vid: str) -> str:
+    if not bank_vid:
+        return ""
+    path = (voice_bank.get(bank_vid) or {}).get("npz_path")
+    return str(Path(path).stat().st_mtime_ns) if path and Path(path).is_file() else ""
+
+
 class TTSService:
     """Moteur Qwen3-TTS GPU accéléré par CUDA Graphs avec streaming phrase-par-phrase."""
 
@@ -258,7 +265,7 @@ class TTSService:
             sp = speaker if speaker in VALID_SPEAKERS else "Ryan"
 
         cache_sig = hashlib.sha1(
-            f"v4|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}|{clean}".encode("utf-8")
+            f"v4|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
         ).hexdigest()[:16]
         final_wav = AUDIO_CACHE_DIR / f"tts_{cache_sig}.wav"
         if final_wav.exists() and final_wav.stat().st_size > 1000:
@@ -476,7 +483,7 @@ class TTSService:
         utterance_id = uuid.uuid4().hex[:10]
 
         cache_sig = hashlib.sha1(
-            f"v4s|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}|{clean}".encode("utf-8")
+            f"v4s|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
         ).hexdigest()[:16]
         final_wav = AUDIO_CACHE_DIR / f"tts_{cache_sig}.wav"
 

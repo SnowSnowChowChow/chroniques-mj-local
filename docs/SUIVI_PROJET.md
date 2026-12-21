@@ -6,7 +6,19 @@
 
 ---
 
-## 1. État actuel (V3 — Opérationnelle)
+## 1. État actuel (V3.1)
+
+**Prochain jalon proposé · terminer un scénario long sans perdre les indices ni les engagements.** Le modèle reste Qwen4-35B-A3B en UD-IQ2_XS.
+
+| Contrôle | Résultat et limite |
+|---|---|
+| Import | Les 323 blocs des 50 PDF restituent tout le texte extrait. Qwen4 a conservé le dénouement d’un test de sept blocs. La fidélité des 50 scénarios reste à vérifier en jeu. |
+| Continuité | 50 tours, quatre lieux, deux combats et reprise au tour 26. Les deux questions finales ont échoué initialement puis réussi après correction sur une copie de la partie. |
+| Voix et ambiance | 20 références renouvelées sur 200. Cinq ambiances testées par programme. L’écoute avec le micro ouvert reste à faire. |
+| Sauvegardes | Copie SQLite au premier démarrage du jour. Export ZIP complet restauré dans un dossier de test. Les modèles et exécutables restent sur la machine. |
+
+[Résultats détaillés et restauration](VALIDATION_50.md) · [Audit initial](AUDIT_PROJET.md)
+
 
 | Brique | État | Implémentation actuelle | Performances mesurées (RTX 5070) |
 |---|---|---|---|
@@ -14,7 +26,7 @@
 | **Streaming bout-en-bout** | ✅ Terminé | Orchestrateur 1-passe streamé ([gm_orchestrator.py](../backend/gm_orchestrator.py)) → interception instantanée `[ROLL:]` / `[COMBAT_START:]` → file GPU parallèle `FasterQwen3TTS` → lecteur **WebAudio PCM16 gapless** ([app.js](../frontend/app.js)) | **1re voix audible en `1,8–2,3 s`** à chaud (`~3,4–3,5 s` avec vrai jet D20 World Engine) |
 | **Base de 200 Voix FR verrouillées** | ✅ Terminé | **200 voix françaises** (archétypes physiques, espèces, accents multiculturels, 5 univers) indexées en SQLite `voice_catalog`, casting PNJ à la volée par univers ; socle initial de 18 voix générées via `Qwen3-TTS-1.7B-VoiceDesign` + double contrôle qualité (**Whisper FR** + **hauteur vocale F0 Hz**), empreintes ICL pré-extraites en `.npz` (~6,5 Ko/voix) chargées en RAM pour **`Qwen3-TTS-12Hz-0.6B-Base`** CUDA Graphs | **1er paquet audio en `0,30–0,34 s`** (`RTF ~0,33×`), ~2,1–2,3 Go VRAM, timbre verrouillé d'une phrase et d'un tour à l'autre |
 | **Directeur d'Histoire (`Story Director`)** | ✅ Terminé | Moteur déterministe ([story_director.py](../backend/story_director.py) + tables SQLite `story_nodes`, `threat_clocks`, `story_flags`) : graphe de nœuds/indices/flags, horloges de menace *Blades in the Dark* (échecs, temps, anti-stagnation), fiches PNJ enrichies (`veut` / `sait` / `cache` + `condition de craquage`) et onglet UI **📜 Scénario** (avec bascule **👁️ Vue MJ**) | **0 Go VRAM**, < 1 ms/tour, préfixe KV-cache préservé |
-| **Compilateur de Scénarios Humains** | ✅ Terminé | Pipeline hors-partie ([scenario_compiler.py](../backend/scenario_compiler.py)) : extraction PDF multi-colonnes (`pymupdf`), Markdown/TXT/JSON, détection EN→FR, 4 passes JSON contraintes sur `Qwen 4` partageant le même KV-cache + casting auto des 18 voix FR + bibliothèque 1 clic (**📚 Scénarios**) | Compilation complète d'un PDF anglais → Pack FR jouable en **~90 s** (100 % local), 2 scénarios CC prêts à jouer |
+| **Compilateur de Scénarios Humains** | ✅ Terminé | Pipeline hors-partie ([scenario_compiler.py](../backend/scenario_compiler.py)) : extraction PDF multi-colonnes (`pymupdf`), Markdown/TXT/JSON, détection EN→FR, 4 passes JSON contraintes sur `Qwen 4` partageant le même KV-cache + casting dans la banque de 200 voix + bibliothèque 1 clic (**📚 Scénarios**) | Compilation complète d'un PDF anglais → Pack FR jouable en **~90 s** (100 % local), 2 scénarios CC prêts à jouer |
 | **World Engine (Règles D20)** | ✅ Terminé | Moteur déterministe Python + SQLite ([world_engine.py](../backend/world_engine.py), [dice.py](../backend/dice.py)) : 6 stats, compétences, critiques 1/20, combat/initiative, inventaire, quêtes, relations PNJ | 0 Go VRAM, exécution < 1 ms |
 | **Mémoire Long Terme (RAG)** | ✅ Terminé | SQLite + `embeddinggemma-2:270m` forcé sur CPU (`num_gpu=0`) + fast-path lexical ([memory.py](../backend/memory.py)) | **0 Go VRAM** (laisse 100 % du GPU à Qwen 4 + TTS) |
 | **Reconnaissance vocale (STT)** | ✅ Terminé | `faster-whisper` (`small` int8 sur CPU Ryzen 9800X3D) + vocabulaire dynamique de campagne ([stt_service.py](../backend/stt_service.py)) | **0 Go VRAM**, ~0,4–0,5 s |
@@ -57,30 +69,38 @@
 - **Nettoyage disque** : suppression du GGUF Gemma 4 (`15,64 Go` libérés).
 - **50 scénarios humains téléchargés** (10 × Cyberpunk, Fantasy, Warhammer, Cthulhu, Médiéval-Fantastique) dans `data/scenarios/sources/`, catalogue filtrable et compilation 1 clic dans **📚 Scénarios** (voir [SCENARIOS_HUMAINS.md](SCENARIOS_HUMAINS.md)).
 - **200 voix FR verrouillées** : `voice_catalog_200.py`, `.wav` + `.npz`, table SQLite, matcher universe-aware, **🎙️ Explorateur des 200 Voix** dans ⚙️. Audit Whisper FR + F0 ; quelques voix limites restent perfectibles.
-- **Mémoire 3 niveaux, contexte `16 384` tokens** : scène instantanée (jusqu'à 36 messages + journal de combat, sans RAG au milieu d'une scène), chronique glissante `campaign_recap`, état SQLite déterministe + RAG CPU.
-- **Horloge de temps de fiction** : `elapsed_minutes` interprété par le MJ (jamais le temps réel des joueurs), tour de combat plafonné à 1 min, voyage 5 h = 300 min, horloges de menace liées au temps.
+- **Mémoire 3 niveaux, contexte `16 384` tokens** : scène instantanée (jusqu'à 36 messages + journal de combat, avec recherche de souvenirs), chronique glissante `campaign_recap`, état SQLite déterministe + RAG CPU.
+- **Horloge de temps de fiction** : `elapsed_minutes` interprété par le MJ (jamais le temps réel des joueurs), tour de combat plafonné à 1 min, trajet manuel de 5 h validé à 300 min, horloges de menace liées au temps.
 - Tests : `test_world_engine`, `test_api`, `test_story_director` OK.
 
 ---
 
 ## 3. Ce qu'il reste à faire (Roadmap priorisée)
 
-### Priorité 1 — Scénarios humains & Directeur d'Histoire (anti-slop) ✅ Terminé !
-- [x] **Directeur d'Histoire déterministe (`Story Director`)** : graphe de nœuds (`story_nodes`), horloges de menace (`threat_clocks`), *flags* (`story_flags`) et fiches PNJ enrichies (`veut`, `sait`, `cache` + `condition_craquage`).
-- [x] **Compilateur / Importateur de vrais scénarios (PDF / Markdown / TXT / JSON)** : pipeline 4 passes JSON contraintes avec traduction FR automatique, casting des 18 voix FR, API et UI **📚 Scénarios**.
-- [x] **Premiers vrais scénarios humains chargés** : *La Flèche Aveugle au Ciel* (*The Sky-Blind Spire*) et *Lady Blackbird* prêts à lancer dans la base et la bibliothèque.
+### Priorité 1 — Vérifier la fidélité en jeu
 
-### Priorité 2 — Polissage Voix, Cerveau & Immersion *(prochaine étape)*
+1. [ ] Choisir un module long et relever dans le PDF les indices obligatoires, leurs pages et les conditions du dénouement. Comparer le pack généré à cette liste et signaler les éléments manquants.
+2. [ ] Refaire les 50 tours après correctifs. Vérifier les promesses, les objets confiés, les dettes et les informations connues de chaque PNJ avant et après reprise.
+3. [ ] Tester les déplacements en texte libre et les combats. Comparer lieu, durée, PV et inventaire racontés à l’état SQLite. Signaler toute divergence au MJ.
+4. [ ] Permettre de reprendre une compilation interrompue au dernier bloc validé et afficher sa progression.
+
+### Priorité 2 — Confort de jeu et immersion
+
+- [ ] Tester les voix en dialogue avec micro, bruit de fond et interruptions. Vérifier la distinction des PNJ proches et le retour du son après prise de parole.
+- [ ] Ajouter une interface de sauvegarde avec aperçu de la partie, date, taille et restauration dans une copie.
+
+- [x] **Revue vocale du 21 décembre** — extrait écouté pour les 200 voix, 20 références remplacées et testées sur une réplique commune en synthèse. 200 WAV distincts, 200 empreintes lisibles, index et SQLite concordants. 185 références passent les seuils automatiques, 10 sont hors plage de hauteur et 5 sous 80 % de mots retrouvés. Les alertes ne mesurent pas directement le naturel. [Comparatif avant, après et en jeu](../data/comparatif.html) et [banque complète](../data/ecoute.html) disponibles en local. Originaux dans `data/avant_revue/`. Relancer avec `python -m backend.audit_voice_bank`.
+- [x] **[Validation de 50 tours et mode d’emploi des sauvegardes](VALIDATION_50.md)** — découpage sans perte des 50 PDF, reprise à mi-parcours, deux combats, rappel des engagements, sauvegarde quotidienne et export complet, ambiances Web Audio.
 - [x] ~~Supprimer le GGUF Gemma 4 pour libérer ~16 Go~~ *(fait : 15,64 Go libérés)*.
-- [ ] **Test optionnel `Qwen4-35B-A3B` en `UD-Q2_K_XL` (+3 Go)** : vérifier si ce cran au-dessus gomme les rares micro-fautes d'orthographe du `UD-IQ2_XS` tout en gardant la même vitesse.
 - [ ] **UI d'ajout de voix perso dans la Banque FR** : brancher un bouton dans ⚙️ vers `POST /api/voices/bank/upload` pour importer directement des voix créées avec *VoiceStudio* ou des extraits `.wav`/`.mp3`.
-- [ ] **Ambiance sonore / musique locale** (piste *ACE Music* ou boucles locales par lieu/combat) et/ou portraits/illustrations de scènes.
+- [ ] **Musique locale et portraits** — cinq ambiances procédurales disponibles.
 - [ ] **Affinage VAD `faster-whisper`** : ajuster `vad_filter` dans [stt_service.py](../backend/stt_service.py) si des phrases vocales très courtes (< 1,5 s) sont encore coupées.
 
-### Priorité 3 — Multi-utilisateurs & Distance *(mis de côté pour plus tard)*
+### Priorité 3 — Accès à plusieurs joueurs
+- [ ] Avant tout partage, contrôler les permissions côté serveur et vérifier que les secrets du MJ restent absents des données envoyées aux joueurs.
 - [ ] **Mode multi-joueurs LAN Wi-Fi** : essais réels à plusieurs téléphones autour d'une table.
 - [ ] **Jeu à distance sur Internet** : bouton **🌐 Partager sur Internet** via Cloudflare Tunnel (`cloudflared`) + mot de passe de table optionnel.
-- [ ] **Export / sauvegarde / duplication de campagnes**.
+- [ ] **Duplication sélective d’une campagne** — export et restauration de la base complète disponibles.
 
 ---
 

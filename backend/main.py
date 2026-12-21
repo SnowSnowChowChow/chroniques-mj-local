@@ -28,6 +28,7 @@ from .config import (
     get_lan_ip,
     settings,
 )
+from .backup import daily
 from .database import Database, new_id
 from .default_campaign import PLAYER_TEMPLATES, seed_default_fantasy_campaign
 from .dice import roll_expression
@@ -48,6 +49,7 @@ from .models import (
     VoicePreviewRequest,
 )
 from .scenario_compiler import (
+    catalog_pdf_path,
     get_source_catalog_item,
     import_scenario_file,
     instantiate_scenario_pack,
@@ -67,6 +69,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("chroniques.server")
 
+daily()
 db = Database()
 engine = WorldEngine(db)
 memory = MemoryManager(db)
@@ -209,6 +212,7 @@ async def get_system_info() -> dict[str, Any]:
         "gpu": _gpu_info(),
         "llm": llama_service.status(),
         "ollama": ollama_info,
+        "memory_mode": memory.last_recall_mode,
         "stt": stt_service.status(),
         "tts": tts_service.status(),
         "settings": settings.all(),
@@ -482,7 +486,7 @@ async def compile_catalog_source_scenario(source_id: str, use_ai: bool = True) -
     item = get_source_catalog_item(source_id)
     if not item:
         raise HTTPException(status_code=404, detail=f"Scénario source introuvable : {source_id}")
-    pdf_path = BASE_DIR / item["rel_path"]
+    pdf_path = catalog_pdf_path(item)
     if not pdf_path.exists():
         raise HTTPException(status_code=404, detail="Fichier PDF manquant sur disque.")
     try:
@@ -782,12 +786,23 @@ async def manual_roll(campaign_id: str, req: ManualRollRequest) -> dict[str, Any
 
 @app.post("/api/campaigns/{campaign_id}/move")
 async def move_location(campaign_id: str, req: MoveLocationRequest) -> dict[str, Any]:
+    if hub.get_turn_lock(campaign_id).locked():
+        raise HTTPException(status_code=409, detail="Attendez la fin du tour.")
     loc = db.get_location(req.location_id)
     if not loc or loc["campaign_id"] != campaign_id:
         raise HTTPException(status_code=404, detail="Lieu introuvable")
+    camp = db.get_campaign(campaign_id)
+    if (camp.get("combat") or {}).get("active"):
+        raise HTTPException(status_code=409, detail="Terminez le combat ou fuyez avant de voyager.")
+    if camp["current_location_id"] == loc["id"]:
+        raise HTTPException(status_code=409, detail="Vous êtes déjà sur place.")
     db.update_campaign(campaign_id, {"current_location_id": loc["id"]})
     db.upsert_location(campaign_id, {**loc, "discovered": True})
-    d_facts, d_events = engine.director.process_turn_mechanics(campaign_id, rolls=[], moved_location=True)
+    _, ticks, time_facts = engine.advance_world_minutes(campaign_id, req.elapsed_minutes)
+    d_facts, d_events = engine.director.process_turn_mechanics(
+        campaign_id, rolls=[], moved_location=True, time_clock_ticks=ticks
+    )
+    d_facts = time_facts + d_facts
     if d_events:
         engine.director.finalize_turn(campaign_id, made_progress=True, in_combat=False, new_events=d_events)
     snap = engine.get_snapshot(campaign_id)

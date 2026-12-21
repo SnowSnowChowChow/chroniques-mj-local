@@ -114,7 +114,22 @@
     if (!state.audioPlaying) playNextVoice();
   }
 
+  const sceneAudio = new SceneAudio();
+  let previewAudio = null;
+  function updateSceneAudio() {
+    const choice = $("sceneMode").value;
+    const mode = choice === "auto" ? SceneAudio.select(state.snapshot) : choice;
+    const enabled = mode !== "off" && shouldPlayAudioHere() && !state.isRecording && !state.handsFree;
+    const amount = enabled ? Number($("sceneLevel").value) / 100 : 0;
+    const playing = state.audioPlaying || state.pcmActiveSources.size || previewAudio;
+    sceneAudio.update(state.pcmAudioCtx, mode, amount, playing);
+    const names = {fire:"Feu", wind:"Vent", rain:"Pluie", depths:"Souterrain", battle:"Combat"};
+    $("sceneStatus").textContent = amount ? names[mode] + " · " + $("sceneLevel").value + " %" :
+      choice === "off" ? "Désactivée" : "En pause";
+  }
+
   function setSpeakingIndicator(speakerName) {
+    updateSceneAudio();
     const box = $("nowSpeaking");
     if (speakerName) {
       $("nowSpeakingName").textContent = speakerName;
@@ -468,6 +483,7 @@
 
   function renderAll(rerenderFeed = true) {
     if (!state.snapshot) return;
+    updateSceneAudio();
     const camp = state.snapshot.campaign;
     const loc = state.snapshot.current_location;
 
@@ -1204,11 +1220,20 @@
   }
 
   async function moveLocation(locId) {
+    const dialog = $("travelDialog");
+    const campaign = state.campaignId;
+    const place = state.snapshot.locations.find(l => l.id === locId);
+    $("travelTitle").textContent = "Voyager vers " + (place?.name || "la destination");
+    $("travelMinutes").value = 0;
+    dialog.returnValue = "";
+    dialog.showModal();
+    await new Promise(resolve => dialog.addEventListener("close", resolve, {once:true}));
+    if (dialog.returnValue !== "go" || state.campaignId !== campaign) return;
     try {
       await api(`/api/campaigns/${state.campaignId}/move`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ location_id: locId }),
+        body: JSON.stringify({ location_id: locId, elapsed_minutes: $("travelMinutes").valueAsNumber }),
       });
       toast("Déplacement effectué !");
     } catch (err) {
@@ -1225,8 +1250,15 @@
         body: JSON.stringify({ speaker, style, fx, text }),
       });
       if (res.audio_url) {
-        const a = new Audio(res.audio_url);
-        a.play();
+        previewAudio?.pause();
+        const a = previewAudio = new Audio(res.audio_url);
+        const clear = () => {
+          if (previewAudio === a) previewAudio = null;
+          updateSceneAudio();
+        };
+        a.onended = a.onerror = clear;
+        updateSceneAudio();
+        try { await a.play(); } catch (err) { clear(); throw err; }
         toast(`Voix ${speaker} générée en ${res.elapsed_sec}s`);
       } else {
         toast("Mode navigateur actif (ou Qwen3-TTS indisponible).");
@@ -1269,6 +1301,7 @@
       state.recordedChunks = [];
       state.mediaRecorder = mr;
       state.isRecording = true;
+      updateSceneAudio();
 
       mr.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
@@ -1291,6 +1324,7 @@
   function stopRecording() {
     if (!state.isRecording) return;
     state.isRecording = false;
+    updateSceneAudio();
     $("micBtn").classList.remove("recording");
     $("micLabel").textContent = "Maintenir pour parler";
     if (state.mediaRecorder && state.mediaRecorder.state !== "inactive") {
@@ -1327,6 +1361,7 @@
   // Mode Mains-Libres (détection automatique de parole VAD via Web Audio)
   async function toggleHandsFree(enabled) {
     state.handsFree = enabled;
+    updateSceneAudio();
     if (!enabled) {
       if (state.vadRaf) cancelAnimationFrame(state.vadRaf);
       if (state.isRecording) stopRecording();
@@ -1375,6 +1410,7 @@
     } catch (err) {
       $("handsFreeToggle").checked = false;
       state.handsFree = false;
+      updateSceneAudio();
       toast(err.message);
     }
   }
@@ -1385,6 +1421,7 @@
     try {
       const info = await api("/api/system/info");
       state.system = info;
+      $("memoryMode").textContent = "Dernière recherche mémoire du serveur · " + (info.memory_mode || "en attente");
 
       const pOl = $("pillOllama");
       const llm = info.llm || {};
@@ -1564,6 +1601,15 @@
   // ===================== ÉVÉNEMENTS DOM =====================
 
   function bindEvents() {
+    for (const id of ["sceneMode", "sceneLevel"]) {
+      const el = $(id);
+      el.value = localStorage.getItem("chroniques_" + id) ?? el.value;
+      el.oninput = () => {
+        localStorage.setItem("chroniques_" + id, el.value);
+        getPcmAudioCtx();
+        updateSceneAudio();
+      };
+    }
     $("modeBadge").textContent = IS_PLAYER_MODE ? "Appareil Joueur Wi-Fi" : "Table MJ Locale (PC)";
 
     // Onglets colonne droite
@@ -1635,7 +1681,12 @@
     $("toggleAudioBtn").onclick = () => {
       state.localAudioEnabled = !state.localAudioEnabled;
       $("toggleAudioBtn").textContent = state.localAudioEnabled ? "🔊" : "🔇";
-      if (!state.localAudioEnabled) skipCurrentVoice();
+      if (!state.localAudioEnabled) {
+        previewAudio?.pause();
+        previewAudio = null;
+        skipCurrentVoice();
+      }
+      updateSceneAudio();
       toast(state.localAudioEnabled ? "Son activé sur cet appareil" : "Son coupé sur cet appareil");
     };
     $("skipAudioBtn").onclick = skipCurrentVoice;
@@ -2057,6 +2108,7 @@
     // Débloquer l'AudioContext dès la 1re interaction utilisateur pour un streaming PCM sans délai
     const unlockAudio = () => {
       getPcmAudioCtx();
+      updateSceneAudio();
       document.removeEventListener("pointerdown", unlockAudio);
       document.removeEventListener("keydown", unlockAudio);
     };
