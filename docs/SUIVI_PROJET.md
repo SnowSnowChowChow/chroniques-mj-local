@@ -8,7 +8,18 @@
 
 ## 1. État actuel (V3.2)
 
-**[Reprise rapide · PNJ et 100 tours](VALIDATION_100.md)** — Qwen4 inchangé. Prochaine tâche : fiabiliser la résolution des étapes sans aide du script. Reproduire le tour 100 sur une nouvelle copie de la Flèche.
+**[Reprise rapide · PNJ et 100 tours](VALIDATION_100.md)** — Qwen4 inchangé. Commencer par reproduire le tour 100 sur une nouvelle copie de la Flèche.
+
+### Six améliorations à traiter après la V3.2
+
+| Priorité | Objectif | Comment le vérifier |
+|---|---|---|
+| P1 | Synchroniser la narration et la sauvegarde | Détruire l’autel sans intervention du script. Après redémarrage, la quête doit être résolue une seule fois. |
+| P1 | Mémoriser les témoins, rumeurs et promesses | Un témoin se rappelle une promesse. Un absent ne la connaît qu’après transmission et peut citer sa source. |
+| P1 | Jouer 100 tours libres et tester plusieurs fins | Laisser les joueurs choisir les déplacements et les actions. Rejouer la bifurcation finale pour comparer le vœu et la destruction de l’autel. |
+| P2 | Faire agir les PNJ selon leurs motivations | Face à une promesse rompue, vérifier que chaque PNJ réagit selon ses intérêts et ce qu’il sait, sans décider pour le joueur. |
+| P2 | Poursuivre l’écoute des 200 voix en jeu | Comparer à l’aveugle les timbres proches, vérifier le naturel et l’archétype sur plusieurs répliques, puis régénérer et réécouter les voix qui posent problème. |
+| P3 | Renforcer les ambiances sonores | Tester les transitions entre lieux et combats avec le micro ouvert. Vérifier que les voix restent intelligibles. |
 
 | Contrôle | Résultat et limite |
 |---|---|
