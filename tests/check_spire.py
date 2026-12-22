@@ -25,7 +25,7 @@ def check():
         url = f"/api/campaigns/{cid}/director/nodes/{final['id']}/confirm"
         def clock():
             return db.get_threat_clock_by_key(cid,"clk_cecite_bleu")
-        with patch.object(main,"db",db), patch.object(main,"engine",engine), TestClient(main.app) as client:
+        with patch.object(main,"db",db), patch.object(main,"engine",engine), TestClient(main.app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
             assert client.post(url).status_code == 409
             engine.advance_world_minutes(cid,120)
             for _ in range(12):

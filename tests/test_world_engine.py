@@ -72,7 +72,8 @@ def test_world_engine_combat_and_mutations() -> None:
             cur = engine.get_snapshot(cid)["combat"]
             if not cur.get("active"):
                 break
-            engine.execute_player_combat_action(cid, p1["id"], action="attack", target_hint="Gobelin Test")
+            fighter = engine.current_fighter(cid) or p1
+            engine.execute_player_combat_action(cid, fighter["id"], action="attack", target_hint="Gobelin Test")
 
         after = engine.get_snapshot(cid)
         assert after["combat"]["active"] is False

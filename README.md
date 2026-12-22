@@ -4,7 +4,7 @@ Un Maître du Jeu vocal **100 % local** inspiré de **Voyage.io**, optimisé pou
 
 > 📋 **Suivi du projet & Roadmap :** [docs/SUIVI_PROJET.md](docs/SUIVI_PROJET.md) · **Benchmarks RTX 5070 :** [docs/BENCHMARK_LLM.md](docs/BENCHMARK_LLM.md) · **Scénarios humains gratuits :** [docs/SCENARIOS_HUMAINS.md](docs/SCENARIOS_HUMAINS.md)
 
-[Reprise V3.2 et dialogues PNJ](docs/VALIDATION_100.md) · [Validation des 50 tours et guide des sauvegardes](docs/VALIDATION_50.md) · [Audit initial](docs/AUDIT_PROJET.md)
+[Parties de 100 tours et dialogues PNJ](docs/VALIDATION_100.md) · [Validation des 50 tours et guide des sauvegardes](docs/VALIDATION_50.md) · [Audit initial](docs/AUDIT_PROJET.md)
 
 Les campagnes, PDF, voix et modèles restent locaux dans le dossier `data/`. Un clone GitHub seul ne restaure pas ces fichiers.
 
@@ -54,7 +54,27 @@ Double-cliquez sur **`launch.bat`** (ou lancez `.\launch.ps1` dans PowerShell), 
 
 Le serveur démarre deux accès simultanés :
 - **Sur le PC hôte (Table)** : `http://localhost:8000` (aucune alerte certificat, micro direct).
-- **Sur les téléphones en Wi-Fi (optionnel)** : `https://<IP_WIFI>:8443/?mode=player` (cliquez sur **📱 Wi-Fi** pour le QR Code ; acceptez une fois le certificat auto-signé local pour activer le micro sur iOS/Android).
+- **Sur les téléphones en Wi-Fi (optionnel)** : cliquez sur **📱 Wi-Fi** et scannez le QR Code. Il contient la clé de la table : sans elle, l'accès est refusé. Acceptez une fois le certificat auto-signé local pour activer le micro sur iOS/Android. Les téléphones ne voient ni les secrets du scénario ni les commandes du MJ. L'accès Wi-Fi peut être coupé dans ⚙️.
+
+### Pendant la partie
+- **🎭 Action** : votre héros agit ou parle dans l'histoire. Maintenez le bouton (ou Espace) pour parler, ou écrivez puis **Agir** (Entrée).
+- **💬 Question** : vous parlez au MJ hors jeu (argent, points de vie, règles, rappel de l'histoire). Aucun PNJ ne répond et le temps n'avance pas. Maintenez le bouton, ou écrivez puis **Question** (Maj + Entrée). En mains-libres, commencez par « MJ, … ».
+- **Annuler le tour** : revient avant la dernière action (10 tours au maximum) : récit, dés, objets, horloge et indices.
+- **Couper le MJ** : arrête la voix en cours sans toucher à la partie.
+- **Repos** : court ou long. Le temps passe et les menaces avancent.
+- **📖 Résumé MJ** ou « Où en sommes-nous ? » : le MJ rappelle la situation sans faire avancer l'histoire.
+
+### Lancer les tests
+Les tests n'utilisent ni le modèle ni la voix. Le dossier indiqué par `CHRONIQUES_DATA_DIR` protège vos vraies parties ; il lui faut une copie des scénarios et de la banque de voix :
+```powershell
+$env:CHRONIQUES_DATA_DIR = "$env:TEMP\chroniques-tests"
+New-Item -ItemType Directory -Force "$env:CHRONIQUES_DATA_DIR\scenarios"
+Copy-Item data\scenarios\*.json "$env:CHRONIQUES_DATA_DIR\scenarios\"
+Copy-Item -Recurse -Force data\voice_bank "$env:CHRONIQUES_DATA_DIR\"
+$env:PYTHONPATH = "."; $env:MJ_LLM_BACKEND = "ollama"; $env:OLLAMA_URL = "http://127.0.0.1:9"; $env:MJ_TTS_ENGINE = "browser"
+.\.venv\Scripts\python.exe -X utf8 tests\test_revision_v35.py
+```
+Même commande pour les autres fichiers `tests/test_*.py`. La partie libre de 100 tours avec le vrai modèle est décrite dans [docs/VALIDATION_100.md](docs/VALIDATION_100.md).
 
 ---
 

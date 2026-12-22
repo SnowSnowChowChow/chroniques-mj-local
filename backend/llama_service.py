@@ -35,6 +35,7 @@ class LlamaServerManager:
         self._state: str = "idle"  # idle | loading | ready | error | unavailable
         self._last_error: str = ""
         self._lock = asyncio.Lock()
+        self._infer_lock = asyncio.Lock()
         atexit.register(self.stop_sync)
 
     @property
@@ -251,7 +252,31 @@ class LlamaServerManager:
                 logger.warning("Warmup ping llama-server ignoré: %s", exc)
         return self.status()
 
+    def is_busy(self) -> bool:
+        return self._infer_lock.locked()
+
     async def stream_chat(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float = 0.78,
+        max_tokens: int = 520,
+        stop: list[str] | None = None,
+        json_mode: bool = False,
+    ) -> AsyncIterator[str]:
+        """Streame les tokens générés de façon sérialisée (protège le slot unique -np 1 et le KV-cache)."""
+        async with self._infer_lock:
+            async for tok in self._stream_chat_unlocked(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stop=stop,
+                json_mode=json_mode,
+            ):
+                yield tok
+
+    async def _stream_chat_unlocked(
         self,
         system_prompt: str,
         user_prompt: str,
@@ -272,6 +297,8 @@ class LlamaServerManager:
                     "stream": True,
                     "temperature": temperature,
                     "top_p": 0.9,
+                    "repeat_penalty": 1.12,
+                    "presence_penalty": 0.30,
                     "max_tokens": max_tokens,
                     "chat_template_kwargs": {"enable_thinking": False},
                     "messages": [
@@ -281,6 +308,8 @@ class LlamaServerManager:
                 }
                 if json_mode:
                     payload["response_format"] = {"type": "json_object"}
+                    # Du JSON répète forcément ses clés : le pénaliser le déforme.
+                    payload["repeat_penalty"], payload["presence_penalty"] = 1.0, 0.0
                 if stop:
                     payload["stop"] = stop
 
@@ -318,6 +347,7 @@ class LlamaServerManager:
             "stream": True,
             "options": {
                 "temperature": temperature,
+                "repeat_penalty": 1.12,
                 "num_ctx": num_ctx,
                 "num_predict": max_tokens,
             },

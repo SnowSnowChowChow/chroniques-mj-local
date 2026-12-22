@@ -79,6 +79,65 @@ class PerspectiveTests(unittest.IsolatedAsyncioTestCase):
         director.resolve_node(self.cid,"node_bois_embuscade")
         self.assertTrue(self.db.has_story_flag(self.cid,"spire_located"))
 
+    async def test_voice_separation_crash_guard_and_gm_assistant(self):
+        # 1. Garde anti-crash si encounter.enemies contient une string (ex: ["Duk-Duk"])
+        self.db.upsert_story_node(
+            self.cid,
+            {
+                "node_key": "node_str_enemy",
+                "title": "Tombeau",
+                "location_id": self.db.get_campaign(self.cid)["current_location_id"],
+                "status": "active",
+                "summary": "Défense du tombeau",
+                "encounter": {"reason": "Défense", "enemies": ["Bram l'Aubergiste"]},
+            },
+        )
+        snap = self.engine.get_snapshot(self.cid)
+        block = self.engine.director.format_prompt_block(snap)
+        self.assertIn("Bram l'Aubergiste:", block)
+
+        # 2. Séparation automatique : didascalies 3e personne -> MJ, paroles « ... » -> PNJ,
+        #    et « NomPNJ: ... » en milieu de [NARRATEUR] -> bascule vers le PNJ + reset ignore
+        async def mixed_stream(**kwargs):
+            yield "[RÉFLEXION] Note interne à ignorer sur une seule ligne\n"
+            yield "[PNJ:Bram l'Aubergiste|méfiant] Tu me fais répéter ? » Il pose l'éponge, s'essuie les mains sur son tablier. « Ça fait trois nuits que ce bourg déraille.\n"
+            yield "[NARRATEUR] Les poutres craquent au-dessus du comptoir. Bram l'Aubergiste: Vous comptez nous aider ou juste boire ?\n"
+
+        with patch.object(llama_service, "stream_chat", mixed_stream):
+            res = await self.turn("Que se passe-t-il ici ?")
+
+        msgs = res["messages"]
+        self.assertGreaterEqual(len(msgs), 4)
+        # 1re réplique : parole de Bram
+        self.assertEqual(msgs[0]["role"], "npc")
+        self.assertIn("Tu me fais répéter", msgs[0]["text"])
+        # 2e réplique : geste 3e personne remis sur la voix du Maître du Jeu !
+        self.assertEqual(msgs[1]["role"], "narrator")
+        self.assertIn("pose l'éponge", msgs[1]["text"])
+        # 3e réplique : suite de parole de Bram
+        self.assertEqual(msgs[2]["role"], "npc")
+        self.assertIn("trois nuits", msgs[2]["text"])
+        # Dernière réplique : bascule auto de « Bram l'Aubergiste: ... » depuis [NARRATEUR] vers Bram !
+        self.assertEqual(msgs[-1]["role"], "npc")
+        self.assertEqual(msgs[-1]["speaker_id"], "npc_bram")
+        self.assertIn("Vous comptez nous aider", msgs[-1]["text"])
+
+        # 3. Demande hors-jeu au MJ (« Là, je parle au MJ... résumé ») + Indice subtil MJ
+        with patch.object(llama_service, "chat", AsyncMock(return_value="Voici le point clair sur votre aventure.")):
+            ooc_res = await self.turn("Là, je parle au MJ, je comprends pas trop l'histoire, fais-moi un résumé.")
+            self.assertIn("assistant", ooc_res)
+            self.assertEqual(ooc_res["assistant"]["kind"], "recap")
+            self.assertIn("point clair", ooc_res["assistant"]["text"])
+
+        with patch.object(
+            llama_service,
+            "chat",
+            AsyncMock(return_value="Observez la serrure et interrogez l'aubergiste.\n[SUGGESTIONS] Parler à Bram | Inspecter la porte"),
+        ):
+            hint_res = await self.gm.generate_subtle_hint(self.cid)
+            self.assertEqual(hint_res["kind"], "hint")
+            self.assertEqual(len(hint_res["suggested_actions"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

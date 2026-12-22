@@ -1,7 +1,8 @@
 /* Chroniques — Client Temps Réel Multi-Appareils (Table PC + Téléphones Wi-Fi) */
 (() => {
   const params = new URLSearchParams(window.location.search);
-  const IS_PLAYER_MODE = params.get("mode") === "player" || window.innerWidth <= 980;
+  // Le serveur a le dernier mot : hors du PC de la table, un appareil est toujours joueur.
+  let IS_PLAYER_MODE = params.get("mode") === "player";
   const INITIAL_CAMPAIGN_PARAM = params.get("campaign") || "";
 
   const state = {
@@ -18,6 +19,8 @@
     pcmAudioCtx: null,
     pcmNextTime: 0,
     pcmActiveSources: new Set(),
+    userAudioUnlocked: false,
+    deferredVoiceItems: [],
     streamCards: {},
     isRecording: false,
     mediaRecorder: null,
@@ -32,6 +35,11 @@
     voiceCatalog: [],
     scenarioSources: [],
     scenarioSourceCategory: "all",
+    voiceMuted: false,
+    micHeld: false,
+    micStarting: false,
+    feedCampaignId: "",
+    lastFighter: "",
   };
 
   const UNIVERSE_PRESETS = {
@@ -69,12 +77,12 @@
 
   const $ = (id) => document.getElementById(id);
 
-  function toast(msg) {
+  function toast(msg, duration = 4200) {
     const el = document.createElement("div");
     el.className = "toast";
     el.textContent = msg;
     $("toastContainer").appendChild(el);
-    setTimeout(() => el.remove(), 4200);
+    setTimeout(() => el.remove(), duration);
   }
 
   function escapeHtml(str) {
@@ -93,9 +101,23 @@
         const j = await res.json();
         detail = j.detail || detail;
       } catch {}
-      throw new Error(detail);
+      const error = new Error(detail);
+      error.status = res.status;
+      throw error;
     }
     return res.json();
+  }
+
+  function applyMode() {
+    document.body.classList.toggle("player-mode", IS_PLAYER_MODE);
+    $("modeBadge").textContent = IS_PLAYER_MODE ? "Appareil Joueur Wi-Fi" : "Table MJ Locale (PC)";
+    if (IS_PLAYER_MODE) state.showGmSpoilers = false;
+  }
+
+  function showImportNotes(validation) {
+    const notes = [...(validation?.errors || []), ...(validation?.warnings || [])];
+    for (const note of notes.slice(0, 4)) toast(`⚠️ ${note}`, 14000);
+    if (notes.length > 4) toast(`⚠️ … et ${notes.length - 4} autre(s) point(s) à relire dans ce scénario.`, 14000);
   }
 
   // ===================== AUDIO MULTI-VOIX EN FILE =====================
@@ -110,6 +132,10 @@
 
   function enqueueVoice(item) {
     if (!shouldPlayAudioHere()) return;
+    if (!state.userAudioUnlocked) {
+      state.deferredVoiceItems.push(item);
+      return;
+    }
     state.audioQueue.push(item);
     if (!state.audioPlaying) playNextVoice();
   }
@@ -264,6 +290,7 @@
 
   function enqueuePcmChunk(evt) {
     if (!shouldPlayAudioHere() || !evt.pcm_b64) return;
+    if (!state.userAudioUnlocked) return;
     const ctx = getPcmAudioCtx();
     if (!ctx) return;
 
@@ -311,6 +338,21 @@
     playNextVoice();
   }
 
+  // Coupe tout ce qui parle ici, et ignore la suite de la réplique jusqu'au prochain tour.
+  function silenceGm() {
+    state.voiceMuted = true;
+    state.audioQueue = [];
+    state.deferredVoiceItems = [];
+    previewAudio?.pause();
+    previewAudio = null;
+    skipCurrentVoice();
+  }
+
+  function stopGmVoice() {
+    silenceGm();
+    api(`/api/campaigns/${state.campaignId}/voice/stop`, { method: "POST" }).catch((err) => toast(err.message));
+  }
+
   // ===================== WEBSOCKET TEMPS RÉEL =====================
 
   function connectWebSocket(campaignId) {
@@ -335,8 +377,9 @@
       } catch {}
     };
     ws.onclose = () => {
+      // Une connexion remplacée volontairement ne doit pas en rouvrir une autre.
       setTimeout(() => {
-        if (state.campaignId === campaignId) connectWebSocket(campaignId);
+        if (state.ws === ws && state.campaignId === campaignId) connectWebSocket(campaignId);
       }, 2500);
     };
   }
@@ -360,7 +403,19 @@
           renderAll();
         }
         break;
+      case "turn_undone":
+        silenceGm();
+        state.snapshot = evt.state;
+        state.feedCampaignId = "";
+        renderAll();
+        renderSuggestions([]);
+        toast(`↩️ Tour annulé : ${evt.label}`);
+        break;
+      case "voice_stop":
+        silenceGm();
+        break;
       case "message":
+        if (evt.message?.role === "player") state.voiceMuted = false;
         if (evt.message && state.snapshot) {
           const exists = state.snapshot.messages.some((m) => m.id === evt.message.id);
           if (!exists) {
@@ -419,8 +474,13 @@
         appendMechanicsBanner(evt.rolls || [], evt.facts || []);
         scrollFeedToBottom();
         break;
+      case "gm_assistant":
+        state.voiceMuted = false;
+        appendGmAssistantCard(evt);
+        scrollFeedToBottom();
+        break;
       case "voice_pcm_chunk":
-        enqueuePcmChunk(evt);
+        if (!state.voiceMuted) enqueuePcmChunk(evt);
         break;
       case "voice_ready":
         if (state.snapshot) {
@@ -431,8 +491,12 @@
             if (!target.audio_url) target.audio_url = evt.audio_url;
           }
         }
+        if (state.voiceMuted) break;
         if (!evt.already_streamed) {
           enqueueVoice(evt);
+        } else if (!state.userAudioUnlocked && evt.audio_url) {
+          // Si le stream PCM a eu lieu avant le 1er clic navigateur (Autoplay bloqué), conserver le WAV complet pour le 1er clic
+          state.deferredVoiceItems.push(evt);
         }
         break;
       case "gm_status":
@@ -449,7 +513,7 @@
       case "turn_complete":
         if (evt.state) {
           state.snapshot = evt.state;
-          renderAll(false);
+          renderAll();
         }
         renderSuggestions(evt.suggested_actions || []);
         if (evt.timings && evt.timings.t_first_audio != null) {
@@ -481,8 +545,18 @@
     sendWsIdentity();
   }
 
-  function renderAll(rerenderFeed = true) {
+  // Sur le PC de la table, le héros dont c'est le tour est choisi tout seul.
+  function followCombatTurn() {
+    const combat = state.snapshot.combat || {};
+    const actor = combat.active ? combat.combatants?.[Number(combat.turn_index || 0)] : null;
+    const key = actor?.kind === "player" ? `${combat.round}:${actor.id}` : "";
+    if (key && key !== state.lastFighter && !IS_PLAYER_MODE) state.selectedPlayerId = actor.id;
+    state.lastFighter = key;
+  }
+
+  function renderAll() {
     if (!state.snapshot) return;
+    followCombatTurn();
     updateSceneAudio();
     const camp = state.snapshot.campaign;
     const loc = state.snapshot.current_location;
@@ -511,7 +585,9 @@
     renderDirectorPanel();
     renderNpcAndVoicesPanel();
     renderWorldPanel();
-    if (rerenderFeed) renderStoryFeed();
+    renderStoryFeed();
+    $("undoTurnBtn").disabled = !state.snapshot.undo_label;
+    $("undoTurnBtn").title = state.snapshot.undo_label ? `Annuler : ${state.snapshot.undo_label}` : "Aucun tour à annuler";
   }
 
   function renderPartyAndSheet() {
@@ -623,8 +699,7 @@
 
     $("activeSheetBox").querySelectorAll("[data-use-item]").forEach((btn) => {
       btn.onclick = () => {
-        const inCombat = !!state.snapshot?.combat?.active;
-        sendTextAction(`J'utilise ${btn.dataset.useItem}`, inCombat ? "combat_item" : "narrative", null, btn.dataset.useItem);
+        sendTextAction(`J'utilise ${btn.dataset.useItem}`, "combat_item", null, btn.dataset.useItem);
       };
     });
 
@@ -632,21 +707,37 @@
     $("quickD100Btn").onclick = () => doManualRoll("1d100", "Jet de pourcentage");
   }
 
+  // Ajoute ce qui manque sans tout effacer : les jets de dés et les cartes du MJ restent affichés.
   function renderStoryFeed() {
     const feed = $("storyFeed");
-    feed.innerHTML = "";
-    for (const m of state.snapshot?.messages || []) {
-      appendMessageToFeed(m);
+    if (state.feedCampaignId !== state.snapshot.campaign.id) {
+      feed.innerHTML = "";
+      state.streamCards = {};
+      state.feedCampaignId = state.snapshot.campaign.id;
     }
-    scrollFeedToBottom();
+    const before = feed.childElementCount;
+    for (const m of state.snapshot.messages || []) {
+      if (!findCard(m.id)) appendMessageToFeed(m);
+    }
+    if (feed.childElementCount !== before) scrollFeedToBottom();
+  }
+
+  function findCard(messageId) {
+    return $("storyFeed").querySelector(`[data-mid="${CSS.escape(messageId)}"]`);
   }
 
   function appendMessageToFeed(m) {
     const feed = $("storyFeed");
+    const known = findCard(m.id);
+    if (known) {
+      known.querySelector(".msg-text").textContent = m.text || "";
+      return known;
+    }
     const cls = m.role === "player" ? "msg-player" : m.role === "npc" ? "msg-npc" : "msg-narrator";
     const icon = m.role === "player" ? "🛡️" : m.role === "npc" ? "🎭" : "📖";
     const card = document.createElement("div");
     card.className = `msg-card ${cls}`;
+    card.dataset.mid = m.id;
 
     const rollsHtml = (m.rolls || []).length ? `<div class="roll-chips">${m.rolls.map(renderRollChip).join("")}</div>` : "";
     const speakBtn =
@@ -669,6 +760,7 @@
     const sb = card.querySelector("[data-speak-id]");
     if (sb) {
       sb.onclick = async () => {
+        state.voiceMuted = false;
         const urls = Array.isArray(m.audio_urls) && m.audio_urls.length ? m.audio_urls : m.audio_url ? [m.audio_url] : [];
         if (urls.length) {
           state.localAudioEnabled = true;
@@ -719,6 +811,53 @@
     return card;
   }
 
+  function appendGmAssistantCard(evt) {
+    if (!evt || !evt.text) return null;
+    const feed = $("storyFeed");
+    const existing = evt.id ? feed.querySelector(`[data-assistant-id="${CSS.escape(evt.id)}"]`) : null;
+    if (existing) existing.remove();
+
+    const isHint = evt.kind === "hint";
+    const isQuestion = evt.kind === "question";
+    const card = document.createElement("div");
+    card.className = `msg-card msg-narrator msg-gm-assistant ${isHint ? "msg-gm-hint" : isQuestion ? "msg-gm-off" : "msg-gm-recap"}`;
+    if (evt.id) card.dataset.assistantId = evt.id;
+
+    const icon = isHint ? "💡" : isQuestion ? "💬" : "📖";
+    const asked = evt.question
+      ? `<div class="off-question">${escapeHtml(evt.asked_by || "Joueur")} demande : « ${escapeHtml(evt.question)} »</div>`
+      : "";
+    const title = evt.title || (isHint ? "Indice subtil du Maître du Jeu" : "Rétrospective du Maître du Jeu");
+    card.innerHTML = `
+      <div class="msg-head">
+        <div class="msg-speaker">
+          <span>${icon} ${escapeHtml(title)}</span>
+        </div>
+        <button class="btn-icon" data-replay-assistant="1" title="Réécouter le Maître du Jeu">🔊</button>
+      </div>
+      ${asked}
+      <div class="msg-text">${escapeHtml(evt.text)}</div>
+    `;
+    const btn = card.querySelector("[data-replay-assistant]");
+    if (btn) {
+      btn.onclick = async () => {
+        state.localAudioEnabled = true;
+        $("toggleAudioBtn").textContent = "🔊";
+        if (evt.audio_url) {
+          enqueueVoice({ speaker_id: "narrator", speaker_name: "Maître du Jeu", audio_url: evt.audio_url, text: evt.text });
+        } else {
+          const narr = state.snapshot?.campaign?.narrator_voice || {};
+          await previewVoice(narr.speaker || "narrateur_cinema", narr.style || "", narr.fx || "narrator", evt.text);
+        }
+      };
+    }
+    feed.appendChild(card);
+    if (Array.isArray(evt.suggested_actions) && evt.suggested_actions.length) {
+      renderSuggestions(evt.suggested_actions);
+    }
+    return card;
+  }
+
   function renderSuggestions(list) {
     $("suggestionsBar").innerHTML = (list || [])
       .map((s) => `<button class="suggestion-chip">${escapeHtml(s)}</button>`)
@@ -756,6 +895,12 @@
     const combatants = combat.combatants || [];
     const tIdx = Number(combat.turn_index || 0);
     const livingEnemies = combatants.filter((c) => c.kind === "enemy" && c.alive && c.hp > 0);
+    const actor = combatants[tIdx];
+    const waiting = actor?.kind === "player" && actor.hp > 0 && actor.id !== state.selectedPlayerId;
+    const lock = waiting ? "disabled" : "";
+    const healOptions = (state.snapshot.players || [])
+      .map((p) => `<option value="${p.id}" ${p.id === state.selectedPlayerId ? "selected" : ""}>${escapeHtml(p.name)} (${p.hp}/${p.hp_max} PV)</option>`)
+      .join("");
 
     const rowsHtml = combatants
       .map((c, idx) => {
@@ -787,36 +932,43 @@
       <div class="combat-header-box">
         <div style="display:flex;justify-content:space-between;align-items:center;">
           <strong>⚔️ COMBAT — Round ${combat.round || 1}</strong>
-          <button class="btn btn-sm btn-danger" id="endCombatBtn">Terminer</button>
+          <button class="btn btn-sm btn-danger gm-only" id="endCombatBtn">Terminer</button>
         </div>
         <div class="muted" style="margin-top:3px;">${escapeHtml(combat.reason || "")}</div>
       </div>
 
       ${rowsHtml}
 
-      <div class="section-mini-title" style="margin-top:12px;">Actions rapides de combat</div>
+      <div class="section-mini-title" style="margin-top:12px;">${waiting ? `⏳ C'est à ${escapeHtml(actor.name)} d'agir` : "Actions rapides de combat"}</div>
       <select id="combatTargetSelect" style="width:100%;margin-bottom:6px;">${enemyOptions}</select>
       <div class="combat-actions-box">
-        <button class="btn btn-gold btn-sm" id="btnCombatAttack">⚔️ Attaquer</button>
-        <button class="btn btn-outline btn-sm" id="btnCombatDefend">🛡️ Se défendre</button>
-        <button class="btn btn-outline btn-sm" id="btnCombatHeal">🧪 Potion soin</button>
-        <button class="btn btn-danger btn-sm" id="btnCombatFlee">🏃 Fuir</button>
+        <button class="btn btn-gold btn-sm" id="btnCombatAttack" ${lock}>⚔️ Attaquer</button>
+        <button class="btn btn-outline btn-sm" id="btnCombatDefend" ${lock}>🛡️ Se défendre</button>
+        <button class="btn btn-outline btn-sm" id="btnCombatHeal" ${lock}>🧪 Potion soin</button>
+        <button class="btn btn-danger btn-sm" id="btnCombatFlee" ${lock}>🏃 Fuir</button>
       </div>
+      <label class="muted" style="display:block;margin-top:6px;">Potion pour
+        <select id="healTargetSelect">${healOptions}</select>
+      </label>
       <div class="muted" style="margin-top:8px;font-size:11.5px;">
         Vous pouvez aussi décrire librement votre coup au micro !
       </div>
     `;
 
-    $("endCombatBtn").onclick = async () => {
-      await api(`/api/campaigns/${state.campaignId}/combat/end`, { method: "POST" });
-    };
+    $("endCombatBtn").onclick = () =>
+      api(`/api/campaigns/${state.campaignId}/combat/end`, { method: "POST" }).catch((err) => toast(err.message));
     $("btnCombatAttack").onclick = () => {
       const tid = $("combatTargetSelect")?.value;
       const tname = $("combatTargetSelect")?.selectedOptions?.[0]?.textContent || "l'ennemi";
       sendTextAction(`J'attaque ${tname} !`, "combat_attack", tid);
     };
     $("btnCombatDefend").onclick = () => sendTextAction("J'adopte une posture défensive !", "combat_defend");
-    $("btnCombatHeal").onclick = () => sendTextAction("Je bois une potion de soin !", "combat_item", null, "potion");
+    $("btnCombatHeal").onclick = () => {
+      const target = state.snapshot.players.find((p) => p.id === $("healTargetSelect").value);
+      const self = !target || target.id === state.selectedPlayerId;
+      sendTextAction(self ? "Je bois une potion de soin !" : `Je fais boire une potion de soin à ${target.name} !`,
+                     "combat_item", target?.id || null, "potion");
+    };
     $("btnCombatFlee").onclick = () => sendTextAction("Je tente de rompre le combat et de fuir !", "combat_flee");
   }
 
@@ -951,7 +1103,7 @@
           const result = await api(`/api/campaigns/${state.campaignId}/director/nodes/${node.id}/confirm`,
                                    {method: "POST"});
           state.snapshot = result.state;
-          renderAll(false);
+          renderAll();
         } catch (err) {
           btn.disabled = false;
           toast(err.message);
@@ -1030,7 +1182,7 @@
       </div>
     `;
     const saveNarr = async () => {
-      await api(`/api/campaigns/${state.campaignId}/narrator-voice`, {
+      try { await api(`/api/campaigns/${state.campaignId}/narrator-voice`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1038,7 +1190,7 @@
           voice_style: narr.style || "Voix cinématique de narrateur en français",
           voice_fx: $("narrFxSel").value,
         }),
-      });
+      }); } catch (err) { return toast(err.message); }
       toast("Voix du Narrateur mise à jour !");
     };
     $("narrSpeakerSel").onchange = saveNarr;
@@ -1084,11 +1236,11 @@
               return `<div class="pj-sub" style="margin-top:3px;">🎙️ ${escapeHtml(metaTag)} — ${escapeHtml(vObj.physical_archetype)}</div>`;
             })()}
             ${gmNpcBox}
-            <div class="voice-mini-controls">
+            <div class="voice-mini-controls gm-only">
               <select data-npc-sp="${n.id}">${spOpts(n.voice_speaker)}</select>
               <select data-npc-fx="${n.id}">${fxOpts(n.voice_fx || "none")}</select>
             </div>
-            <div style="margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <div class="gm-only" style="margin-top:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;">
               <span class="pj-sub">${n.voice_ref_audio ? "🎤 Sample cloné prêt" : "Clonage optionnel (.wav/.mp3)"}</span>
               <label class="btn btn-sm btn-outline" style="cursor:pointer;">
                 🎤 Sample
@@ -1155,6 +1307,7 @@
 
   function renderWorldPanel() {
     const quests = state.snapshot?.quests || [];
+    const questLabels = { active: "En cours", completed: "Accomplie", failed: "Échouée" };
     $("questsListContent").innerHTML =
       quests
         .map(
@@ -1162,7 +1315,7 @@
         <div class="quest-card">
           <div style="display:flex;justify-content:space-between;">
             <strong>${escapeHtml(q.title)}</strong>
-            <span class="pill ${q.status === "completed" ? "ok" : "warn"}">${escapeHtml(q.status)}</span>
+            <span class="pill ${q.status === "completed" ? "ok" : "warn"}">${escapeHtml(questLabels[q.status] || q.status)}</span>
           </div>
           <div class="muted" style="margin:4px 0;">${escapeHtml(q.description)}</div>
           <ul style="padding-left:16px;font-size:12px;">
@@ -1211,7 +1364,7 @@
     if (!clean || !state.campaignId) return;
     const p = getSelectedPlayer();
     $("actionInput").value = "";
-    $("sendActionBtn").disabled = true;
+    $("sendActionBtn").disabled = $("sendQuestionBtn").disabled = true;
     try {
       await api(`/api/campaigns/${state.campaignId}/action`, {
         method: "POST",
@@ -1228,7 +1381,7 @@
     } catch (err) {
       toast(`Erreur action : ${err.message}`);
     } finally {
-      $("sendActionBtn").disabled = false;
+      $("sendActionBtn").disabled = $("sendQuestionBtn").disabled = false;
     }
   }
 
@@ -1282,6 +1435,7 @@
       });
       if (res.audio_url) {
         previewAudio?.pause();
+        state.voiceMuted = false;
         const a = previewAudio = new Audio(res.audio_url);
         const clear = () => {
           if (previewAudio === a) previewAudio = null;
@@ -1323,10 +1477,21 @@
     return state.activeStream;
   }
 
-  async function startRecording() {
-    if (state.isRecording) return;
+  const MIC_BUTTONS = {
+    narrative: { btn: "micBtn", label: "micLabel", idle: "Maintenir : action" },
+    ooc: { btn: "offMicBtn", label: "offMicLabel", idle: "Maintenir : question" },
+  };
+
+  // actionType : "narrative" (le héros agit) ou "ooc" (question au MJ hors jeu).
+  async function startRecording(actionType = "narrative") {
+    if (state.isRecording || state.micStarting) return;
+    state.micStarting = true;
+    const mic = MIC_BUTTONS[actionType];
     try {
       const stream = await ensureMicStream();
+      // Bouton déjà relâché pendant la demande d'autorisation : ne rien enregistrer.
+      if (!state.handsFree && !state.micHeld) return;
+      if (!state.handsFree) silenceGm();
       const mime = pickAudioMime();
       const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       state.recordedChunks = [];
@@ -1337,18 +1502,20 @@
       mr.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
       };
-      mr.onstop = () => uploadRecordedVoice(mime);
+      mr.onstop = () => uploadRecordedVoice(mime, actionType);
 
       mr.start(150);
-      $("micBtn").classList.add("recording");
-      $("micLabel").textContent = "À l'écoute... (relâchez)";
+      $(mic.btn).classList.add("recording");
+      $(mic.label).textContent = "À l'écoute... (relâchez)";
 
       const p = getSelectedPlayer();
       if (state.ws && state.ws.readyState === 1) {
-        state.ws.send(JSON.stringify({ type: "speaking", player_name: p?.name || "Joueur", active: true }));
+        state.ws.send(JSON.stringify({ type: "speaking", player_name: p?.name || "Joueur", active: true, cut_voice: !state.handsFree }));
       }
     } catch (err) {
       toast(err.message || "Accès micro refusé.");
+    } finally {
+      state.micStarting = false;
     }
   }
 
@@ -1356,14 +1523,16 @@
     if (!state.isRecording) return;
     state.isRecording = false;
     updateSceneAudio();
-    $("micBtn").classList.remove("recording");
-    $("micLabel").textContent = "Maintenir pour parler";
+    for (const mic of Object.values(MIC_BUTTONS)) {
+      $(mic.btn).classList.remove("recording");
+      $(mic.label).textContent = mic.idle;
+    }
     if (state.mediaRecorder && state.mediaRecorder.state !== "inactive") {
       state.mediaRecorder.stop();
     }
   }
 
-  async function uploadRecordedVoice(mime) {
+  async function uploadRecordedVoice(mime, actionType) {
     const blob = new Blob(state.recordedChunks, { type: mime || "audio/webm" });
     state.recordedChunks = [];
     if (blob.size < 900) return;
@@ -1374,6 +1543,7 @@
     form.append("audio", blob, `voice.${ext}`);
     form.append("player_id", p?.id || "");
     form.append("player_name", p?.name || "Joueur");
+    form.append("action_type", actionType);
 
     setGmStatus("transcribing", "Transcription de votre voix...");
     try {
@@ -1395,6 +1565,8 @@
     updateSceneAudio();
     if (!enabled) {
       if (state.vadRaf) cancelAnimationFrame(state.vadRaf);
+      state.vadCtx?.close().catch(() => {});
+      state.vadCtx = null;
       if (state.isRecording) stopRecording();
       toast("Mode mains-libres désactivé.");
       return;
@@ -1422,8 +1594,13 @@
         const rms = Math.sqrt(sum / buf.length);
         const now = performance.now();
 
-        // Ne pas s'auto-enregistrer pendant que le MJ parle
-        if (!state.audioPlaying) {
+        // Ne pas s'auto-enregistrer pendant que le MJ / un PNJ parle (WAV, streaming PCM16, preview ou synthèse navigateur + marge d'écho 180ms)
+        const pcmStillPlaying =
+          state.pcmActiveSources.size > 0 ||
+          (state.pcmAudioCtx && state.pcmNextTime > state.pcmAudioCtx.currentTime - 0.18);
+        const browserSpeaking = "speechSynthesis" in window && window.speechSynthesis.speaking;
+        const gmSpeakingNow = state.audioPlaying || pcmStillPlaying || !!previewAudio || browserSpeaking;
+        if (!gmSpeakingNow) {
           if (rms > 0.038) {
             state.vadSilenceSince = 0;
             if (!state.isRecording) startRecording();
@@ -1505,8 +1682,17 @@
       }
 
       // Remplir les options de la modale réglages
-      populateSettingsModal(info);
-    } catch {}
+      // … sauf pendant qu'on les modifie : ce rafraîchissement automatique effacerait la saisie.
+      if ($("settingsModal").classList.contains("hidden")) populateSettingsModal(info);
+      return true;
+    } catch (err) {
+      if (err.status === 401) {
+        $("locName").textContent = "Accès à la table refusé";
+        $("locAtmo").textContent = err.message;
+        setGmStatus("busy", "Scannez de nouveau le QR code de la table");
+      }
+      return false;
+    }
   }
 
   function updateSelectedVoiceArchetypeInfo() {
@@ -1550,6 +1736,7 @@
     $("setSttModel").value = info.settings.stt_model;
     $("setAudioBroadcast").value = info.settings.audio_broadcast_mode;
     $("setTtsEnabled").checked = !!info.settings.tts_enabled;
+    $("setLanEnabled").checked = info.lan_enabled !== false;
 
     $("testVoiceSpeaker").innerHTML = info.voice_speakers
       .map((v) => `<option value="${v.id}">${escapeHtml(v.label)}</option>`)
@@ -1596,15 +1783,57 @@
     }
   }
 
+  async function requestGmRecap(mode = "manual") {
+    if (!state.campaignId) return;
+    const btn = $("gmRecapBtn");
+    if (btn && mode === "manual") btn.disabled = true;
+    try {
+      const targetCamp = state.campaignId;
+      const res = await api(`/api/campaigns/${encodeURIComponent(targetCamp)}/gm-recap?mode=${encodeURIComponent(mode)}`, {
+        method: "POST",
+      });
+      if (state.campaignId === targetCamp && res?.id && res?.audio_url) {
+        const card = $("storyFeed")?.querySelector(`[data-assistant-id="${CSS.escape(res.id)}"]`);
+        if (!card) appendGmAssistantCard(res);
+      }
+    } catch (err) {
+      if (mode === "manual") toast(`Erreur résumé MJ : ${err.message}`);
+    } finally {
+      if (btn && mode === "manual") btn.disabled = false;
+    }
+  }
+
+  async function requestGmHint() {
+    if (!state.campaignId) return;
+    const btn = $("gmHintBtn");
+    if (btn) btn.disabled = true;
+    try {
+      await api(`/api/campaigns/${encodeURIComponent(state.campaignId)}/gm-hint`, {
+        method: "POST",
+      });
+    } catch (err) {
+      toast(`Erreur indice MJ : ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
   async function openCampaign(campaignId) {
     state.campaignId = campaignId;
     $("campaignSelect").value = campaignId;
-    state.snapshot = await api(`/api/campaigns/${campaignId}`);
-    renderAll(true);
+    const roleParam = IS_PLAYER_MODE ? "?role=player" : "";
+    state.snapshot = await api(`/api/campaigns/${campaignId}${roleParam}`);
+    renderAll();
     connectWebSocket(campaignId);
 
     if (IS_PLAYER_MODE && !state.snapshot.players.some((p) => p.id === state.selectedPlayerId)) {
       openPlayerJoinModal();
+    }
+    if (!IS_PLAYER_MODE) {
+      // Rétrospective automatique du MJ au lancement d'une nouvelle histoire ou à la reprise d'une sauvegarde
+      setTimeout(() => {
+        if (state.campaignId === campaignId) requestGmRecap("auto");
+      }, 250);
     }
   }
 
@@ -1641,7 +1870,7 @@
         updateSceneAudio();
       };
     }
-    $("modeBadge").textContent = IS_PLAYER_MODE ? "Appareil Joueur Wi-Fi" : "Table MJ Locale (PC)";
+    applyMode();
 
     // Onglets colonne droite
     document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -1681,25 +1910,42 @@
       e.preventDefault();
       sendTextAction($("actionInput").value);
     };
-
-    // Bouton Push-to-Talk (souris + tactile mobile)
-    const micBtn = $("micBtn");
-    micBtn.addEventListener("pointerdown", (e) => {
+    const sendQuestion = () => {
+      getPcmAudioCtx();
+      sendTextAction($("actionInput").value, "ooc");
+    };
+    $("sendQuestionBtn").onclick = sendQuestion;
+    $("actionInput").addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || !e.shiftKey) return;
       e.preventDefault();
-      startRecording();
+      if (!$("sendQuestionBtn").disabled) sendQuestion();
     });
-    window.addEventListener("pointerup", () => {
-      if (state.isRecording && !state.handsFree) stopRecording();
-    });
+
+    // Boutons Push-to-Talk (souris + tactile mobile)
+    for (const [actionType, mic] of Object.entries(MIC_BUTTONS)) {
+      $(mic.btn).addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        state.micHeld = true;
+        startRecording(actionType);
+      });
+    }
+    for (const released of ["pointerup", "pointercancel", "blur"]) {
+      window.addEventListener(released, () => {
+        state.micHeld = false;
+        if (state.isRecording && !state.handsFree) stopRecording();
+      });
+    }
 
     // Raccourci clavier Espace pour Push-to-Talk sur PC
     window.addEventListener("keydown", (e) => {
       if (e.code === "Space" && !e.repeat && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
         e.preventDefault();
+        state.micHeld = true;
         startRecording();
       }
     });
     window.addEventListener("keyup", (e) => {
+      if (e.code === "Space") state.micHeld = false;
       if (e.code === "Space" && state.isRecording && !state.handsFree) {
         e.preventDefault();
         stopRecording();
@@ -1721,19 +1967,66 @@
       toast(state.localAudioEnabled ? "Son activé sur cet appareil" : "Son coupé sur cet appareil");
     };
     $("skipAudioBtn").onclick = skipCurrentVoice;
+    $("stopVoiceBtn").onclick = stopGmVoice;
+
+    $("undoTurnBtn").onclick = async () => {
+      const label = state.snapshot?.undo_label;
+      if (!label || !confirm(`Revenir juste avant ceci ?\n\n« ${label} »\n\nTout ce qui a suivi sera effacé.`)) return;
+      try {
+        await api(`/api/campaigns/${state.campaignId}/undo`, { method: "POST" });
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+
+    $("restBtn").onclick = async () => {
+      const dialog = $("restDialog");
+      dialog.returnValue = "";
+      dialog.showModal();
+      await new Promise((resolve) => dialog.addEventListener("close", resolve, { once: true }));
+      if (!["short", "long"].includes(dialog.returnValue)) return;
+      try {
+        await api(`/api/campaigns/${state.campaignId}/rest`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ kind: dialog.returnValue }),
+        });
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+
+    // Résumé MJ & Indice subtil MJ
+    if ($("gmRecapBtn")) {
+      $("gmRecapBtn").onclick = () => {
+        getPcmAudioCtx();
+        requestGmRecap("manual");
+      };
+    }
+    if ($("gmHintBtn")) {
+      $("gmHintBtn").onclick = () => {
+        getPcmAudioCtx();
+        requestGmHint();
+      };
+    }
 
     // Lire la scène (derniers messages narrateur/PNJ)
     $("narrateSceneBtn").onclick = async () => {
       const msgs = (state.snapshot?.messages || []).filter((m) => m.role !== "player").slice(-2);
       if (!msgs.length) return;
       state.localAudioEnabled = true;
+      state.voiceMuted = false;
       $("toggleAudioBtn").textContent = "🔊";
       for (const m of msgs) {
         if (m.audio_url) {
           enqueueVoice({ speaker_id: m.speaker_id, speaker_name: m.speaker_name, audio_url: m.audio_url, text: m.text });
         } else {
           setGmStatus("voicing", `Génération vocale pour ${m.speaker_name}...`);
-          await api(`/api/campaigns/${state.campaignId}/speak/${m.id}`, { method: "POST" });
+          try {
+            await api(`/api/campaigns/${state.campaignId}/speak/${m.id}`, { method: "POST" });
+          } catch (err) {
+            toast(`Erreur voix : ${err.message}`);
+          }
         }
       }
       setGmStatus("idle", "Prêt");
@@ -1914,6 +2207,7 @@
             });
             $("scenarioModal").classList.add("hidden");
             toast(`📚 Scénario « ${res.state.campaign.title} » compilé et prêt !`);
+            showImportNotes(res.validation);
             await loadCampaignsAndOpen(res.state.campaign.id);
           } catch (err) {
             toast(`Erreur compilation : ${err.message}`);
@@ -1984,12 +2278,108 @@
           $("scenarioModal").classList.add("hidden");
           $("importScenarioForm").reset();
           toast(`📚 Scénario « ${res.state.campaign.title} » compilé et lancé !`);
+          showImportNotes(res.validation);
           await loadCampaignsAndOpen(res.state.campaign.id);
         } catch (err) {
           toast(`Erreur import scénario : ${err.message}`);
         } finally {
           btn.disabled = false;
           btn.textContent = "📥 Compiler & Lancer le scénario";
+        }
+      };
+    }
+
+    // Sauvegardes & Points de reprise
+    async function refreshBackupsModal() {
+      const infoEl = $("backupCurrentCampaignInfo");
+      const listEl = $("backupsList");
+      const cacheEl = $("audioCacheSizeLabel");
+      const camp = state.snapshot?.campaign;
+      if (infoEl && camp) {
+        const msgCount = (state.snapshot?.messages || []).length;
+        infoEl.innerHTML = `Partie active : <strong>${escapeHtml(camp.title)}</strong> · Jour ${camp.day} (${escapeHtml(camp.time_of_day || "")}) · ${msgCount} messages chargés`;
+      }
+      if (listEl) listEl.innerHTML = `<div class="muted">Chargement des sauvegardes…</div>`;
+      try {
+        const res = await api("/api/backups");
+        if (cacheEl) cacheEl.textContent = String(res.audio_cache_mb ?? 0);
+        const items = res.backups || [];
+        if (listEl) {
+          if (!items.length) {
+            listEl.innerHTML = `<div class="muted">Aucune sauvegarde locale trouvée.</div>`;
+          } else {
+            listEl.innerHTML = items
+              .map(
+                (b) => `
+                <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border:1px solid rgba(255,255,255,0.08);border-radius:6px;font-size:12px;">
+                  <div>
+                    <strong>${b.kind === "zip" ? "📦" : "🗄️"} ${escapeHtml(b.filename)}</strong>
+                    <div class="muted">${escapeHtml(b.modified_at)}</div>
+                  </div>
+                  <span class="pill">${b.size_mb} Mo</span>
+                </div>`
+              )
+              .join("");
+          }
+        }
+      } catch (err) {
+        if (listEl) listEl.innerHTML = `<div class="muted">Erreur : ${escapeHtml(err.message)}</div>`;
+      }
+    }
+
+    if ($("openBackupsBtn")) {
+      $("openBackupsBtn").onclick = () => {
+        $("backupsModal").classList.remove("hidden");
+        refreshBackupsModal();
+      };
+    }
+
+    if ($("duplicateCampaignBtn")) {
+      $("duplicateCampaignBtn").onclick = async () => {
+        if (!state.campaignId) return;
+        const btn = $("duplicateCampaignBtn");
+        btn.disabled = true;
+        btn.textContent = "⏳ Clonage…";
+        try {
+          const res = await api(`/api/campaigns/${state.campaignId}/duplicate`, { method: "POST" });
+          toast(`📌 Copie créée : « ${res.state?.campaign?.title || "Copie"} »`);
+          await loadCampaignsAndOpen(state.campaignId);
+          refreshBackupsModal();
+        } catch (err) {
+          toast(`Erreur clonage : ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "📌 Cloner cette partie";
+        }
+      };
+    }
+
+    if ($("exportBackupZipBtn")) {
+      $("exportBackupZipBtn").onclick = async () => {
+        const btn = $("exportBackupZipBtn");
+        btn.disabled = true;
+        btn.textContent = "⏳ Export ZIP…";
+        try {
+          const res = await api("/api/backups/export", { method: "POST" });
+          toast(`📦 Sauvegarde créée : ${res.filename} (${res.size_mb} Mo)`);
+          await refreshBackupsModal();
+        } catch (err) {
+          toast(`Erreur export ZIP : ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "📦 Exporter ZIP complet";
+        }
+      };
+    }
+
+    if ($("pruneAudioCacheBtn")) {
+      $("pruneAudioCacheBtn").onclick = async () => {
+        try {
+          const res = await api("/api/backups/prune-audio?max_mb=0", { method: "POST" });
+          toast(`🧹 ${res.deleted} fichiers audio supprimés (${res.freed_mb} Mo libérés)`);
+          await refreshBackupsModal();
+        } catch (err) {
+          toast(`Erreur purge audio : ${err.message}`);
         }
       };
     }
@@ -2113,10 +2503,11 @@
             stt_model: $("setSttModel").value,
             audio_broadcast_mode: $("setAudioBroadcast").value,
             tts_enabled: $("setTtsEnabled").checked,
+            lan_enabled: $("setLanEnabled").checked,
           }),
         });
-        await refreshSystemInfo();
         $("settingsModal").classList.add("hidden");
+        await refreshSystemInfo();
         toast("Réglages enregistrés !");
       } catch (err) {
         toast(err.message);
@@ -2136,10 +2527,15 @@
   // ===================== BOOT =====================
 
   async function init() {
-    // Débloquer l'AudioContext dès la 1re interaction utilisateur pour un streaming PCM sans délai
+    // Débloquer l'AudioContext dès la 1re interaction utilisateur et lancer tout audio d'ouverture en attente
     const unlockAudio = () => {
+      state.userAudioUnlocked = true;
       getPcmAudioCtx();
       updateSceneAudio();
+      if (state.deferredVoiceItems.length) {
+        const pending = state.deferredVoiceItems.splice(0);
+        for (const item of pending) enqueueVoice(item);
+      }
       document.removeEventListener("pointerdown", unlockAudio);
       document.removeEventListener("keydown", unlockAudio);
     };
@@ -2147,7 +2543,14 @@
     document.addEventListener("keydown", unlockAudio, { once: true });
 
     bindEvents();
-    await refreshSystemInfo();
+    if (params.has("key")) {
+      // La clé est désormais dans un cookie : inutile de la laisser dans l'adresse et l'historique.
+      params.delete("key");
+      history.replaceState(null, "", `${location.pathname}?${params}`);
+    }
+    if (!(await refreshSystemInfo()) && !state.system) return;
+    if (state.system.is_gm === false) IS_PLAYER_MODE = true;
+    applyMode();
     await loadCampaignsAndOpen(INITIAL_CAMPAIGN_PARAM);
     setInterval(refreshSystemInfo, 15000);
   }

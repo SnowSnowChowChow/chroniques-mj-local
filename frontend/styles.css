@@ -419,8 +419,34 @@ select:focus, input:focus, textarea:focus {
 .scene-banner-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.msg-card.msg-gm-assistant {
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(135deg, rgba(217, 170, 82, 0.14), rgba(24, 29, 43, 0.96));
+  box-shadow: 0 6px 20px rgba(217, 170, 82, 0.12);
+}
+
+.msg-card.msg-gm-hint {
+  border-color: rgba(110, 161, 229, 0.5);
+  background: linear-gradient(135deg, rgba(110, 161, 229, 0.14), rgba(24, 29, 43, 0.96));
+}
+
+.msg-card.msg-gm-off {
+  border: 1px dashed rgba(126, 200, 178, 0.6);
+  background: linear-gradient(135deg, rgba(126, 200, 178, 0.12), rgba(24, 29, 43, 0.96));
+  box-shadow: none;
+}
+.off-question {
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  font-style: italic;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .danger-badge {
@@ -675,9 +701,23 @@ select:focus, input:focus, textarea:focus {
 
 .controls-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: stretch;
 }
+.mic-pair {
+  flex: 1 1 380px;
+  display: flex;
+  gap: 8px;
+}
+.mic-pair .mic-btn { flex: 1; min-width: 0; }
+.mic-btn.mic-off-game:not(.recording),
+.btn-off-game {
+  border: 1px solid rgba(126, 200, 178, 0.65);
+  background: rgba(126, 200, 178, 0.12);
+  color: #a9e0cf;
+}
+.btn-off-game:hover { background: rgba(126, 200, 178, 0.24); }
 
 .mic-btn {
   min-width: 190px;
@@ -707,13 +747,15 @@ select:focus, input:focus, textarea:focus {
 }
 
 .text-form {
-  flex: 1;
+  flex: 1 1 420px;
+  min-width: 0;
   display: flex;
   gap: 6px;
 }
 
 .text-form input {
   flex: 1;
+  min-width: 0;
   padding: 10px 12px;
   font-size: 13.5px;
 }
@@ -1119,11 +1161,13 @@ select:focus, input:focus, textarea:focus {
   .panel { display: none; }
   .panel.mobile-active { display: flex; }
 
-  .controls-row { flex-direction: column; }
+  .mic-pair, .text-form { flex: 1 1 100%; }
+  .text-form { flex-wrap: wrap; }
+  .text-form input { flex: 1 1 100%; }
+  .text-form .btn { flex: 1; }
   .mic-btn {
-    width: 100%;
-    padding: 15px;
-    font-size: 15px;
+    padding: 13px 8px;
+    font-size: 14px;
   }
 
   .mobile-nav {
@@ -1150,7 +1194,31 @@ select:focus, input:focus, textarea:focus {
   .stats-edit-grid { grid-template-columns: repeat(3, 1fr); }
   .form-row-2, .form-row-3 { grid-template-columns: 1fr; }
 }
-#travelDialog { color:var(--text); background:#191a20; border:1px solid var(--border); border-radius:14px; padding:24px; width:min(400px,90vw); margin:auto }
-#travelDialog::backdrop { background:#07070ac9 }
-#travelDialog h3, #sceneStatus { color:var(--gold) }
+#travelDialog, #restDialog { color:var(--text); background:#191a20; border:1px solid var(--border); border-radius:14px; padding:24px; width:min(400px,90vw); margin:auto }
+#travelDialog::backdrop, #restDialog::backdrop { background:#07070ac9 }
+#travelDialog h3, #restDialog h3, #sceneStatus { color:var(--gold) }
 #sceneLevel { accent-color:var(--gold); width:100% }
+
+/* Rien ne doit sortir de l'écran : les barres passent à la ligne quand la place manque. */
+body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.topbar { height: auto; min-height: 52px; padding-block: 6px; flex-wrap: wrap; flex-shrink: 0; }
+.topbar-left, .topbar-right, .audio-bar, .active-speaker-row { flex-wrap: wrap; }
+.topbar .btn, .audio-controls .btn { white-space: nowrap; }
+.campaign-picker select { max-width: 260px; }
+.layout { flex: 1; height: auto; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.mobile-nav { flex-shrink: 0; }
+.panel, .text-form, .text-form input { min-width: 0; }
+.scene-banner-actions { flex-shrink: 1; }
+@media (max-width: 1280px) {
+  .layout { grid-template-columns: 240px minmax(0, 1fr) 270px; }
+  .scene-banner-top { flex-direction: column; }
+  .scene-banner-actions { justify-content: flex-start; }
+  .mic-btn { min-width: 0; }
+}
+@media (max-width: 980px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .campaign-picker select { max-width: 130px; }
+}
+
+/* Un téléphone joueur ne voit pas les commandes du MJ (le serveur les refuse aussi). */
+.player-mode .gm-only { display: none !important; }

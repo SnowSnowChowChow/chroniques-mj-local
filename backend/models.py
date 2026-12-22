@@ -5,19 +5,6 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
-class ItemModel(BaseModel):
-    id: str = ""
-    name: str
-    kind: Literal["weapon", "armor", "consumable", "quest", "misc"] = "misc"
-    quantity: int = 1
-    damage: str = ""          # ex: "1d8"
-    stat: str = "FOR"         # stat d'attaque si arme ("FOR" ou "DEX" ou "INT")
-    heal: str = ""            # ex: "2d4+2" si potion
-    ac_bonus: int = 0
-    description: str = ""
-    equipped: bool = False
-
-
 class CreatePlayerRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=60)
     archetype: str = "Aventurier"
@@ -76,6 +63,10 @@ class MoveLocationRequest(BaseModel):
     elapsed_minutes: int = Field(default=0, ge=0, le=720)
 
 
+class RestRequest(BaseModel):
+    kind: Literal["short", "long"] = "short"
+
+
 class UpdateNpcVoiceRequest(BaseModel):
     voice_speaker: str
     voice_style: str = ""
@@ -101,6 +92,7 @@ class SettingsPatchRequest(BaseModel):
     stt_model: str | None = None
     stt_device: str | None = None
     audio_broadcast_mode: str | None = None
+    lan_enabled: bool | None = None
 
 
 class TickClockRequest(BaseModel):

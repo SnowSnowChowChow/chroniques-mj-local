@@ -28,10 +28,107 @@ def slugify_key(raw: str, prefix: str = "") -> str:
     return f"{prefix}_{slug}" if prefix and not slug.startswith(prefix) else slug
 
 
+# --- Lecture prudente des phrases : une question ou une hypothèse n'est jamais une action.
+_RE_DOUBT = re.compile(
+    r"\b(?:ne|pas|jamais|si|s['’]ils?|comment|pourquoi|peut-être|peut-on|avant\s+d[e'’]|au\s+lieu\s+d[e'’]|"
+    r"plutôt\s+que|(?:pourr|devr|faudr|voudr|aimer)(?:ais|ait|ions|iez|aient)|dis|demande|propose|suggère|explique|"
+    r"raconte|parle|pense|songe|réfléchis|hésite|refuse|renonce|crains|empêche|évite|menace|promets?|promettons|jure)\b"
+    r"|\bn['’]|\bsans\s+(?:(?:l[ea]s?\s+|l['’])\w+r|(?:détrui|bris|cass|frapp)\w*)",
+    re.IGNORECASE,
+)
+_RE_NARRATED_FAILURE = re.compile(
+    r"\b(?:ne|pas|sans|presque|faillit|menace|intacte?s?|résiste\w*|si|pourrait|semble)\b|\bn['’](?!est\s+plus)",
+    re.IGNORECASE,
+)
+_RE_RESTRAINT = re.compile(
+    r"\b(?:sans\s+(?:l[ea]\s+)?toucher|j['’]observe|j['’]examine|sans\s+prendre\s+de\s+d[ée]cision|"
+    r"rappeler\s+les\s+risques)\b", re.IGNORECASE,
+)
+_FINAL_OBJECT = r"\b(?:autel|st[èe]le|tablette|rituel|idole|portail)\b"
+_RE_DESTROY = re.compile(
+    r"\b(?:d[ée]trui|bris|fracass|renvers|an[ée]anti|abat|pulv[ée]ris|d[ée]moli|cass|frapp|interromp|r[ée]dui[st])\w*",
+    re.IGNORECASE,
+)
+_RE_DESTROYED = re.compile(
+    r"\b(?:vol\w*\s+en\s+(?:mille\s+)?(?:éclats|morceaux)|tomb\w*\s+en\s+(?:poussière|morceaux|ruines?)|"
+    r"se\s+(?:brise|fracasse|disloque|désagrège|fend\s+en\s+deux)\w*|s['’](?:effondre|écroule|émiette|éteint)\w*|"
+    r"explos\w+|éclat(?:e|ent)|n['’]est\s+plus\s+que|"
+    r"(?<!la\s)(?<!une\s)(?:détrui|bris|fracass|anéanti|pulvéris|interromp|rédui)(?:e|ée?s?|u|ue|ent|te?s?|sent|sez)?\b)",
+    re.IGNORECASE,
+)
+_RE_WISH = re.compile(
+    r"\b(?:(?:je|nous|on)\s+(?:fai[st]|faisons|formul\w+|r[ée]clam\w+|demand\w+|prononc\w+)\s+(?:un|le|mon|notre|ce)\s+v[œo]e?u"
+    r"|j['’]active\s+l['’]autel)\b", re.IGNORECASE,
+)
+_RE_WISHED = re.compile(
+    r"\b(?:exauc\w*|s['’]accompli\w*|se\s+r[ée]alis\w*|prend\s+(?:forme|corps)|accord\w*|"
+    r"(?:foudre|éclair)\s+(?:frappe|s['’]abat|répond))", re.IGNORECASE,
+)
+
+
+def statements(text: str) -> list[str]:
+    """Phrases affirmatives : les questions sont retirées."""
+    return [s.strip() for s in re.findall(r"[^.!?…\n]+[.!?…]*", text or "") if s.strip() and "?" not in s]
+
+
+def affirmed_clauses(text: str, doubt: re.Pattern[str] = _RE_DOUBT) -> list[str]:
+    """Morceaux de phrase réellement affirmés, sans négation, condition ni simple intention."""
+    clauses = [c.strip() for s in statements(text) for c in re.split(r"[,;:]|\b(?:et|mais|puis|donc)\b", s)]
+    return [c for c in clauses if c and not doubt.search(c)]
+
+
+def _narrated(text: str, done: re.Pattern[str], subject: str = "") -> bool:
+    """La narration montre-t-elle le résultat, et pas seulement la tentative ?"""
+    return any(
+        (not subject or re.search(subject, s, re.I))
+        and any(done.search(c) for c in affirmed_clauses(s, _RE_NARRATED_FAILURE))
+        for s in statements(text)
+    )
+
+
+def destruction_done(player_text: str, narration: str) -> bool:
+    return (not _RE_RESTRAINT.search(player_text or "")
+            and any(_RE_DESTROY.search(c) for c in affirmed_clauses(player_text))
+            and _narrated(narration, _RE_DESTROYED, _FINAL_OBJECT))
+
+
+def wish_done(player_text: str, narration: str) -> bool:
+    # « je demande un vœu » : le verbe vaut ici action, on ne retire que questions et conditions.
+    wished = any(_RE_WISH.search(s) and not re.search(r"\b(?:ne|pas|si|avant|promets|jure)\b|\bn['’]", s, re.I)
+                 for s in statements(player_text))
+    return wished and not _RE_RESTRAINT.search(player_text) and _narrated(narration, _RE_WISHED)
+
+
 def format_clock_bar(filled: int, maximum: int) -> str:
     f = max(0, min(maximum, int(filled)))
     m = max(1, int(maximum))
     return f"[{'■' * f}{'□' * (m - f)} {f}/{m}]"
+
+
+_RE_MOTION = re.compile(
+    r"\b(?:je|on|nous)\s+(?:me\s+|m['’]|se\s+|s['’]|nous\s+|y\s+)*(?:vais|va|allons|rend\w*|par[st]\w*|march\w+|entr\w+|mont\w+|"
+    r"descen\w+|enfonc\w+|engag\w+|cour[st]?\b|courons|rejoin\w+|retourn\w+|revien\w+|continu\w+|avanc\w+|grimp\w+|"
+    r"travers\w+|franchi\w+|pouss\w+|pass\w+|quitt\w+|pénètr\w+|dirig\w+|fui\w*|sui[st]\b|suivons)|\bdirection\b|\ballons\b",
+    re.IGNORECASE)
+_RE_ARRIVAL = re.compile(
+    r"\b(?:franchi\w*|entr(?:e|ent|ez|ons)|pénètr\w+|arriv\w+|débouch\w+|attei\w+|rejoin\w+|émerg\w+|gagn(?:e|ent|ez)|"
+    r"pass(?:e|ent|ez)\s+(?:le\s+seuil|la\s+porte)|s['’](?:enfonc|engag)\w+)", re.IGNORECASE)
+_NUMBER_WORDS = ("zéro un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize dix-sept "
+                 "dix-huit dix-neuf vingt vingt-et-un vingt-deux vingt-trois vingt-quatre").split()
+
+
+def _names_room(sentence: str, place: str) -> bool:
+    """La phrase cite-t-elle cette salle par son numéro (« Salle 7 », « salle sept ») ?"""
+    own = re.match(r"\s*salles?\s+(\d+)(?:\s*(?:à|-|–)\s*(\d+))?", place, re.IGNORECASE)
+    if not own:
+        return place.lower() in sentence.lower()
+    first, last = int(own.group(1)), int(own.group(2) or own.group(1))
+    for said in re.findall(r"\bsalles?\s+(?:num[ée]ro\s+)?([\w-]+)", sentence, re.IGNORECASE):
+        word = said.lower()
+        number = int(word) if word.isdigit() else _NUMBER_WORDS.index(word) if word in _NUMBER_WORDS else -1
+        if first <= number <= last:
+            return True
+    return False
 
 
 class StoryDirector:
@@ -65,6 +162,11 @@ class StoryDirector:
             reqs_met = all(r in flags for r in req)
             st = node["status"]
 
+            if st in ("available", "active") and req and not reqs_met:
+                self.db.update_story_node(node["id"], {"status": "locked"})
+                node["status"] = "locked"
+                continue
+
             if st == "locked" and req and reqs_met:
                 new_st = "active" if (cur_loc_id and node["location_id"] == cur_loc_id) else "available"
                 self.db.update_story_node(node["id"], {"status": new_st})
@@ -92,6 +194,24 @@ class StoryDirector:
 
         return facts
 
+    def is_sealed(self, campaign_id: str, location: dict[str, Any]) -> bool:
+        """Le lieu du dénouement reste introuvable tant que les découvertes qui y mènent manquent.
+
+        Jamais fermé si la clé se trouve à l'intérieur : le scénario serait bloqué.
+        """
+        nodes = self.db.list_story_nodes(campaign_id)
+        here = [n for n in nodes if n["location_id"] == location["id"]]
+        if location["discovered"] or not any(n["node_type"] == "climax" for n in here):
+            return False
+        if any(n["status"] != "locked" for n in here):
+            return False
+        flags = {f["flag_key"] for f in self.db.list_story_flags(campaign_id)}
+        missing = {f for n in here for f in n.get("required_flags") or []} - flags
+        elsewhere = {f for n in nodes if n["location_id"] != location["id"]
+                     for f in [*(n.get("unlock_flags") or []),
+                               *(c.get("flag") for c in n.get("clues") or [] if isinstance(c, dict))]}
+        return bool(missing) and missing <= elsewhere
+
     # ---------- Flags, Indices, Nœuds & Secrets ----------
     def set_flag(
         self,
@@ -112,6 +232,8 @@ class StoryDirector:
 
     def discover_clue(self, campaign_id: str, clue_hint: str) -> tuple[dict[str, Any] | None, list[str]]:
         hint = (clue_hint or "").strip().lower()
+        tagged = re.match(r"\[([\w-]+)\]", hint)  # « [clue_x] texte reformulé »
+        hint = tagged.group(1) if tagged else hint
         if not hint:
             return None, []
         nodes = self.db.list_story_nodes(campaign_id)
@@ -222,23 +344,40 @@ class StoryDirector:
     def advance_exposure(self, campaign_id: str, minutes: int) -> list[str]:
         """Les horloges d'exposition suivent les minutes dans la zone, pas le nombre de tours."""
         camp = self.db.get_campaign(campaign_id)
-        meta = camp.get("director_meta") or {}
+        meta = copy.deepcopy(camp.get("director_meta") or {})
         rule = meta.get("exposure_clock")
-        if not rule or camp["current_location_id"] not in rule["locations"]:
+        if not rule:
             return []
+        facts: list[str] = []
+        if camp["current_location_id"] not in rule["locations"]:
+            # Dissipation de la cécité au bleu après 2 jours (2880 min) hors de la tour
+            if self.db.has_story_flag(campaign_id, "party_sky_blind"):
+                out_min = int(rule.get("outside_minutes", 0)) + max(0, int(minutes))
+                rule["outside_minutes"] = out_min
+                if out_min >= 2880:
+                    self.db.remove_story_flag(campaign_id, "party_sky_blind")
+                    rule["outside_minutes"] = 0
+                    rule["elapsed"] = 0
+                    facts.append("🌤️ Après deux jours hors de la Flèche, la cécité au bleu se dissipe entièrement.")
+                meta["exposure_clock"] = rule
+                self.db.update_campaign(campaign_id, {"director_meta": meta})
+            return facts
+        rule["outside_minutes"] = 0
         clock = self.db.get_threat_clock_by_key(campaign_id, rule["key"])
         if not clock or clock["status"] != "active":
+            meta["exposure_clock"] = rule
+            self.db.update_campaign(campaign_id, {"director_meta": meta})
             return []
         total = min(rule["minutes"], rule.get("elapsed", 0) + minutes)
         rule["elapsed"] = total
         due = total * clock["segments_max"] // rule["minutes"] - clock["segments_filled"]
-        facts = []
         while due > 0:
             _, notes, events = self.tick_clock(campaign_id, clock["id"], min(4, due),
                                                reason=f"{total} min d’exposition", exposure=True)
             facts.extend(notes)
             meta["pending_events"] = (meta.get("pending_events", []) + events)[-4:]
             due -= 4
+        meta["exposure_clock"] = rule
         self.db.update_campaign(campaign_id, {"director_meta": meta})
         return facts
 
@@ -426,8 +565,11 @@ class StoryDirector:
                 facts.extend(s_facts)
 
         # 3. Flags d'état posés
-        reserved = {flag for node in self.db.list_story_nodes(campaign_id)
-                    for flag in node.get("unlock_flags", [])}
+        nodes = self.db.list_story_nodes(campaign_id)
+        reserved = {flag for node in nodes for flag in node.get("unlock_flags", [])}
+        expected = {flag for node in nodes for flag in [
+            *(node.get("required_flags") or []),
+            *(c.get("flag") for c in node.get("clues") or [] if isinstance(c, dict))]}
         for fl in plan.get("flags_set") or []:
             if isinstance(fl, dict):
                 fkey = str(fl.get("key") or fl.get("flag") or "")
@@ -437,9 +579,11 @@ class StoryDirector:
                 flabel = ""
             if fkey.strip() and slugify_key(fkey) not in reserved:
                 is_new, f_facts = self.set_flag(campaign_id, fkey, label=flabel, source="gm_state")
+                # Un fait inventé par le modèle est gardé sans être annoncé aux joueurs comme une découverte.
                 if is_new:
                     progress = True
-                    facts.extend(f_facts)
+                    if slugify_key(fkey) in expected:
+                        facts.extend(f_facts)
 
         # 4. Nœuds résolus
         for nref in plan.get("nodes_resolved") or []:
@@ -448,21 +592,90 @@ class StoryDirector:
             if node_obj and n_facts:
                 progress = True
                 facts.extend(n_facts)
+                if node_obj.get("node_type") == "climax":
+                    facts.extend(self._complete_main_quest(campaign_id))
 
-        # 5. Ticks explicites d'horloges
+        # 5. Ticks explicites d'horloges : un cran, et seulement si aucune menace n'a bougé depuis trois tours.
+        #    Sinon le modèle déclenche la catastrophe en quelques répliques.
+        meta = (self.db.get_campaign(campaign_id) or {}).get("director_meta") or {}
+        calm = (int(meta.get("quiet_turns", 0)) >= 3
+                and self._clock_total(campaign_id) == int(meta.get("clock_total", self._clock_total(campaign_id))))
         for ct in plan.get("clocks_tick") or []:
             if not isinstance(ct, dict):
                 continue
             cref = str(ct.get("clock") or ct.get("key") or ct.get("id") or "")
-            delta = int(ct.get("delta", 1))
+            try:
+                delta = int(ct.get("delta", 1))
+            except (TypeError, ValueError):
+                delta = 1
             reason = str(ct.get("reason") or "")
-            if cref:
-                _, c_facts, c_ev = self.tick_clock(campaign_id, cref, delta=delta, reason=reason)
+            if cref and delta > 0:
+                if not calm:
+                    break
+                calm = False
+                _, c_facts, c_ev = self.tick_clock(campaign_id, cref, delta=1, reason=reason)
                 facts.extend(c_facts)
                 director_events.extend(c_ev)
 
         facts.extend(self.sync_graph(campaign_id))
         return facts, director_events, progress
+
+    def drop_unproven_claims(
+        self,
+        campaign_id: str,
+        plan: dict[str, Any],
+        player_text: str,
+        *,
+        had_failed_roll: bool = False,
+    ) -> None:
+        """Retire du `[STATE]` les fins de scénario que le tour ne justifie pas.
+
+        Le modèle annonce volontiers la victoire sur une simple question. Le dénouement exige une vraie action,
+        sur place, sans jet raté ; la quête principale ne se termine qu'avec lui.
+        """
+        nodes = self.db.list_story_nodes(campaign_id)
+        finals = [n for n in nodes if n["node_type"] == "climax"]
+        decisive = (not had_failed_roll and bool(affirmed_clauses(player_text))
+                    and not _RE_RESTRAINT.search(player_text or ""))
+        kept = []
+        for ref in plan.get("nodes_resolved") or []:
+            low = str((ref.get("key") if isinstance(ref, dict) else ref) or "").strip().lower()
+            final = next((n for n in finals if low and (low in (n["id"].lower(), n["node_key"].lower())
+                                                        or (len(low) >= 4 and low in n["title"].lower()))), None)
+            if not final or (final["status"] == "active" and decisive):
+                kept.append(ref)
+        if "nodes_resolved" in plan:
+            plan["nodes_resolved"] = kept
+
+        main = self._main_quest(campaign_id)
+        unfinished = any(n["status"] != "resolved" for n in finals)
+        for update in plan.get("quest_updates") or []:
+            if not isinstance(update, dict) or "status" not in update:
+                continue
+            title = str(update.get("title") or "").lower()
+            if (update["status"] not in ("active", "completed", "failed")
+                    or (unfinished and main and title == main["title"].lower())):
+                update.pop("status")
+
+    def _finish_explored_scenes(self, campaign_id: str) -> list[str]:
+        """Une scène dont tous les indices sont trouvés ouvre le chemin du dénouement qu'elle garde.
+
+        Sans cela, un groupe qui négocie au lieu de combattre reste bloqué devant une porte close.
+        """
+        facts: list[str] = []
+        nodes = self.db.list_story_nodes(campaign_id)
+        flags = {f["flag_key"] for f in self.db.list_story_flags(campaign_id)}
+        missing = {f for n in nodes if n["node_type"] == "climax" and n["status"] == "locked"
+                   for f in n.get("required_flags") or []} - flags
+        for n in nodes:
+            clues = [c for c in n.get("clues") or [] if isinstance(c, dict)]
+            if (n["node_type"] != "climax" and n["status"] in ("active", "available") and clues
+                    and all(c.get("found") for c in clues) and missing & set(n.get("unlock_flags") or [])):
+                facts.extend(self.resolve_node(campaign_id, n["id"])[1])
+        return facts
+
+    def _clock_total(self, campaign_id: str) -> int:
+        return sum(int(c["segments_filled"]) for c in self.db.list_threat_clocks(campaign_id))
 
     def finalize_turn(
         self,
@@ -482,7 +695,10 @@ class StoryDirector:
         facts: list[str] = []
         queued = list(new_events or [])
 
-        if made_progress or in_combat:
+        # Une menace qui vient d'avancer fait déjà bouger l'histoire : on ne la pousse pas une seconde fois.
+        known = int(meta.get("clock_total", self._clock_total(campaign_id)))
+        moved = self._clock_total(campaign_id) != known
+        if made_progress or in_combat or moved:
             meta["turns_without_progress"] = 0
         else:
             stagnant = int(meta.get("turns_without_progress", 0)) + 1
@@ -497,6 +713,12 @@ class StoryDirector:
                     queued.extend(c_ev)
             else:
                 meta["turns_without_progress"] = stagnant
+
+        if not in_combat:
+            facts.extend(self._finish_explored_scenes(campaign_id))
+        total = self._clock_total(campaign_id)
+        meta["quiet_turns"] = 0 if total != known else int(meta.get("quiet_turns", 0)) + 1
+        meta["clock_total"] = total
 
         pending = list(meta.get("pending_events") or [])
         for ev in queued:
@@ -592,14 +814,26 @@ class StoryDirector:
                 lines.append("  Indices à découvrir ici : " + " ; ".join(clue_strs))
             enc = n.get("encounter") or {}
             if isinstance(enc, dict) and enc.get("enemies"):
+                npcs_by_name = {
+                    str(npc.get("name") or "").strip().lower(): npc
+                    for npc in (snapshot.get("npcs") or [])
+                    if isinstance(npc, dict)
+                }
                 en_specs = []
                 for e in enc["enemies"][:3]:
-                    en_specs.append(
-                        f"{e.get('name', 'Ennemi')}:{e.get('hp_max', 14)}:{e.get('ac', 12)}:{e.get('attack_bonus', 3)}:{e.get('damage_dice', '1d6+1')}"
+                    if isinstance(e, str):
+                        matched = npcs_by_name.get(e.strip().lower()) or {}
+                        en_specs.append(
+                            f"{matched.get('name', e.strip() or 'Ennemi')}:{matched.get('hp_max', 14)}:{matched.get('ac', 12)}:{matched.get('attack_bonus', 3)}:{matched.get('damage_dice', '1d6+1')}"
+                        )
+                    elif isinstance(e, dict):
+                        en_specs.append(
+                            f"{e.get('name', 'Ennemi')}:{e.get('hp_max', 14)}:{e.get('ac', 12)}:{e.get('attack_bonus', 3)}:{e.get('damage_dice', '1d6+1')}"
+                        )
+                if en_specs:
+                    lines.append(
+                        f"  Rencontre prête si combat : [COMBAT_START: reason={enc.get('reason', n['title'])} | enemies={','.join(en_specs)}]"
                     )
-                lines.append(
-                    f"  Rencontre prête si combat : [COMBAT_START: reason={enc.get('reason', n['title'])} | enemies={','.join(en_specs)}]"
-                )
 
         # 2. Pistes disponibles ailleurs
         other_avail = [n for n in nodes if n["status"] == "available" and n not in active][:4]
@@ -634,3 +868,278 @@ class StoryDirector:
             )
 
         return "\n".join(lines)
+
+    def build_hint_leads(self, snapshot: dict[str, Any]) -> list[str]:
+        """Extrait des pistes concrètes sans spoiler le secret final pour le bouton Indice MJ."""
+        director = snapshot.get("director") or {}
+        nodes = director.get("nodes") or []
+        cur_loc = snapshot.get("current_location") or {}
+        cur_loc_id = cur_loc.get("id", "")
+        loc_map = {l["id"]: l["name"] for l in (snapshot.get("locations") or [])}
+        leads: list[str] = []
+
+        # 1. Indices non découverts dans le lieu actuel / nœud actif
+        for n in nodes:
+            if n.get("status") not in ("active", "available"):
+                continue
+            loc_name = loc_map.get(n.get("location_id", ""), "")
+            here = n.get("location_id") == cur_loc_id
+            for c in n.get("clues") or []:
+                if isinstance(c, dict) and not c.get("found"):
+                    skill = c.get("skill") or "Investigation"
+                    where = "ici même" if here else (f"à {loc_name}" if loc_name else f"scène « {n['title']} »")
+                    leads.append(f"Piste ({where}, {skill}) : {n.get('summary') or n['title']}")
+                    break
+
+        # 2. PNJ présents ayant encore une condition de craquage non remplie
+        for npc in snapshot.get("present_npcs") or []:
+            if not npc.get("secret_revealed") and npc.get("crack_condition"):
+                leads.append(
+                    f"Approche avec {npc['name']} ({npc['role']}) : {npc['crack_condition']} (ce qu'il cherche : {npc.get('motivations', '')})"
+                )
+
+        # 3. PNJ importants dans d'autres lieux découverts non encore rencontrés
+        for npc in snapshot.get("npcs") or []:
+            if npc.get("is_alive") and not npc.get("met_by_party") and npc.get("location_id") != cur_loc_id:
+                lname = loc_map.get(npc.get("location_id", ""), "")
+                loc_obj = next((l for l in (snapshot.get("locations") or []) if l["id"] == npc.get("location_id")), None)
+                if loc_obj and loc_obj.get("discovered") and lname:
+                    leads.append(f"Aller rencontrer {npc['name']} ({npc['role']}) à : {lname}")
+
+        # 4. Objectifs de quêtes actives
+        for q in snapshot.get("quests") or []:
+            if q.get("status") == "active":
+                for obj in (q.get("objectives") or [])[:2]:
+                    leads.append(f"Objectif de quête : {obj}")
+
+        return leads[:5]
+
+    # ---------- Mécaniques de parcours numéroté & vœu (La Flèche Aveugle au Ciel) ----------
+    def track_numbered_room_move(self, campaign_id: str, location_id: str) -> list[str]:
+        """Suit l'ordre numérique des salles de la Flèche pour faire croître ou éteindre l'étincelle."""
+        camp = self.db.get_campaign(campaign_id)
+        if not camp:
+            return []
+        meta = copy.deepcopy(camp.get("director_meta") or {})
+        if meta.get("pack_id") != "la_fleche_aveugle_au_ciel":
+            return []
+        loc = self.db.get_location(location_id)
+        if not loc:
+            return []
+        m = re.search(r"Salles?\s+(\d+)", loc.get("name", ""), re.IGNORECASE)
+        spire = dict(meta.get("spire_state") or {"spark_active": False, "last_room_num": 0, "spark_power": 0, "wishes_limit": 2, "wishes_made": 0})
+        facts: list[str] = []
+        if not m:
+            if spire.get("spark_active"):
+                spire["spark_active"] = False
+                spire["spark_power"] = 0
+                spire["last_room_num"] = 0
+                facts.append("✨ En quittant la tour, l'étincelle bleutée s'évanouit.")
+        else:
+            room_num = int(m.group(1))
+            last_num = int(spire.get("last_room_num", 0))
+            if room_num == 1:
+                spire["spark_active"] = True
+                spire["last_room_num"] = 1
+                spire["spark_power"] = 1
+                facts.append("✨ Une minuscule étincelle bleutée naît dans la Salle 1 et commence à orbiter autour de vous.")
+            elif spire.get("spark_active"):
+                if room_num > last_num:
+                    spire["last_room_num"] = room_num
+                    spire["spark_power"] = int(spire.get("spark_power", 1)) + 1
+                    facts.append(f"✨ Parcours ascendant respecté (Salle {room_num}) : l'étincelle grandit (puissance {spire['spark_power']}).")
+                elif room_num < last_num:
+                    spire["spark_active"] = False
+                    spire["spark_power"] = 0
+                    spire["last_room_num"] = room_num
+                    facts.append(f"💨 Séquence rompue (retour de Salle {last_num} vers Salle {room_num}) : l'étincelle s'éteint !")
+        meta["spire_state"] = spire
+        self.db.update_campaign(campaign_id, {"director_meta": meta})
+        return facts
+
+    # ---------- Synchronisation automatique Narration ↔ État SQLite (P1 #1 & BUG-5) ----------
+    def reconcile_narration_with_state(
+        self,
+        campaign_id: str,
+        player_text: str,
+        narrated_text: str,
+        *,
+        had_failed_roll: bool = False,
+        did_move: bool = False,
+    ) -> tuple[list[str], bool]:
+        """Compare la narration du tour à l'état SQLite pour valider automatiquement :
+        - les déplacements narrés oubliés dans move_to_location,
+        - les indices intermédiaires clairement révélés dans la narration,
+        - les secrets PNJ explicitement avoués dans la narration,
+        - les résolutions finales (climax) sans clic manuel et de façon 100 % idempotente."""
+        camp = self.db.get_campaign(campaign_id)
+        if not camp:
+            return [], False
+        cur_loc_id = camp.get("current_location_id", "")
+        if not cur_loc_id:
+            return [], False
+
+        p_low = (player_text or "").lower()
+        n_low = (narrated_text or "").lower()
+        facts: list[str] = []
+        made_progress = False
+
+        stop_toks = {
+            "dans", "avec", "pour", "sans", "plus", "mais", "comme", "cette", "votre", "vous",
+            "nous", "elle", "sont", "fait", "faire", "dire", "rien", "tout", "tous", "entre",
+            "sous", "vers", "avant", "après", "avoir", "être", "quand", "alors", "autre",
+        }
+
+        def _sig_tokens(s: str) -> set[str]:
+            return {
+                w for w in re.findall(r"[a-zàâçéèêëîïôûùüÿñæœ0-9]{5,}", (s or "").lower())
+                if w not in stop_toks
+            }
+
+        # Noms et thèmes connus de tous : les retrouver dans le récit ne prouve aucune révélation.
+        known = _sig_tokens(" ".join([
+            camp.get("title") or "", camp.get("world_lore") or "",
+            *(f"{q['title']} {q.get('description') or ''}" for q in self.db.list_quests(campaign_id)),
+            *(f"{n['name']} {n.get('role') or ''}" for n in self.db.list_npcs(campaign_id)),
+            *(l["name"] for l in self.db.list_locations(campaign_id)),
+        ]))
+
+        def _reveals(secret: str, told: set[str], ratio: float) -> bool:
+            toks = _sig_tokens(secret)
+            own = toks - known
+            return (len(toks) >= 3 and len(toks & told) >= max(3, int(len(toks) * ratio))
+                    and (not own or len(own & told) * 2 >= len(own)))
+
+        # 1. Déplacement narré oublié par [STATE] (hors combat actif)
+        in_combat = bool((camp.get("combat") or {}).get("active"))
+        moving = any(_RE_MOTION.search(c) for c in affirmed_clauses(player_text))
+        arrivals = [s for s in re.split(r"(?<=[.!?…])\s+|\n", narrated_text or "")
+                    if _RE_ARRIVAL.search(s) and not re.search(r"\b(?:ne|n['’]|sans|si|pourr\w+|faudr\w+)\b", s.lower())]
+        if not did_move and not in_combat and moving and not re.search(r"\b(?:ne\s+pouvez\s+pas|bloqu[ée]|ferm[ée]|impossible\s+d['’]entrer)\b", n_low):
+            cur_loc_obj = self.db.get_location(cur_loc_id)
+            conn_ids = set((cur_loc_obj or {}).get("connections") or [])
+            for cand_loc in self.db.list_locations(campaign_id):
+                if cand_loc["id"] == cur_loc_id or (conn_ids and cand_loc["id"] not in conn_ids):
+                    continue
+                if self.is_sealed(campaign_id, cand_loc):
+                    continue
+                lname_low = cand_loc["name"].lower()
+                ltoks = _sig_tokens(lname_low)
+                asked_and_told = (lname_low in p_low or (ltoks and ltoks <= _sig_tokens(p_low))) and (
+                    lname_low in n_low or (ltoks and len(ltoks & _sig_tokens(n_low)) >= max(1, len(ltoks) - 1))
+                )
+                # Un jet raté n'annule pas un passage que le récit montre franchi.
+                asked = any(_RE_MOTION.search(c) and _names_room(c, cand_loc["name"]) for c in affirmed_clauses(player_text))
+                if ((asked_and_told and (arrivals or not had_failed_roll)) or (asked and arrivals)
+                        or any(_names_room(s, cand_loc["name"]) for s in arrivals)):
+                    self.db.update_campaign(campaign_id, {"current_location_id": cand_loc["id"]})
+                    self.db.upsert_location(campaign_id, {**cand_loc, "discovered": True})
+                    cur_loc_id = cand_loc["id"]
+                    facts.append(f"🗺️ Le groupe se rend à : {cand_loc['name']}.")
+                    facts.extend(self.track_numbered_room_move(campaign_id, cand_loc["id"]))
+                    facts.extend(self.sync_graph(campaign_id))
+                    made_progress = True
+                    break
+
+        if had_failed_roll:
+            return facts, made_progress
+        n_toks = _sig_tokens(n_low)
+
+        # 2. Secrets PNJ présents clairement révélés dans la narration / le dialogue
+        for npc in self.db.list_npcs(campaign_id):
+            if not npc.get("is_alive") or npc.get("location_id") != cur_loc_id or npc.get("secret_revealed"):
+                continue
+            if _reveals(npc.get("secrets") or "", n_toks, 0.65):
+                _, s_facts = self.crack_npc_secret(campaign_id, npc["id"])
+                if s_facts:
+                    facts.extend(s_facts)
+                    made_progress = True
+
+        flags = {f["flag_key"] for f in self.db.list_story_flags(campaign_id)}
+        nodes = self.db.list_story_nodes(campaign_id)
+        meta = copy.deepcopy((self.db.get_campaign(campaign_id) or camp).get("director_meta") or {})
+
+        spire_tale = meta.get("pack_id") == "la_fleche_aveugle_au_ciel"
+
+        for node in nodes:
+            # L'autel de la Flèche exauce plusieurs vœux : il reste utilisable après le premier.
+            reusable = (spire_tale and node["node_type"] == "climax" and node["status"] == "resolved"
+                        and "ending_altar_destroyed" not in flags)
+            if (node["status"] != "active" and not reusable) or node["location_id"] != cur_loc_id:
+                continue
+            req = [r.strip() for r in (node.get("required_flags") or []) if str(r).strip()]
+            if not all(r in flags for r in req):
+                continue
+
+            # 3. Indices intermédiaires (hors climax) clairement énoncés dans la narration
+            if node.get("node_type") != "climax":
+                for clue in node.get("clues") or []:
+                    if not isinstance(clue, dict) or clue.get("found"):
+                        continue
+                    if _reveals(clue.get("text") or "", n_toks, 0.62):
+                        _, c_facts = self.discover_clue(campaign_id, clue["id"])
+                        if c_facts:
+                            facts.extend(c_facts)
+                            made_progress = True
+
+            # 4. Résolution finale : le joueur l'a vraiment fait ET la narration en montre le résultat
+            if node.get("node_type") == "climax":
+                destroy_action = destruction_done(player_text, narrated_text)
+                wish_action = wish_done(player_text, narrated_text)
+                if (destroy_action or wish_action) and not spire_tale:
+                    _, n_facts = self.resolve_node(campaign_id, node["id"])
+                    facts.extend(n_facts)
+                    facts.extend(self._complete_main_quest(campaign_id))
+                    made_progress = True
+                elif destroy_action:
+                    _, n_facts = self.resolve_node(campaign_id, node["id"])
+                    facts.extend(n_facts)
+                    _, e_facts = self.set_flag(
+                        campaign_id,
+                        "ending_altar_destroyed",
+                        label="Fin — Autel détruit, esprit du lac sauvé",
+                        source="reconciler",
+                    )
+                    facts.extend(e_facts)
+                    facts.extend(self._complete_main_quest(campaign_id))
+                    made_progress = True
+                elif wish_action:
+                    spire = dict(meta.get("spire_state") or {"wishes_limit": 2, "wishes_made": 0})
+                    spire["wishes_made"] = int(spire.get("wishes_made", 0)) + 1
+                    limit = max(1, int(spire.get("wishes_limit", 2)))
+                    meta["spire_state"] = spire
+                    self.db.update_campaign(campaign_id, {"director_meta": meta})
+                    _, w_facts = self.set_flag(
+                        campaign_id,
+                        "ending_wish_granted",
+                        label=f"Fin — Vœu accompli ({spire['wishes_made']}/{limit})",
+                        source="reconciler",
+                    )
+                    facts.extend(w_facts)
+                    if spire["wishes_made"] >= limit:
+                        _, l_facts = self.set_flag(
+                            campaign_id,
+                            "lake_spirit_dead",
+                            label="L'esprit du lac et les ondines périssent",
+                            source="reconciler",
+                        )
+                        facts.extend(l_facts)
+                        facts.append(f"⚡ Seuil des vœux atteint ({spire['wishes_made']}/{limit}) : l'esprit du grand lac meurt et les eaux virent au gris stérile.")
+                    _, n_facts = self.resolve_node(campaign_id, node["id"])
+                    facts.extend(n_facts)
+                    facts.extend(self._complete_main_quest(campaign_id))
+                    made_progress = True
+
+        return facts, made_progress
+
+    def _main_quest(self, campaign_id: str) -> dict[str, Any] | None:
+        """La quête du scénario : la première écrite, jamais une quête improvisée en cours de partie."""
+        return next((q for q in self.db.list_quests(campaign_id) if q.get("giver_npc_id") != "mj_improvise"), None)
+
+    def _complete_main_quest(self, campaign_id: str) -> list[str]:
+        """Termine la quête principale (idempotent). Les quêtes secondaires en cours le restent."""
+        quest = self._main_quest(campaign_id)
+        if not quest or quest.get("status") != "active":
+            return []
+        self.db.upsert_quest(campaign_id, {**quest, "status": "completed"})
+        return [f"🏆 Quête accomplie : {quest['title']}."]

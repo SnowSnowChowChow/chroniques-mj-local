@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import copy
 import random
+import re
 from typing import Any
 
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
+    DICE_RE,
     SKILL_TO_STAT,
     STAT_NAMES,
     proficiency_bonus,
@@ -22,8 +24,6 @@ from .dice import (
 )
 from .story_director import StoryDirector
 from .voice_bank import detect_universe_slug, voice_bank
-
-TIME_CYCLE = ["Aube", "Matin", "Midi", "Après-midi", "Crépuscule", "Nuit"]
 
 
 def minutes_to_time_of_day(minutes_in_day: int) -> str:
@@ -53,6 +53,23 @@ def format_duration_fr(minutes: int) -> str:
         return f"{m} min"
     h, rem = divmod(m, 60)
     return f"{h}h{rem:02d}" if rem else f"{h} h"
+
+
+def _to_int(value: Any, default: int = 0) -> int:
+    """Le modèle écrit parfois « élevé » ou « 12 PV » là où un nombre est attendu."""
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, (int, float)):
+        return int(value)
+    found = re.search(r"-?\d+", str(value or ""))
+    return int(found.group(0)) if found else default
+
+
+# Quêtes inventées en cours de partie : elles ne se terminent pas avec le scénario.
+IMPROVISED_QUEST = "mj_improvise"
+# Le modèle peut récompenser, pas enrichir : au-delà, c'est au MJ humain de le décider.
+MAX_GOLD_GAIN = 100
+
 AVATAR_PALETTE = [
     "#d4a853",
     "#c96b5a",
@@ -124,7 +141,67 @@ class WorldEngine:
             "combat": camp.get("combat") or {"active": False},
             "director": director,
             "messages": messages,
+            "undo_label": self.db.undo_label(campaign_id),
         }
+
+    @staticmethod
+    def redact_snapshot_for_player(snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Purge tous les secrets MJ, horloges cachées et indices non trouvés pour un client joueur (?mode=player)."""
+        out = copy.deepcopy(snapshot)
+        here = out.get("current_location") or {}
+        if isinstance(out.get("campaign"), dict):
+            out["campaign"]["gm_secret_plot"] = ""
+            out["campaign"]["director_meta"] = {}
+        # Un lieu jamais vu n'existe pas encore pour le joueur, sauf s'il s'agit d'une sortie visible.
+        out["locations"] = [
+            l for l in (out.get("locations") or [])
+            if l.get("discovered") or l.get("id") == here.get("id") or l.get("id") in (here.get("connections") or [])
+        ]
+        out["npcs"] = [
+            n for n in (out.get("npcs") or [])
+            if n.get("met_by_party") or n.get("location_id") == here.get("id")
+        ]
+
+        def _clean_npc(n: dict[str, Any]) -> dict[str, Any]:
+            n["crack_condition"] = ""
+            n["knows"] = ""
+            n["motivations"] = ""
+            n["voice_ref_audio"] = ""
+            if not n.get("secret_revealed"):
+                n["secrets"] = ""
+            return n
+
+        out["npcs"] = [_clean_npc(n) for n in (out.get("npcs") or [])]
+        out["present_npcs"] = [_clean_npc(n) for n in (out.get("present_npcs") or [])]
+
+        director = out.get("director")
+        if isinstance(director, dict):
+            director["meta"] = {}
+            director["clocks"] = [
+                {**c, "trigger_event": c["trigger_event"] if c.get("status") == "triggered" else "", "milestones": []}
+                for c in (director.get("clocks") or [])
+                if not c.get("hidden") or c.get("status") == "triggered"
+            ]
+            clean_nodes = []
+            for n in director.get("nodes") or []:
+                if n.get("status") == "locked":
+                    continue
+                clean_nodes.append(
+                    {
+                        **n,
+                        "summary": "",
+                        "gm_notes": "",
+                        "encounter": {},
+                        "required_flags": [],
+                        "unlock_flags": [],
+                        "connected_nodes": [],
+                        "clues": [c for c in (n.get("clues") or []) if isinstance(c, dict) and c.get("found")],
+                    }
+                )
+            director["nodes"] = clean_nodes
+            director["active_nodes"] = [n for n in clean_nodes if n.get("status") == "active"]
+            director["available_nodes"] = [n for n in clean_nodes if n.get("status") == "available"]
+        return out
 
     # ---------- Choix de voix unique pour nouveaux PNJ ----------
     def pick_voice_for_npc(self, campaign_id: str, hint: str = "") -> tuple[str, str, str]:
@@ -307,11 +384,13 @@ class WorldEngine:
 
         for idx, e in enumerate(enemies or []):
             ename = e.get("name") or f"Adversaire {idx + 1}"
-            hp_max = max(4, int(e.get("hp_max", e.get("hp", 14))))
-            ac = max(8, min(22, int(e.get("ac", 12))))
-            atk = max(0, min(12, int(e.get("attack_bonus", 3))))
-            dmg = e.get("damage_dice", "1d6+1") or "1d6+1"
-            dex_bonus = int(e.get("dex_bonus", 1))
+            hp_max = max(4, min(400, _to_int(e.get("hp_max", e.get("hp")), 14)))
+            ac = max(8, min(22, _to_int(e.get("ac"), 12)))
+            atk = max(0, min(12, _to_int(e.get("attack_bonus"), 3)))
+            # Une expression illisible (« 1d6 poison ») vaudrait 1d20 : on revient à une arme ordinaire.
+            dmg = str(e.get("damage_dice") or "")
+            dmg = dmg.strip() if DICE_RE.match(dmg) else "1d6+1"
+            dex_bonus = _to_int(e.get("dex_bonus"), 1)
             init_roll = roll_expression(f"1d20+{dex_bonus}", label=f"Initiative — {ename}", rng=self.rng)
             rolls.append(init_roll.to_dict())
 
@@ -329,13 +408,13 @@ class WorldEngine:
                     "name": ename,
                     "role": e.get("role", "Ennemi"),
                     "initiative": init_roll.total,
-                    "hp": min(hp_max, int(e.get("hp", hp_max))) if e.get("npc_id") else hp_max,
+                    "hp": min(hp_max, _to_int(e.get("hp"), hp_max)) if e.get("npc_id") else hp_max,
                     "hp_max": hp_max,
                     "ac": ac,
                     "attack_bonus": atk,
                     "damage_dice": dmg,
-                    "xp_reward": max(15, int(e.get("xp_reward", 40))),
-                    "gold_reward": max(0, int(e.get("gold_reward", 10))),
+                    "xp_reward": max(15, min(400, _to_int(e.get("xp_reward"), 40))),
+                    "gold_reward": max(0, min(100, _to_int(e.get("gold_reward"), 10))),
                     "loot": e.get("loot", []),
                     "voice_speaker": voice_speaker,
                     "voice_fx": voice_fx,
@@ -387,6 +466,49 @@ class WorldEngine:
                 c["hp_max"] = int(players[c["id"]]["hp_max"])
                 c["ac"] = int(players[c["id"]]["ac"])
                 c["alive"] = c["hp"] > 0
+        # Un héros relevé ou arrivé en cours de route rejoint la fin de l'ordre de combat.
+        listed = {c["id"] for c in combat.get("combatants", [])}
+        for p in players.values():
+            if p["id"] not in listed and int(p["hp"]) > 0:
+                combat.setdefault("combatants", []).append(
+                    {"id": p["id"], "kind": "player", "name": p["name"], "initiative": 0, "hp": int(p["hp"]),
+                     "hp_max": int(p["hp_max"]), "ac": int(p["ac"]), "defending": False, "alive": True}
+                )
+
+    def current_fighter(self, campaign_id: str) -> dict[str, Any] | None:
+        """Le héros dont c'est le tour, ou None s'il n'y a pas de combat ou s'il ne peut plus agir."""
+        combat = (self.db.get_campaign(campaign_id) or {}).get("combat") or {}
+        fighters = combat.get("combatants") or []
+        if not combat.get("active") or not fighters:
+            return None
+        actor = fighters[_to_int(combat.get("turn_index")) % len(fighters)]
+        if actor["kind"] != "player":
+            return None
+        player = self.db.get_player(actor["id"])
+        return player if player and int(player["hp"]) > 0 else None
+
+    def revive_downed(self, campaign_id: str) -> list[str]:
+        """Une fois le danger passé, les héros à terre reprennent connaissance avec 1 PV."""
+        notes = []
+        for p in self.db.list_players(campaign_id):
+            if int(p["hp"]) <= 0:
+                conds = [c for c in (p.get("conditions") or []) if c != "Inconscient"]
+                self.db.update_player(p["id"], {"hp": 1, "conditions": conds})
+                notes.append(f"💫 {p['name']} reprend connaissance (1/{p['hp_max']} PV).")
+        return notes
+
+    def rest_party(self, campaign_id: str, kind: str = "short") -> list[str]:
+        """Repos court : un quart des PV. Nuit complète : tous les PV."""
+        notes = []
+        for p in self.db.list_players(campaign_id):
+            hp_max = int(p["hp_max"])
+            new_hp = hp_max if kind == "long" else min(hp_max, int(p["hp"]) + max(1, hp_max // 4))
+            gained = new_hp - int(p["hp"])
+            conds = [c for c in (p.get("conditions") or []) if c != "Inconscient"]
+            self.db.update_player(p["id"], {"hp": new_hp, "conditions": conds})
+            if gained > 0:
+                notes.append(f"🛏️ {p['name']} récupère {gained} PV ({new_hp}/{hp_max}).")
+        return notes or ["🛏️ Le groupe se repose. Personne n'était blessé."]
 
     def _find_combat_target(self, combat: dict[str, Any], target_hint: str | None) -> dict[str, Any] | None:
         living_enemies = [c for c in combat.get("combatants", []) if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
@@ -416,6 +538,9 @@ class WorldEngine:
             return [], ["Aucun combat actif actuellement."]
 
         self._sync_combat_player_hp(campaign_id, combat)
+        fighter = self.current_fighter(campaign_id)
+        if fighter and player_id and fighter["id"] != player_id:
+            return [], [f"⏳ Ce n'est pas encore son tour : c'est à {fighter['name']} d'agir."]
         player = self.db.get_player(player_id)
         if not player:
             players = self.db.list_players(campaign_id)
@@ -439,7 +564,7 @@ class WorldEngine:
                     c["defending"] = True
             notes.append(f"🛡️ {player['name']} adopte une posture défensive (+2 CA jusqu'au prochain tour).")
         elif action == "item":
-            r_list, n_list = self.use_consumable(campaign_id, player["id"], weapon_or_item)
+            r_list, n_list = self.use_consumable(campaign_id, player["id"], weapon_or_item, target_hint)
             rolls.extend(r_list)
             notes.extend(n_list)
             self._sync_combat_player_hp(campaign_id, combat)
@@ -453,6 +578,7 @@ class WorldEngine:
                 combat["active"] = False
                 notes.append("🏃 Le groupe réussit à rompre le combat et à battre en retraite !")
                 self.db.update_campaign(campaign_id, {"combat": combat})
+                notes.extend(self.revive_downed(campaign_id))
                 return rolls, notes
         else:
             # Attaque déterministe
@@ -653,7 +779,10 @@ class WorldEngine:
                     new_xp = int(p["xp"]) + xp_each
                     new_lvl = int(p["level"])
                     new_hp_max = int(p["hp_max"])
-                    new_hp = int(p["hp"])
+                    downed = int(p["hp"]) <= 0
+                    new_hp = 1 if downed else int(p["hp"])
+                    if downed:
+                        notes.append(f"💫 {p['name']} reprend connaissance.")
                     # Montée de niveau tous les 150 XP * niveau
                     while new_xp >= new_lvl * 150:
                         new_xp -= new_lvl * 150
@@ -669,21 +798,40 @@ class WorldEngine:
                             "hp_max": new_hp_max,
                             "hp": new_hp,
                             "gold": int(p["gold"]) + gold_each,
+                            "conditions": [c for c in (p.get("conditions") or []) if c != "Inconscient"],
                         },
                     )
             return True, notes
 
         if not living_players:
             combat["active"] = False
-            return True, ["☠️ Tous les aventuriers ont sombré dans l'inconscience ! Le combat s'interrompt (le MJ détermine votre sort : capturés, secourus ou laissés pour morts)."]
+            notes = ["☠️ DÉFAITE ! Tous les aventuriers s'effondrent. Le combat est perdu, l'histoire continue."]
+            notes.extend(self.revive_downed(campaign_id))
+            # La défaite doit coûter quelque chose : le MJ est obligé d'en raconter le prix.
+            foes = ", ".join(c["name"] for c in living_enemies[:3])
+            meta = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("director_meta") or {})
+            meta["pending_events"] = (list(meta.get("pending_events") or []) + [
+                f"[DÉFAITE] Vaincus par {foes}, les héros se réveillent à 1 PV. Montre le prix concret de cette "
+                "défaite (capture, ennemi enfui avec son but, allié en danger). N'annule pas la défaite."
+            ])[-4:]
+            self.db.update_campaign(campaign_id, {"director_meta": meta})
+            return True, notes
 
         return False, []
 
     # ---------- Objets / Consommables ----------
-    def use_consumable(self, campaign_id: str, player_id: str, item_hint: str = "") -> tuple[list[dict[str, Any]], list[str]]:
+    def use_consumable(
+        self, campaign_id: str, player_id: str, item_hint: str = "", target_hint: str | None = None
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """Utilise un consommable sur soi, ou sur un compagnon désigné par `target_hint` (id ou nom)."""
         player = self.db.get_player(player_id)
         if not player:
             return [], []
+        patient = player
+        if target_hint:
+            low_t = target_hint.lower().strip()
+            patient = next((p for p in self.db.list_players(campaign_id)
+                            if p["id"].lower() == low_t or p["name"].lower() == low_t), player)
         inv = copy.deepcopy(player.get("inventory") or [])
         target_idx = -1
         low = (item_hint or "").lower().strip()
@@ -702,11 +850,14 @@ class WorldEngine:
         if item.get("heal"):
             heal_roll = roll_expression(item["heal"], label=f"Soin — {item['name']}", rng=self.rng)
             rolls.append(heal_roll.to_dict())
-            old_hp = int(player["hp"])
-            new_hp = min(int(player["hp_max"]), old_hp + heal_roll.total)
-            conds = [c for c in (player.get("conditions") or []) if c != "Inconscient"]
-            self.db.update_player(player["id"], {"hp": new_hp, "conditions": conds})
-            notes.append(f"🧪 {player['name']} utilise {item['name']} et récupère {new_hp - old_hp} PV ({new_hp}/{player['hp_max']} PV).")
+            old_hp = int(patient["hp"])
+            new_hp = min(int(patient["hp_max"]), old_hp + heal_roll.total)
+            conds = [c for c in (patient.get("conditions") or []) if c != "Inconscient"]
+            self.db.update_player(patient["id"], {"hp": new_hp, "conditions": conds})
+            if patient["id"] == player["id"]:
+                notes.append(f"🧪 {player['name']} utilise {item['name']} et récupère {new_hp - old_hp} PV ({new_hp}/{player['hp_max']} PV).")
+            else:
+                notes.append(f"🧪 {player['name']} soigne {patient['name']} avec {item['name']} : +{new_hp - old_hp} PV ({new_hp}/{patient['hp_max']} PV).")
         else:
             notes.append(f"🎒 {player['name']} utilise {item['name']}.")
 
@@ -771,6 +922,47 @@ class WorldEngine:
         facts.extend(self.director.advance_exposure(campaign_id, applied))
         return applied, hour_ticks, facts
 
+    # ---------- Déplacements ----------
+    def can_travel(self, campaign_id: str, location_id: str) -> tuple[bool, str]:
+        """Un lieu est accessible par une sortie directe, ou par un chemin de lieux déjà découverts."""
+        camp = self.db.get_campaign(campaign_id) or {}
+        places = {l["id"]: l for l in self.db.list_locations(campaign_id)}
+        target = places.get(location_id)
+        here = places.get(camp.get("current_location_id", ""))
+        if not target:
+            return False, "Lieu introuvable."
+        if self.director.is_sealed(campaign_id, target):
+            return False, f"Le passage vers {target['name']} est encore fermé : il manque une découverte."
+        links: dict[str, set[str]] = {lid: set() for lid in places}
+        for lid, place in places.items():
+            for other in place.get("connections") or []:
+                if other in places:
+                    links[lid].add(other)
+                    links[other].add(lid)
+        if not here or not links[here["id"]]:
+            return True, ""
+        seen, queue = {here["id"]}, [here["id"]]
+        while queue:
+            for nxt in links[queue.pop(0)] - seen:
+                if nxt == location_id:
+                    return True, ""
+                seen.add(nxt)
+                if places[nxt]["discovered"]:
+                    queue.append(nxt)
+        return False, f"Aucun chemin connu ne mène à {target['name']} depuis {here['name']}."
+
+    def find_location(self, campaign_id: str, hint: str) -> dict[str, Any] | None:
+        """Retrouve un lieu par identifiant, nom exact, puis morceau de nom sans ambiguïté."""
+        low = (hint or "").strip().lower()
+        if not low:
+            return None
+        locs = self.db.list_locations(campaign_id)
+        exact = next((l for l in locs if low in (l["id"].lower(), l["name"].lower())), None)
+        if exact:
+            return exact
+        close = [l for l in locs if len(low) >= 4 and low in l["name"].lower()]
+        return close[0] if len(close) == 1 else None
+
     # ---------- Mutations d'état issues de la Phase 1 du MJ ----------
     def apply_gm_intents(
         self,
@@ -796,7 +988,7 @@ class WorldEngine:
                 player_id=pid,
                 stat=chk.get("stat", "DEX"),
                 skill=chk.get("skill", ""),
-                dc=int(chk.get("dc", 12)),
+                dc=_to_int(chk.get("dc"), 12),
                 mode=chk.get("mode", "normal"),
                 reason=chk.get("reason", ""),
             )
@@ -834,13 +1026,12 @@ class WorldEngine:
         # 4. Déplacement de lieu
         move_to = plan.get("move_to_location")
         if isinstance(move_to, str) and move_to.strip():
-            locs = self.db.list_locations(campaign_id)
-            low = move_to.strip().lower()
-            found = next((l for l in locs if l["id"].lower() == low or low in l["name"].lower()), None)
-            if found:
+            found = self.find_location(campaign_id, move_to)
+            if found and found["id"] != camp.get("current_location_id"):
                 self.db.update_campaign(campaign_id, {"current_location_id": found["id"]})
                 self.db.upsert_location(campaign_id, {**found, "discovered": True})
                 facts.append(f"🗺️ Le groupe se rend à : {found['name']}.")
+                facts.extend(self.director.track_numbered_room_move(campaign_id, found["id"]))
                 facts.extend(self.director.sync_graph(campaign_id))
 
         # 5. Nouveaux lieux découverts
@@ -852,7 +1043,7 @@ class WorldEngine:
                         "name": nloc["name"],
                         "description": nloc.get("description", ""),
                         "atmosphere": nloc.get("atmosphere", ""),
-                        "danger_level": int(nloc.get("danger_level", 2)),
+                        "danger_level": max(1, min(5, _to_int(nloc.get("danger_level"), 2))),
                         "connections": nloc.get("connections") or [camp.get("current_location_id", "")],
                         "discovered": True,
                     },
@@ -885,7 +1076,7 @@ class WorldEngine:
                     "knows": nnpc.get("knows", nnpc.get("ce_qu_il_sait", "")),
                     "secrets": nnpc.get("secrets", nnpc.get("ce_qu_il_cache", "")),
                     "crack_condition": nnpc.get("crack_condition", nnpc.get("condition_craquage", "")),
-                    "relation": int(nnpc.get("relation", 0)),
+                    "relation": max(-100, min(100, _to_int(nnpc.get("relation")))),
                     "mood": nnpc.get("mood", "Neutre"),
                     "met_by_party": True,
                     "voice_speaker": sp,
@@ -910,7 +1101,7 @@ class WorldEngine:
                 continue
             patch: dict[str, Any] = {"met_by_party": True}
             if "relation_delta" in rchg:
-                delta = max(-30, min(30, int(rchg["relation_delta"])))
+                delta = max(-30, min(30, _to_int(rchg["relation_delta"])))
                 new_rel = max(-100, min(100, int(target_npc["relation"]) + delta))
                 patch["relation"] = new_rel
                 if delta != 0:
@@ -922,7 +1113,8 @@ class WorldEngine:
                 patch["mood"] = str(rchg["mood"])[:40]
             self.db.update_npc(target_npc["id"], patch)
 
-        # 8. Variations PV / Or / Inventaire hors combat
+        # 8. Variations PV / Or / Inventaire. En combat, seuls les dés du moteur touchent aux PV.
+        fighting = bool(((self.db.get_campaign(campaign_id) or camp).get("combat") or {}).get("active"))
         for pchg in plan.get("player_updates") or []:
             if not isinstance(pchg, dict):
                 continue
@@ -931,16 +1123,23 @@ class WorldEngine:
             if not p or p["campaign_id"] != campaign_id or pid != actor_player_id:
                 continue
             patch = {}
-            if pchg.get("hp_delta") and p["hp"] > 0:
-                delta = max(-30, min(30, int(pchg["hp_delta"])))
-                new_hp = max(0, min(int(p["hp_max"]), int(p["hp"]) + delta))
-                patch["hp"] = new_hp
-                facts.append(f"❤️ {p['name']} : {'+' if delta > 0 else ''}{delta} PV ({new_hp}/{p['hp_max']}).")
-            if pchg.get("gold_delta"):
-                delta = int(pchg["gold_delta"])
-                new_gold = max(0, int(p["gold"]) + delta)
-                patch["gold"] = new_gold
-                facts.append(f"🪙 {p['name']} : {'+' if delta > 0 else ''}{delta} or (total : {new_gold}).")
+            hp_delta = max(-30, min(30, _to_int(pchg.get("hp_delta"))))
+            if hp_delta and not fighting:
+                new_hp = max(0, min(int(p["hp_max"]), int(p["hp"]) + hp_delta))
+                conds = [c for c in (p.get("conditions") or []) if c != "Inconscient"]
+                if new_hp == 0:
+                    conds.append("Inconscient")
+                if new_hp != int(p["hp"]):
+                    patch["hp"], patch["conditions"] = new_hp, conds
+                    facts.append(f"❤️ {p['name']} : {new_hp - int(p['hp']):+d} PV ({new_hp}/{p['hp_max']}).")
+            gold_delta = _to_int(pchg.get("gold_delta"))
+            if gold_delta:
+                gold_delta = min(MAX_GOLD_GAIN, gold_delta)
+                if int(p["gold"]) + gold_delta < 0:
+                    facts.append(f"🪙 {p['name']} n'a pas assez d'or ({p['gold']} pour {-gold_delta}) : la dépense est refusée.")
+                else:
+                    patch["gold"] = int(p["gold"]) + gold_delta
+                    facts.append(f"🪙 {p['name']} : {gold_delta:+d} or (total : {patch['gold']}).")
             inv = copy.deepcopy(p.get("inventory") or [])
             inv_changed = False
             if isinstance(pchg.get("add_item"), dict) and pchg["add_item"].get("name"):
@@ -950,7 +1149,7 @@ class WorldEngine:
                         "id": new_id("item"),
                         "name": it["name"],
                         "kind": it.get("kind", "misc"),
-                        "quantity": max(1, int(it.get("quantity", 1))),
+                        "quantity": max(1, min(99, _to_int(it.get("quantity"), 1))),
                         "damage": it.get("damage", ""),
                         "stat": it.get("stat", "FOR"),
                         "heal": it.get("heal", ""),
@@ -1001,6 +1200,7 @@ class WorldEngine:
                         "status": qu.get("status", "active"),
                         "objectives": qu.get("objectives", []),
                         "reward": qu.get("reward", ""),
+                        "giver_npc_id": IMPROVISED_QUEST,
                     },
                 )
                 facts.append(f"📜 Nouvelle quête : {created_q['title']}.")

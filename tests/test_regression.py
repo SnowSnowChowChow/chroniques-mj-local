@@ -92,7 +92,7 @@ class Regression(unittest.IsolatedAsyncioTestCase):
             before = db.get_campaign(cid)["world_minutes"]
             gm._run_streamed_pass = AsyncMock(return_value={"messages":[], "state_patch":{"elapsed_minutes":300}})
             with patch.object(gm, "_refresh_campaign_recap", AsyncMock()):
-                result = await gm.handle_player_turn(cid, player["id"], player["name"], "Je frappe", "combat_attack")
+                result = await gm.handle_player_turn(cid, (engine.current_fighter(cid) or player)["id"], player["name"], "Je frappe", "combat_attack")
             self.assertEqual(db.get_campaign(cid)["world_minutes"], before + 1)
             self.assertTrue(result["messages"])
             self.assertNotIn("silence lourd", result["messages"][0]["text"])

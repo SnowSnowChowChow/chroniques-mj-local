@@ -40,38 +40,6 @@ def _clean_text_for_tts(text: str) -> str:
     return cleaned
 
 
-def split_sentences_for_streaming(text: str, max_chars: int = 145) -> list[str]:
-    """Découpe en phrases individuelles courtes pour réduire au minimum la latence avant la 1re voix."""
-    clean = _clean_text_for_tts(text)
-    if not clean:
-        return []
-    raw_sentences = [s.strip() for s in re.split(r"(?<=[.!?…])\s+", clean) if s.strip()]
-    if not raw_sentences:
-        return [clean]
-
-    # Fusionner uniquement les tout petits fragments (< 28 caractères, ex: "Hé !" + phrase suivante)
-    chunks: list[str] = []
-    for s in raw_sentences:
-        if chunks and len(chunks[-1]) < 28 and len(chunks[-1]) + len(s) + 1 <= max_chars:
-            chunks[-1] = f"{chunks[-1]} {s}"
-        elif len(s) <= max_chars:
-            chunks.append(s)
-        else:
-            # Couper proprement sur une virgule ou un espace si phrase très longue
-            sub_parts = re.split(r"(?<=[,;:])\s+", s)
-            buf = ""
-            for p in sub_parts:
-                if len(buf) + len(p) + 1 <= max_chars:
-                    buf = f"{buf} {p}".strip()
-                else:
-                    if buf:
-                        chunks.append(buf)
-                    buf = p
-            if buf:
-                chunks.append(buf)
-    return chunks or [clean]
-
-
 def _voice_revision(bank_vid: str) -> str:
     if not bank_vid:
         return ""
@@ -359,7 +327,7 @@ class TTSService:
                 if out != raw_wav:
                     raw_wav.unlink(missing_ok=True)
                 else:
-                    raw_wav.rename(final_wav)
+                    raw_wav.replace(final_wav)
             else:
                 raw_wav.replace(final_wav)
 
@@ -407,42 +375,6 @@ class TTSService:
             ref_audio,
             ref_text,
         )
-
-    async def synthesize_streaming(
-        self,
-        text: str,
-        speaker: str = "Ryan",
-        instruct: str = "",
-        fx: str = "none",
-        ref_audio: str = "",
-        ref_text: str = "",
-        on_chunk: Callable[[int, str, dict[str, Any]], Awaitable[None]] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Synthétise phrase par phrase et appelle `on_chunk` dès que chaque phrase est prête !"""
-        sentences = split_sentences_for_streaming(text, max_chars=145)
-        if not sentences:
-            return []
-
-        results: list[dict[str, Any]] = []
-        loop = asyncio.get_running_loop()
-        for idx, sentence in enumerate(sentences):
-            res = await loop.run_in_executor(
-                self._executor,
-                self._synthesize_single_chunk_sync,
-                sentence,
-                speaker,
-                instruct,
-                fx,
-                ref_audio,
-                ref_text,
-            )
-            results.append(res)
-            if on_chunk:
-                await on_chunk(idx, sentence, res)
-            # En cas de bascule navigateur/erreur, inutile de découper davantage
-            if res.get("engine") in ("browser", "disabled", "empty"):
-                break
-        return results
 
     async def stream_utterance_pcm(
         self,
@@ -650,7 +582,7 @@ class TTSService:
                             if out != raw_wav:
                                 raw_wav.unlink(missing_ok=True)
                             else:
-                                raw_wav.rename(final_wav)
+                                raw_wav.replace(final_wav)
                         else:
                             raw_wav.replace(final_wav)
                         audio_url = f"/audio/{final_wav.name}"

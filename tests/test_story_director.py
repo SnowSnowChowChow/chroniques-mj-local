@@ -175,7 +175,7 @@ def test_scenario_compiler_pdf_markdown_and_library() -> None:
 
 
 def test_director_and_scenario_api() -> None:
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
         # 1. Bibliothèque accessible
         lib_r = client.get("/api/scenarios/library")
         assert lib_r.status_code == 200

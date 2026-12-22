@@ -6,7 +6,7 @@
   <title>Chroniques — Maître du Jeu IA Local</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -23,8 +23,8 @@
 
       <div class="campaign-picker">
         <select id="campaignSelect" title="Changer de campagne"></select>
-        <button class="btn btn-gold btn-sm" id="openScenarioBtn" title="Charger ou importer un vrai scénario humain (PDF / Markdown)">📚 Scénarios</button>
-        <button class="btn btn-outline btn-sm" id="openStudioBtn" title="Créer un nouvel univers libre avec l'IA">✨ Univers IA</button>
+        <button class="btn btn-gold btn-sm gm-only" id="openScenarioBtn" title="Charger ou importer un vrai scénario humain (PDF / Markdown)">📚 Scénarios</button>
+        <button class="btn btn-outline btn-sm gm-only" id="openStudioBtn" title="Créer un nouvel univers libre avec l'IA">✨ Univers IA</button>
       </div>
     </div>
 
@@ -40,9 +40,10 @@
         <span class="pill" id="pillTts" title="Statut Qwen3-TTS GPU">Voix: ...</span>
         <span class="pill" id="pillVram" title="Mémoire RTX 5070">GPU: ...</span>
       </div>
-      <button class="btn btn-outline btn-sm" id="warmupBtn" title="Précharger Whisper CPU et Qwen3-TTS GPU">⚡ Charger IA</button>
-      <button class="btn btn-outline btn-sm" id="openQrBtn" title="Connecter des téléphones en Wi-Fi">📱 Wi-Fi</button>
-      <button class="btn btn-outline btn-sm" id="openSettingsBtn" title="Réglages IA, RTX 5070 et Voix">⚙️</button>
+      <button class="btn btn-outline btn-sm gm-only" id="warmupBtn" title="Précharger Whisper CPU et Qwen3-TTS GPU">⚡ Charger IA</button>
+      <button class="btn btn-outline btn-sm gm-only" id="openBackupsBtn" title="Sauvegardes ZIP, clonage de partie et cache audio">💾 Sauvegardes</button>
+      <button class="btn btn-outline btn-sm gm-only" id="openQrBtn" title="Connecter des téléphones en Wi-Fi">📱 Wi-Fi</button>
+      <button class="btn btn-outline btn-sm gm-only" id="openSettingsBtn" title="Réglages IA, RTX 5070 et Voix">⚙️</button>
     </div>
   </header>
 
@@ -84,6 +85,9 @@
           </div>
           <div class="scene-banner-actions">
             <span class="danger-badge" id="locDanger">Danger 1/5</span>
+            <button class="btn btn-sm btn-outline" id="gmRecapBtn" title="Résumé par le MJ : explique le scénario, les personnages en jeu et ce qui a été dit et fait">📖 Résumé MJ</button>
+            <button class="btn btn-sm btn-gold" id="gmHintBtn" title="Indice subtil du MJ : suggère une piste concrète pour avancer dans l'histoire">💡 Indice MJ</button>
+            <button class="btn btn-sm btn-outline" id="restBtn" title="Se reposer pour récupérer des PV. Le temps passe, les menaces aussi.">🛏️ Repos</button>
             <button class="btn btn-sm btn-outline" id="narrateSceneBtn" title="Lire les dernières répliques à voix haute">🔊 Voix</button>
           </div>
         </div>
@@ -101,6 +105,8 @@
             <span class="wave"><i></i><i></i><i></i></span>
             <span id="nowSpeakingName"></span>
           </span>
+          <button class="btn btn-sm btn-outline gm-only" id="undoTurnBtn" disabled>↩️ Annuler le tour</button>
+          <button class="btn btn-sm btn-outline" id="stopVoiceBtn" title="Faire taire le MJ jusqu'au prochain tour, sur tous les appareils">🤫 Couper le MJ</button>
           <button class="btn-icon" id="toggleAudioBtn" title="Activer/Couper le son sur cet appareil">🔊</button>
           <button class="btn-icon" id="skipAudioBtn" title="Passer la réplique en cours">⏭️</button>
         </div>
@@ -124,19 +130,26 @@
         </div>
 
         <div class="controls-row">
-          <button class="mic-btn" id="micBtn" title="Maintenez pour parler (ou appuyez sur Espace)">
-            <span class="mic-icon">🎙️</span>
-            <span class="mic-label" id="micLabel">Maintenir pour parler</span>
-          </button>
+          <div class="mic-pair">
+            <button class="mic-btn" id="micBtn" title="Votre héros agit ou parle dans l'histoire. Maintenez pour parler (ou touche Espace).">
+              <span class="mic-icon">🎭</span>
+              <span class="mic-label" id="micLabel">Maintenir : action</span>
+            </button>
+            <button class="mic-btn mic-off-game" id="offMicBtn" title="Question au MJ en dehors de l'histoire : argent, points de vie, règles, rappel... Maintenez pour parler. En mains-libres, commencez par « MJ, ... ».">
+              <span class="mic-icon">💬</span>
+              <span class="mic-label" id="offMicLabel">Maintenir : question</span>
+            </button>
+          </div>
 
           <form class="text-form" id="textActionForm">
             <input
               type="text"
               id="actionInput"
-              placeholder="Ou écrivez votre action / parole..."
+              placeholder="Ou écrivez votre action, ou votre question..."
               autocomplete="off"
             />
-            <button type="submit" class="btn btn-gold" id="sendActionBtn">Envoyer</button>
+            <button type="submit" class="btn btn-gold" id="sendActionBtn" title="Votre héros le fait ou le dit dans l'histoire (Entrée)">🎭 Agir</button>
+            <button type="button" class="btn btn-off-game" id="sendQuestionBtn" title="Le MJ répond hors jeu, l'histoire n'avance pas (Maj + Entrée)">💬 Question</button>
           </form>
         </div>
       </div>
@@ -160,7 +173,7 @@
       <div class="rtab-pane" id="rtab-director">
         <div class="director-toolbar">
           <span class="pj-sub" id="directorSourceBadge">Directeur d'Histoire actif</span>
-          <label class="toggle-chip" style="margin-left:0;font-size:11px;padding:3px 8px;" title="Affiche les horloges cachées, nœuds verrouillés et secrets PNJ">
+          <label class="toggle-chip gm-only" style="margin-left:0;font-size:11px;padding:3px 8px;" title="Affiche les horloges cachées, nœuds verrouillés et secrets PNJ">
             <input type="checkbox" id="gmSpoilerToggle" />
             <span>👁️ Vue MJ</span>
           </label>
@@ -175,7 +188,7 @@
 
       <!-- Onglet PNJ & Voix -->
       <div class="rtab-pane" id="rtab-npcs">
-        <div class="narrator-voice-card" id="narratorVoiceCard"></div>
+        <div class="narrator-voice-card gm-only" id="narratorVoiceCard"></div>
         <div class="section-mini-title" style="margin-top:12px;">Personnages dans la scène & connus</div>
         <div id="npcListContent"></div>
       </div>
@@ -213,6 +226,27 @@
       <div class="join-player-grid" id="joinPlayerGrid"></div>
       <div class="modal-footer">
         <button class="btn btn-gold" id="joinCreateNewBtn">✨ Créer un nouveau personnage</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Sauvegardes & Points de sauvegarde -->
+  <div class="modal hidden" id="backupsModal">
+    <div class="modal-card modal-narrow">
+      <div class="modal-head">
+        <h3>💾 Sauvegardes &amp; Points de reprise</h3>
+        <button class="btn-icon close-modal" data-close="backupsModal">✕</button>
+      </div>
+      <div id="backupCurrentCampaignInfo" class="muted" style="margin-bottom:10px;"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+        <button class="btn btn-gold btn-sm" id="duplicateCampaignBtn" title="Dupliquer la campagne en cours dans un nouvel emplacement indépendant">📌 Cloner cette partie</button>
+        <button class="btn btn-outline btn-sm" id="exportBackupZipBtn" title="Créer une archive ZIP complète vérifiée SHA-256 (hors cache audio)">📦 Exporter ZIP complet</button>
+        <button class="btn btn-outline btn-sm" id="pruneAudioCacheBtn" title="Purger les anciens WAV temporaires du cache audio">🧹 Cache audio (<span id="audioCacheSizeLabel">0</span> Mo)</button>
+      </div>
+      <div class="section-mini-title">Archives locales (<code>data/backups/</code>)</div>
+      <div id="backupsList" style="max-height:240px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;margin-top:6px;"></div>
+      <div class="qr-audio-note" style="margin-top:12px;">
+        <strong>Restauration vérifiée :</strong> <code>python -m backend.backup restore data/backups/&lt;archive&gt;.zip data_restauree</code>
       </div>
     </div>
   </div>
@@ -452,6 +486,10 @@
           <input type="checkbox" id="setTtsEnabled" checked />
           <span>Activer la synthèse vocale automatique du MJ et des PNJ</span>
         </label>
+        <label class="toggle-row">
+          <input type="checkbox" id="setLanEnabled" checked />
+          <span>Autoriser les téléphones du Wi-Fi (pris en compte au prochain démarrage)</span>
+        </label>
 
         <div class="voice-tester-box">
           <div class="section-mini-title">Ambiance locale · <span id="sceneStatus">Désactivée</span></div>
@@ -524,6 +562,17 @@
       <div class="modal-footer">
         <button class="btn btn-outline" value="cancel" formnovalidate>Annuler</button>
         <button class="btn btn-gold" value="go">Partir</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="restDialog">
+    <form method="dialog" class="stack-form">
+      <h3>Se reposer</h3>
+      <p class="muted">Le temps passé fait aussi avancer les menaces.</p>
+      <div class="modal-footer">
+        <button class="btn btn-outline" value="cancel">Annuler</button>
+        <button class="btn btn-outline" value="short">1 heure · un quart des PV</button>
+        <button class="btn btn-gold" value="long">Nuit de 8 h · tous les PV</button>
       </div>
     </form>
   </dialog>

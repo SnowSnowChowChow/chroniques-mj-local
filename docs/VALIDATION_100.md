@@ -1,3 +1,41 @@
+# Parties de 100 tours
+
+## V3.5 · 100 tours libres avec le vrai modèle (22 décembre 2026)
+
+[partie_libre_100.py](../tests/partie_libre_100.py) joue 50 tours de *Val-d'Ombre* et 50 tours de *La Flèche Aveugle au Ciel*. Qwen joue le MJ et aussi le joueur. Le script ne valide aucune étape, ne donne aucun indice et ne lance aucun combat. Il glisse 20 phrases pièges à des tours fixes. La voix est coupée.
+
+Trois passages ont été faits, avec des corrections entre chacun. Le premier a été arrêté après 78 tours.
+
+| Mesure | 1er passage (78 tours) | 3e passage (100 tours) |
+|---|---|---|
+| Erreurs du serveur | 0 | 0 |
+| Fausse fin d'histoire | 0 | 0 |
+| Pistolet laser, 5 000 pièces, clé magique, téléportation | Acceptés dans le récit | Refusés |
+| Lieux différents atteints (Val-d'Ombre / Flèche) | 1 / 1 | 4 / 5 |
+| Menace principale de Val-d'Ombre remplie | Tour 16 | Tour 46 |
+| Longueur médiane d'une réponse | 213 mots | 138 mots |
+| Durée médiane d'un tour, sans voix | 12 à 13 s | 10 à 11 s |
+| Données internes dites au joueur | 3 tours, puis d'autres défauts de balises | 1 phrase, corrigée ensuite |
+
+Limites :
+- Les dernières corrections (repos, résumé court, or, potion bue en texte libre, phrases internes) ont été faites après le 3e passage. Elles sont couvertes par les tests automatiques et par 10 tours de contrôle avec le vrai modèle, pas par 100 nouveaux tours.
+- Aucune des parties n'est allée jusqu'à la fin de son scénario.
+- Le joueur est simulé : il ne remplace pas de vraies personnes à table.
+- Le délai avant la première voix n'a pas été remesuré.
+
+Pour rejouer, depuis la racine, avec environ 20 minutes et la carte graphique libre :
+
+```powershell
+$data = "$env:TEMP\chroniques-partie"
+New-Item -ItemType Directory -Force "$data\scenarios"
+Copy-Item data\scenarios\la_fleche_aveugle_au_ciel.json "$data\scenarios\"
+$env:PYTHONPATH = "."; $env:CHRONIQUES_DATA_DIR = $data
+Remove-Item Env:MJ_LLM_BACKEND, Env:OLLAMA_URL -ErrorAction SilentlyContinue
+.\.venv\Scripts\python.exe -X utf8 tests\partie_libre_100.py 50
+```
+
+---
+
 # V3.2 · Reprendre le travail sur les PNJ
 
 **Point de reprise.** Le prochain test doit comparer le déroulé raconté aux changements réellement enregistrés. Commencer par le tour 100 ci-dessous. Le MJ raconte la destruction de l’autel, mais ne valide pas la résolution. Un bouton de confirmation est désormais disponible sur la table PC.

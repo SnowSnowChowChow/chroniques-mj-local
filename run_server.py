@@ -7,6 +7,7 @@ import sys
 
 import uvicorn
 
+from backend.access import table_key
 from backend.certs import ensure_tls_certificate
 from backend.config import get_lan_ip, settings
 from backend.llama_service import llama_service
@@ -26,7 +27,11 @@ async def run_dual_servers() -> None:
     print("  CHRONIQUES — Maître du Jeu IA Local (RTX 5070 + Multi-Voix)")
     print("=" * 68)
     print(f"  Table PC (sans alerte HTTPS) : http://localhost:{http_port}")
-    print(f"  Téléphones / Wi-Fi (Micro!)  : https://{lan_ip}:{https_port}/?mode=player")
+    lan_enabled = bool(settings.get("lan_enabled", True))
+    if lan_enabled:
+        print(f"  Téléphones / Wi-Fi (Micro!)  : https://{lan_ip}:{https_port}/?mode=player&key={table_key()}")
+    else:
+        print("  Téléphones / Wi-Fi           : désactivé (Réglages > Autoriser les téléphones)")
     print(f"  Cerveau LLM actif            : {llama_service.active_backend()} — {llama_service.active_model_label()}")
     print(f"  TTS Multi-voix Streaming GPU : {settings.get('tts_engine')} (FasterQwen3TTS PCM)")
     print(f"  STT Reconnaissance vocale    : faster-whisper ({settings.get('stt_model')} sur {settings.get('stt_device')})")
@@ -34,9 +39,10 @@ async def run_dual_servers() -> None:
     print("  Astuce téléphones : scannez le QR Code dans l'interface PC, puis")
     print("  acceptez le certificat local une seule fois pour activer le micro.\n")
 
+    # Le réseau local ne voit que la porte HTTPS des téléphones ; la table du MJ reste sur ce PC.
     cfg_https = uvicorn.Config(
         app,
-        host="0.0.0.0",
+        host="0.0.0.0" if lan_enabled else "127.0.0.1",
         port=https_port,
         ssl_certfile=str(cert_path),
         ssl_keyfile=str(key_path),
@@ -44,7 +50,7 @@ async def run_dual_servers() -> None:
     )
     cfg_http = uvicorn.Config(
         app,
-        host="0.0.0.0",
+        host="127.0.0.1",
         port=http_port,
         log_level="warning",
     )

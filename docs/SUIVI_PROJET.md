@@ -1,25 +1,70 @@
 # Suivi du Projet — Chroniques (MJ IA Local)
 
-**Dernière mise à jour :** 21 décembre 2026  
+**Dernière mise à jour :** 22 décembre 2026  
 **Dépôt GitHub :** https://github.com/SnowSnowChowChow/chroniques-mj-local  
 **Machine cible :** NVIDIA RTX 5070 (12 Go VRAM) · AMD Ryzen 7 9800X3D · 32 Go DDR5 RAM
 
 ---
 
-## 1. État actuel (V3.2)
+## 1. État actuel (V3.5 — Audit complet et parties libres)
 
-**[Reprise rapide · PNJ et 100 tours](VALIDATION_100.md)** — Qwen4 inchangé. Commencer par reproduire le tour 100 sur une nouvelle copie de la Flèche.
+### V3.5 — 22 décembre 2026
 
-### Six améliorations à traiter après la V3.2
+Audit de tout le code, puis environ 280 tours libres avec le vrai Qwen 4 (voix coupée). Détail des parties : [VALIDATION_100.md](VALIDATION_100.md).
 
-| Priorité | Objectif | Comment le vérifier |
-|---|---|---|
-| P1 | Synchroniser la narration et la sauvegarde | Détruire l’autel sans intervention du script. Après redémarrage, la quête doit être résolue une seule fois. |
-| P1 | Mémoriser les témoins, rumeurs et promesses | Un témoin se rappelle une promesse. Un absent ne la connaît qu’après transmission et peut citer sa source. |
-| P1 | Jouer 100 tours libres et tester plusieurs fins | Laisser les joueurs choisir les déplacements et les actions. Rejouer la bifurcation finale pour comparer le vœu et la destruction de l’autel. |
-| P2 | Faire agir les PNJ selon leurs motivations | Face à une promesse rompue, vérifier que chaque PNJ réagit selon ses intérêts et ce qu’il sait, sans décider pour le joueur. |
-| P2 | Poursuivre l’écoute des 200 voix en jeu | Comparer à l’aveugle les timbres proches, vérifier le naturel et l’archétype sur plusieurs répliques, puis régénérer et réécouter les voix qui posent problème. |
-| P3 | Renforcer les ambiances sonores | Tester les transitions entre lieux et combats avec le micro ouvert. Vérifier que les voix restent intelligibles. |
+**Corrigé :**
+- [x] **Accès Wi-Fi** ([access.py](../backend/access.py)) : sans la clé du QR Code, un appareil du réseau est refusé. Un téléphone ne peut plus se déclarer MJ. L'accès Wi-Fi peut être coupé dans ⚙️. Les noms de fichiers envoyés sont contrôlés.
+- [x] **Secrets côté joueur** : le filtrage couvre l'API, le WebSocket et l'interface. Le rôle est décidé par le serveur, plus par l'adresse de la page.
+- [x] **Règles** : tour de combat respecté, or gagné plafonné à 100 par action, trajets contrôlés, retour d'un héros à 0 PV, pas de fin déclenchée par une simple question ou promesse.
+- [x] **Objets et or** : ce que le joueur prétend posséder est comparé à sa fiche. Un objet déjà découvert et réellement pris est inscrit. Une potion bue dans une phrase libre soigne et disparaît.
+- [x] **Déplacements** : une salle franchie dans le récit est enregistrée. Un lieu encore fermé est annoncé comme tel au MJ. Négocier au lieu de combattre ouvre aussi la suite.
+- [x] **Voix** : les données internes du modèle ne sont plus lues à voix haute. Un PNJ qui cite quelqu'un garde la parole.
+- [x] **Rythme** : une menace n'avance plus plusieurs fois pour la même raison, et le modèle ne peut plus la remplir en quelques tours.
+- [x] **Interface** : **Annuler le tour** (10 derniers), **Couper le MJ**, **Repos**, héros actif suivi en combat, affichage corrigé entre 375 et 1280 px de large.
+- [x] **Compilateur** : reprise après coupure, réparation des paquets incomplets et copie de l'ancien fichier.
+
+- [x] **Questions hors jeu** ([off_game.py](../backend/off_game.py)) : boutons **🎭 Action** et **💬 Question**, à la voix ou à l'écrit. Le MJ répond sans PNJ, sans faire passer le temps et sans rien écrire dans l'histoire. Or, points de vie et inventaire sont lus sur la fiche. Le modèle ne reçoit aucun secret pour les questions libres. « Répète-moi l'histoire » ou « combien d'argent il me reste » sont aussi reconnus sans le bouton.
+- [x] **Ménage** : code jamais appelé retiré (ancienne synthèse phrase par phrase, modèle d'objet, constantes).
+
+**Reste ouvert :**
+- [ ] Le modèle invente parfois un objet dans le récit (un « tube d'obsidienne » à la place du pistolet laser). La fiche reste juste, le récit non.
+- [ ] Mots anglais ou fautes isolés dans le récit, liés au modèle très compressé (`IQ2_XS`).
+- [ ] Une annonce fausse (« la quête est finie ») ne termine rien, mais le MJ l'ignore parfois au lieu de répondre.
+- [ ] Voix réelles, micro, vrai téléphone et compilation d'un PDF avec le vrai modèle : non testés pendant cet audit.
+- [ ] Aucune partie libre n'est encore allée jusqu'à la fin d'un scénario.
+
+### Audit précédent (V3.4)
+
+Les points BUG-5 et BUG-7 étaient annoncés comme corrigés, mais ne l'étaient qu'en partie. Ils ont été repris en V3.5.
+
+- [x] **BUG-1 (Audio Mains-libres)** : `toggleHandsFree` (`frontend/app.js`) bloque désormais l'enregistrement tant que `pcmActiveSources.size > 0` (avec marge anti-écho 180 ms), `audioPlaying`, `previewAudio` ou `speechSynthesis.speaking` est actif.
+- [x] **BUG-2 (Fenêtre PC `<= 980px`)** : `IS_PLAYER_MODE` (`frontend/app.js`) ne dépend plus de `window.innerWidth <= 980` (uniquement `?mode=player`), préservant le son hôte et les outils MJ même en fenêtre PC réduite.
+- [x] **BUG-3 (Réécoute 🔊 multi-phrases complète)** : ajout et migration de `audio_urls_json` sur la table `messages` (`database.py` + `gm_orchestrator.py`) pour persister tous les segments WAV d'une longue réplique après F5 / reprise.
+- [x] **BUG-4 (Protection KV-cache `-np 1` & Autoplay rétrospective)** : verrou `_infer_lock` dans `llama_service.py` + espacement de `_refresh_campaign_recap`, briefing auto instantané à froid, et file `deferredVoiceItems` jouée automatiquement dès le 1er clic débloquant l'audio du navigateur.
+- [x] **BUG-5 (Synchronisation élargie Narration ↔ SQLite & Promesses implicites)** : `reconcile_narration_with_state` (`story_director.py`) rattrape désormais les déplacements narrés oubliés, les indices intermédiaires et les secrets PNJ dévoilés, et `social_memory.py` capte les promesses implicites (*« marché conclu »*, *« compte sur moi »*) avec filtrage anti-bruit des rumeurs.
+- [x] **BUG-6 (« ✨ Univers IA » mis à niveau V3)** : `universe_generator.py` utilise désormais `json_mode=True`, génère `story_nodes`, `threat_clocks`, `knows` et `crack_condition`, et passe par `normalize_scenario_pack` + `instantiate_scenario_pack` (voix narrateur `.npz` par univers et PJ prétirés).
+- [x] **BUG-7 (Filtrage spoilers réseau `?mode=player`)** : `WorldEngine.redact_snapshot_for_player` masque `gm_secret_plot`, les secrets PNJ non percés, les horloges cachées et les indices non découverts sur l'API REST (`?role=player`) et le WebSocket (`role=mobile`/`player`).
+- [x] **BUG-8 (Sauvegardes UI, `audio_cache` & hygiène `data/`)** : bouton **💾 Sauvegardes** + modale dans l'UI (clonage 1 clic d'une partie via `db.duplicate_campaign`, export ZIP hors `audio_cache`, purge du cache audio, liste des archives), rotation automatique d'`audio_cache` au démarrage (`prune_audio_cache`), et 37 scripts/logs de debug déplacés dans `data/archives_debug/`.
+
+---
+
+**[Reprise rapide · PNJ et 100 tours](VALIDATION_100.md)** — Qwen4 inchangé. Correctifs V3.3 déjà appliqués suite au playtest réel sur *Farces et Maléfices* :
+- **Crash corrigé (`story_director.py` & `scenario_compiler.py`)** : tolérance native des listes d'ennemis sous forme de chaînes (`["Duk-Duk"]`) ou d'objets dans `encounter.enemies`, et verrouillage strict des nœuds ayant des `required_flags` non satisfaits.
+- **Séparation vocale stricte MJ vs PNJ (`gm_orchestrator.py`)** : découpage en streaming des didascalies/actions 3e personne glissées dans `[PNJ:...]` (hors guillemets `« ... »`, entre crochets ou sujets 3e personne) vers la voix du **Maître du Jeu**, et bascule automatique des répliques `NomPNJ: ...` glissées dans `[NARRATEUR]` vers la voix du **PNJ**.
+- **Anti-blocage & Anti-répétition** : réinitialisation de `in_meta_mode="ignore"` à chaque saut de ligne (plus de tour muet après un jet échoué), pénalités `repeat_penalty=1.12` / `presence_penalty=0.30`, filtrage des phrases perroquet et détection des tics lexicaux récents (*brume*, postures figées).
+- **Rétrospective automatique & Boutons `📖 Résumé MJ` / `💡 Indice MJ`** : briefing vocal automatique à l'ouverture ou à la reprise d'une sauvegarde, boutons dédiés dans le bandeau de scène et interception hors-jeu quand le joueur s'adresse directement au MJ.
+- **Refonte fidèle du pack `farces_et_malefices.json`** d'après le PDF original de Trompillon (accueil chaleureux d'Horst Tappert, contrat à 8 couronnes d'or d'Hans Clock, Gunther le brocanteur boiteux, père Patrick Roy, l'ogre Hob au village et Duk-Duk).
+
+### Six améliorations à traiter après la V3.2 (avancement V3.4)
+
+| Priorité | Objectif | État | Comment le vérifier |
+|---|---|---|---|
+| P1 | Synchroniser la narration et la sauvegarde | ✅ Implémenté | Détruire l’autel sans intervention du script ([story_director.py](../backend/story_director.py) `reconcile_narration_with_state`). Après redémarrage, la quête est résolue une seule fois (`test_p1_p2_features.py`). |
+| P1 | Mémoriser les témoins, rumeurs et promesses | ✅ Implémenté | Table `social_facts` + [social_memory.py](../backend/social_memory.py) : un témoin se rappelle une promesse, un absent l'ignore jusqu'à transmission et cite sa source (`test_p1_p2_features.py`). |
+| P1 | Jouer 100 tours libres et tester plusieurs fins | 🔄 Tours joués, fins à jouer | 100 tours libres faits avec Qwen 4 réel, sans étape validée par le script ([résultats](VALIDATION_100.md)). Les deux fins de la Flèche sont testées par programme, pas encore atteintes en partie libre. |
+| P2 | Faire agir les PNJ selon leurs motivations | ✅ Implémenté | Promesses rompues et actes hostiles devant témoins injectés dans le contexte PNJ (`npc_dialogue.py` & `gm_orchestrator.py`) avec baisse de relation sans décider pour le joueur. |
+| P2 | Poursuivre l’écoute des 200 voix en jeu | ⏳ À écouter | Comparer à l’aveugle les timbres proches (`data/comparatif.html`), puis régénérer et réécouter les voix qui posent problème. |
+| P3 | Renforcer les ambiances sonores | ⏳ À tester | Tester les transitions entre lieux et combats avec le micro ouvert / mains-libres. Vérifier que les voix restent intelligibles. |
 
 | Contrôle | Résultat et limite |
 |---|---|
@@ -89,20 +134,31 @@
 
 ## 3. Ce qu'il reste à faire (Roadmap priorisée)
 
+**Ordre conseillé :**
+1. Une vraie soirée de jeu avec micro et voix, jusqu'à la fin de *La Flèche Aveugle au Ciel*. C'est le seul essai qui manque vraiment.
+2. Un journal de partie lisible : quêtes, indices trouvés, promesses et personnages rencontrés, avec leurs dates.
+3. Un petit banc d'essai pour comparer le modèle actuel à une version moins compressée (fautes, mots anglais, vitesse, mémoire).
+4. Le choix de la voix d'un PNJ avec préécoute, puis l'ajout de voix personnelles.
+5. Ensuite seulement : plusieurs téléphones, portraits, musique, jeu à distance.
+
 ### Priorité 1 — Cohérence du MJ et mémoire des PNJ
 
 - [x] Isoler la mémoire des dialogues directs et vérifier la reprise après 50 tours sur 100.
 - [x] Tester un scénario humain jusqu’au choix final, avec contrôle des prérequis, de la cécité au bleu et de la confirmation manuelle.
-- [x] Ajouter des protections contre les décisions imposées, les objets inventés et le retour des PNJ morts. Ces contrôles restent partiels.
-1. [ ] Comparer narration et SQLite avant chaque validation, signaler les écarts et refaire la fin sans validation du script.
-2. [ ] Modéliser les témoins, les rumeurs et les sources des informations. Tester objets confiés, dettes, mensonges et changements de relation.
-3. [ ] Restaurer le parcours des salles numérotées et les conséquences du vœu. Valider ensuite un module long avec références aux pages.
-4. [ ] Reprendre une compilation interrompue au dernier bloc validé et afficher sa progression.
+- [x] Ajouter des protections contre les décisions imposées, les objets inventés et le retour des PNJ morts.
+- [x] Comparer narration et SQLite avant chaque validation (`reconcile_narration_with_state`), résoudre automatiquement sans clic manuel et garantir l'idempotence après redémarrage.
+- [x] Modéliser les témoins, les rumeurs avec source, les promesses, les actes hostiles et les baisses de relation (`social_facts` + `social_memory.py`).
+- [x] Restaurer le suivi des salles numérotées (étincelle), la dissipation 2 jours de la cécité au bleu et la double fin (`1d3` vœux vs destruction de l'autel) sur *La Flèche Aveugle au Ciel*.
+- [x] Ajouter le validateur post-compilation (`validate_scenario_pack`) et la reprise bloc par bloc sur checkpoint dans `scenario_compiler.py`.
+- [x] Rejouer une passe libre de 100 tours avec Qwen 4 réel, sans résolution injectée ([résultats](VALIDATION_100.md)).
+- [ ] Mener une partie libre jusqu'à la fin d'un scénario, puis valider un module long avec références aux pages.
 
 ### Priorité 2 — Confort de jeu et immersion
 
+> Conseil de l'audit : mettre en pause les nouvelles voix, les portraits, la musique et le partage sur Internet tant que le micro, les voix et une partie complète n'ont pas été essayés en conditions réelles.
+
 - [ ] Tester les voix en dialogue avec micro, bruit de fond et interruptions. Vérifier la distinction des PNJ proches et le retour du son après prise de parole.
-- [ ] Ajouter une interface de sauvegarde avec aperçu de la partie, date, taille et restauration dans une copie.
+- [x] Ajouter une interface de sauvegarde (**💾 Sauvegardes**) avec aperçu de la partie, date, taille, export ZIP hors `audio_cache`, purge du cache audio et clonage d'une partie.
 
 - [x] **Revue vocale du 21 décembre** — extrait écouté pour les 200 voix, 20 références remplacées et testées sur une réplique commune en synthèse. 200 WAV distincts, 200 empreintes lisibles, index et SQLite concordants. 185 références passent les seuils automatiques, 10 sont hors plage de hauteur et 5 sous 80 % de mots retrouvés. Les alertes ne mesurent pas directement le naturel. [Comparatif avant, après et en jeu](../data/comparatif.html) et [banque complète](../data/ecoute.html) disponibles en local. Originaux dans `data/avant_revue/`. Relancer avec `python -m backend.audit_voice_bank`.
 - [x] **[Validation de 50 tours et mode d’emploi des sauvegardes](VALIDATION_50.md)** — découpage sans perte des 50 PDF, reprise à mi-parcours, deux combats, rappel des engagements, sauvegarde quotidienne et export complet, ambiances Web Audio.
@@ -112,10 +168,10 @@
 - [ ] **Affinage VAD `faster-whisper`** : ajuster `vad_filter` dans [stt_service.py](../backend/stt_service.py) si des phrases vocales très courtes (< 1,5 s) sont encore coupées.
 
 ### Priorité 3 — Accès à plusieurs joueurs
-- [ ] Avant tout partage, contrôler les permissions côté serveur et vérifier que les secrets du MJ restent absents des données envoyées aux joueurs.
+- [x] Filtrage côté serveur des secrets MJ (`WorldEngine.redact_snapshot_for_player`) sur `GET /api/campaigns/{id}?role=player` et WebSocket (`role=mobile`/`player`) : `gm_secret_plot`, secrets PNJ non percés, horloges cachées et indices non trouvés masqués.
 - [ ] **Mode multi-joueurs LAN Wi-Fi** : essais réels à plusieurs téléphones autour d'une table.
 - [ ] **Jeu à distance sur Internet** : bouton **🌐 Partager sur Internet** via Cloudflare Tunnel (`cloudflared`) + mot de passe de table optionnel.
-- [ ] **Duplication sélective d’une campagne** — export et restauration de la base complète disponibles.
+- [x] **Duplication sélective d’une campagne** (`POST /api/campaigns/{id}/duplicate` + bouton **📌 Cloner cette partie** dans **💾 Sauvegardes**).
 
 ---
 

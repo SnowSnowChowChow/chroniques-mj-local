@@ -19,19 +19,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from .config import SCENARIOS_DIR, settings
+from .config import DATA_DIR, SCENARIOS_DIR, settings
 from .database import Database, new_id
 from .default_campaign import PLAYER_TEMPLATES
 from .llama_service import llama_service
 from .story_director import slugify_key
 from .voice_bank import detect_universe_slug, voice_bank
-from .world_engine import AVATAR_PALETTE, WorldEngine
+from .world_engine import AVATAR_PALETTE, WorldEngine, _to_int
 
 logger = logging.getLogger("chroniques.compiler")
 
@@ -185,16 +186,53 @@ def _split_into_chunks(text: str, max_chars: int = 9500) -> list[str]:
     return chunks + [text[start:]]
 
 
-async def _condense_source(source: str) -> str:
-    """Réduire par niveaux, en gardant la fin et les liens entre les indices."""
+async def _condense_source(
+    source: str,
+    *,
+    checkpoint_path: Path | None = None,
+    on_progress: Callable[[int, int, int], None] | None = None,
+) -> str:
+    """Réduire par niveaux avec reprise sur dernier bloc validé et suivi de progression."""
     chunks = _split_into_chunks(source)
     if len(chunks) == 1:
         return source
+
+    src_hash = hashlib.sha1(source.encode("utf-8")).hexdigest()[:16]
+    saved_cp: dict[str, Any] = {}
+    if checkpoint_path and checkpoint_path.is_file():
+        try:
+            loaded = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict) and loaded.get("src_hash") == src_hash:
+                saved_cp = loaded
+        except Exception:
+            saved_cp = {}
+
+    def _save_cp(lvl: int, done_map: dict[str, str]) -> None:
+        if not checkpoint_path:
+            return
+        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        checkpoint_path.write_text(
+            json.dumps({"src_hash": src_hash, "level": lvl, "summaries": done_map}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+
     level = 1
     while True:
+        done_map: dict[str, str] = (
+            dict(saved_cp.get("summaries") or {})
+            if saved_cp.get("level") == level
+            else {}
+        )
         summaries = []
         for i, chunk in enumerate(chunks, 1):
+            key = str(i)
             label = f"niveau {level}, bloc {i}/{len(chunks)}"
+            if on_progress:
+                on_progress(level, i, len(chunks))
+            if key in done_map and done_map[key].strip():
+                logger.info("Reprise compilation (%s — bloc déjà validé)", label)
+                summaries.append(done_map[key].strip())
+                continue
             logger.info("Compilation du scénario, %s", label)
             try:
                 result = await llama_service.chat(
@@ -211,16 +249,79 @@ async def _condense_source(source: str) -> str:
                 if not result or not result.strip():
                     raise ValueError("résumé vide")
             except Exception as exc:
+                _save_cp(level, done_map)
                 raise RuntimeError(f"Compilation interrompue ({label}) : {exc}") from exc
-            summaries.append(result.strip())
+            cleaned = result.strip()
+            done_map[key] = cleaned
+            _save_cp(level, done_map)
+            summaries.append(cleaned)
         combined = "\n\n".join(summaries)
         if len(combined) <= 11500:
+            if checkpoint_path and checkpoint_path.is_file():
+                checkpoint_path.unlink(missing_ok=True)
             return combined
         reduced = _split_into_chunks(combined)
         if len(reduced) >= len(chunks):
             raise RuntimeError(f"Résumés trop longs au niveau {level}, aucune partie supprimée.")
         chunks = reduced
+        saved_cp = {}
         level += 1
+
+
+def validate_scenario_pack(pack: dict[str, Any]) -> dict[str, Any]:
+    """Validateur post-compilation anti-slop : vérifie cohérence lieux, PNJ, flags et rencontres."""
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    locs = pack.get("locations") or []
+    npcs = pack.get("npcs") or []
+    nodes = pack.get("story_nodes") or []
+    clocks = pack.get("threat_clocks") or []
+
+    if not locs:
+        errors.append("Aucun lieu défini dans le pack.")
+    loc_keys = {l.get("key") for l in locs if isinstance(l, dict) and l.get("key")}
+    first_loc_key = locs[0].get("key") if locs and isinstance(locs[0], dict) else ""
+
+    if first_loc_key and not any(n.get("location_key") == first_loc_key for n in npcs if isinstance(n, dict)):
+        warnings.append("Aucun PNJ d'accueil dans le lieu de départ (acte 1).")
+
+    produced_flags: set[str] = set()
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        for uf in n.get("unlock_flags") or []:
+            produced_flags.add(str(uf))
+        for c in n.get("clues") or []:
+            if isinstance(c, dict) and c.get("flag"):
+                produced_flags.add(str(c["flag"]))
+    for clk in clocks:
+        if isinstance(clk, dict) and clk.get("trigger_flag"):
+            produced_flags.add(str(clk["trigger_flag"]))
+
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        lkey = n.get("location_key")
+        if lkey and lkey not in loc_keys:
+            errors.append(f"Nœud {n.get('node_key')} pointe vers un lieu inexistant ({lkey}).")
+        req = [str(r) for r in (n.get("required_flags") or []) if str(r).strip()]
+        if req and n.get("status") != "locked":
+            warnings.append(f"Nœud {n.get('node_key')} a des prérequis ({req}) mais n'est pas verrouillé.")
+        for rf in req:
+            if rf not in produced_flags:
+                errors.append(f"Prérequis impossible sur {n.get('node_key')} : flag '{rf}' jamais produit.")
+        enc = n.get("encounter") or {}
+        if isinstance(enc, dict):
+            for en in enc.get("enemies") or []:
+                if not isinstance(en, dict) or not en.get("name"):
+                    errors.append(f"Ennemi mal formé dans {n.get('node_key')} : {en!r}")
+
+    for npc in npcs:
+        if isinstance(npc, dict) and npc.get("location_key") not in loc_keys:
+            errors.append(f"PNJ {npc.get('name')} placé dans un lieu inexistant ({npc.get('location_key')}).")
+
+    return {"ok": len(errors) == 0, "errors": errors, "warnings": warnings}
 
 
 def _pick_narrator_voice_id(genre: str, tone: str) -> str:
@@ -423,7 +524,12 @@ async def compile_text_to_pack(
             source_language=src_lang,
         )
 
-    condensed_source = await _condense_source(source_text)
+    # Un bloc déjà résumé n'est jamais refait : relancer le même fichier reprend là où il s'était arrêté.
+    source_id = hashlib.sha1(source_text.encode("utf-8")).hexdigest()[:16]
+    condensed_source = await _condense_source(
+        source_text, checkpoint_path=DATA_DIR / "compile_checkpoints" / f"{source_id}.json"
+    )
+    ai_failures: list[str] = []
 
     lang_instruction = (
         "Le scénario source est en ANGLAIS : traduis et adapte TOUT (titres, lieux, descriptions, indices, horloges, PNJ, narration d'ouverture) dans un FRANÇAIS littéraire, idiomatique et percutant."
@@ -499,8 +605,10 @@ TÂCHE 1/3 : Produis les métadonnées, 4 à 6 lieux fidèles au module, la quê
         generated = _extract_json_block(raw_1)
         if not generated:
             logger.warning("Passe 1 JSON non parsable (len=%d): %s", len(raw_1), raw_1[:240])
+            ai_failures.append("lieux et intrigue")
     except Exception as exc:
         logger.warning("Compilation LLM Passe 1 échouée (%s), repli déterministe activé.", exc)
+        ai_failures.append("lieux et intrigue")
 
     # PASSE 2 : PNJ enrichis (motivations/knows/secrets/crack_condition + voix FR) (~900 tokens, KV-cache hit !)
     if generated and generated.get("locations"):
@@ -557,8 +665,10 @@ Format JSON :
                     generated["intro_npc_line"] = npc_obj["intro_npc_line"]
             else:
                 logger.warning("Passe 2 JSON non parsable (len=%d): %s", len(raw_2), raw_2[:240])
+                ai_failures.append("personnages")
         except Exception as exc:
             logger.warning("Compilation LLM Passe 2 échouée: %s", exc)
+            ai_failures.append("personnages")
 
         # PASSE 3a : Graphe de Nœuds (`story_nodes` uniquement, KV-cache hit -> jamais tronqué !)
         npc_summary = ", ".join(
@@ -566,7 +676,7 @@ Format JSON :
         )
         pass_3a_prompt = (
             shared_prefix
-            + f"""TÂCHE 3/4 : Pour « {generated.get('title', default_title)} », construis le graphe de 4 à 6 nœuds (`story_nodes`, 1 phrase concise par champ) en JSON strict.
+            + f"""TÂCHE 3/4 : (le dernier nœud est le dénouement : "node_type": "climax", "status": "locked", et ses `required_flags` reprennent le `flag` d'un indice ou un `unlock_flags` d'un nœud précédent) Pour « {generated.get('title', default_title)} », construis le graphe de 4 à 6 nœuds (`story_nodes`, 1 phrase concise par champ) en JSON strict.
 Clés de lieux EXACTES pour `location_key` : {loc_summary}
 PNJ créés : {npc_summary}
 
@@ -586,7 +696,7 @@ Format JSON :
       "required_flags": [],
       "unlock_flags": ["flag_1"],
       "connected_nodes": ["node_2"],
-      "encounter": {{"reason": "", "enemies": []}},
+      "encounter": {{"reason": "Motif si combat", "enemies": [{{"name": "Ennemi", "hp_max": 14, "ac": 12, "attack_bonus": 3, "damage_dice": "1d6+1"}}]}},
       "gm_notes": "Piège ou solution rusée (1 phrase)"
     }}
   ]
@@ -605,8 +715,10 @@ Format JSON :
                 generated["story_nodes"] = nodes_obj["story_nodes"]
             else:
                 logger.warning("Passe 3a JSON non parsable (len=%d): %s", len(raw_3a), raw_3a[:200])
+                ai_failures.append("scènes et indices")
         except Exception as exc:
             logger.warning("Compilation LLM Passe 3a échouée: %s", exc)
+            ai_failures.append("scènes et indices")
 
         # PASSE 3b : Horloges de Menace (`threat_clocks`, ~400 tokens, KV-cache hit !)
         flag_hints = ", ".join(
@@ -651,8 +763,10 @@ Format JSON :
                 generated["threat_clocks"] = clk_obj["threat_clocks"]
             else:
                 logger.warning("Passe 3b JSON non parsable (len=%d): %s", len(raw_3b), raw_3b[:200])
+                ai_failures.append("menaces")
         except Exception as exc:
             logger.warning("Compilation LLM Passe 3b échouée: %s", exc)
+            ai_failures.append("menaces")
 
         # Garde-fou déterministe : garantir au moins des nœuds et 1 horloge si la passe 3a/3b a échoué
         if not generated.get("story_nodes"):
@@ -704,6 +818,10 @@ Format JSON :
         generated["genre"] = genre_override.strip()
     if tone_override.strip():
         generated["tone"] = tone_override.strip()
+    if ai_failures:
+        generated["compile_warnings"] = [
+            f"L'IA n'a pas su lire : {', '.join(ai_failures)}. Cette partie vient d'un découpage automatique, à relire."
+        ]
 
     return normalize_scenario_pack(
         generated,
@@ -712,6 +830,30 @@ Format JSON :
         source_url=source_url,
         source_language=src_lang,
     )
+
+
+def repair_story_graph(nodes: list[dict[str, Any]], clocks: list[dict[str, Any]]) -> list[str]:
+    """Rend le scénario finissable : un dénouement existe, et aucune scène n'attend un fait impossible."""
+    notes: list[str] = []
+    if len(nodes) > 1 and not any(n["node_type"] == "climax" for n in nodes):
+        nodes[-1]["node_type"] = "climax"
+        notes.append(f"Aucun dénouement indiqué : « {nodes[-1]['title']} » en tient lieu.")
+    produced = {c["trigger_flag"] for c in clocks if c.get("trigger_flag")}
+    for n in nodes:
+        produced.update(n["unlock_flags"])
+        produced.update(c["flag"] for c in n["clues"] if c.get("flag"))
+    for n in nodes:
+        own = set(n["unlock_flags"]) | {c["flag"] for c in n["clues"] if c.get("flag")}
+        elsewhere = {f for o in nodes if o is not n
+                     for f in [*o["unlock_flags"], *(c["flag"] for c in o["clues"] if c.get("flag"))]}
+        impossible = [f for f in n["required_flags"]
+                      if f not in produced or (f in own and f not in elsewhere)]
+        if impossible:
+            n["required_flags"] = [f for f in n["required_flags"] if f not in impossible]
+            if not n["required_flags"] and n["status"] == "locked":
+                n["status"] = "available"
+            notes.append(f"« {n['title']} » attendait un fait que rien ne produit ({', '.join(impossible)}) : condition retirée.")
+    return notes
 
 
 def normalize_scenario_pack(
@@ -760,7 +902,7 @@ def normalize_scenario_pack(
                 "name": str(loc["name"]).strip(),
                 "description": str(loc.get("description") or "").strip(),
                 "atmosphere": str(loc.get("atmosphere") or "").strip(),
-                "danger_level": max(1, min(5, int(loc.get("danger_level", 1)))),
+                "danger_level": max(1, min(5, _to_int(loc.get("danger_level"), 1))),
                 "connects_to": [slugify_key(c) for c in (loc.get("connects_to") or []) if str(c).strip()],
                 "discovered": bool(loc.get("discovered", i < 2)),
             }
@@ -817,11 +959,11 @@ def normalize_scenario_pack(
                 "knows": str(n.get("knows") or n.get("ce_qu_il_sait") or "").strip(),
                 "secrets": str(n.get("secrets") or n.get("ce_qu_il_cache") or "").strip(),
                 "crack_condition": str(n.get("crack_condition") or n.get("condition_craquage") or "").strip(),
-                "relation": max(-100, min(100, int(n.get("relation", 0)))),
+                "relation": max(-100, min(100, _to_int(n.get("relation")))),
                 "mood": str(n.get("mood") or "Neutre").strip(),
-                "hp_max": max(6, int(n.get("hp_max", 16))),
-                "ac": max(9, min(20, int(n.get("ac", 12)))),
-                "attack_bonus": max(0, min(10, int(n.get("attack_bonus", 3)))),
+                "hp_max": max(6, _to_int(n.get("hp_max"), 16)),
+                "ac": max(9, min(20, _to_int(n.get("ac"), 12))),
+                "attack_bonus": max(0, min(10, _to_int(n.get("attack_bonus"), 3))),
                 "damage_dice": str(n.get("damage_dice") or "1d6+1").strip(),
                 "voice_hint": str(n.get("voice_hint") or "").strip(),
                 "voice_speaker": str(n.get("voice_speaker") or "").strip(),
@@ -864,7 +1006,7 @@ def normalize_scenario_pack(
                         "text": str(c["text"]).strip(),
                         "flag": slugify_key(c.get("flag") or "") if c.get("flag") else "",
                         "skill": str(c.get("skill") or "Investigation").strip(),
-                        "dc": max(5, min(25, int(c.get("dc", 12)))) if c.get("dc") else 0,
+                        "dc": max(5, min(25, _to_int(c.get("dc"), 12))) if c.get("dc") else 0,
                         "found": bool(c.get("found", False)),
                     }
                 )
@@ -873,10 +1015,37 @@ def normalize_scenario_pack(
         if status not in ("locked", "available", "active", "resolved"):
             status = "available"
         req_flags = [slugify_key(f) for f in (node.get("required_flags") or []) if str(f).strip()]
-        if req_flags and status == "available":
+        if req_flags and status in ("available", "active"):
             status = "locked"
+        elif status == "active" and i > 0 and lkey and lkey != first_loc_key:
+            status = "available"
 
-        enc = node.get("encounter") if isinstance(node.get("encounter"), dict) else {}
+        raw_enc = node.get("encounter") if isinstance(node.get("encounter"), dict) else {}
+        norm_enemies: list[dict[str, Any]] = []
+        npc_by_low = {n["name"].lower(): n for n in norm_npcs}
+        for en in raw_enc.get("enemies") or []:
+            if isinstance(en, str) and en.strip():
+                matched_npc = npc_by_low.get(en.strip().lower())
+                norm_enemies.append(
+                    {
+                        "name": matched_npc["name"] if matched_npc else en.strip(),
+                        "hp_max": matched_npc["hp_max"] if matched_npc else 14,
+                        "ac": matched_npc["ac"] if matched_npc else 12,
+                        "attack_bonus": matched_npc["attack_bonus"] if matched_npc else 3,
+                        "damage_dice": matched_npc["damage_dice"] if matched_npc else "1d6+1",
+                    }
+                )
+            elif isinstance(en, dict) and en.get("name"):
+                norm_enemies.append(
+                    {
+                        "name": str(en["name"]).strip(),
+                        "hp_max": max(4, _to_int(en.get("hp_max"), 14)),
+                        "ac": max(8, min(22, _to_int(en.get("ac"), 12))),
+                        "attack_bonus": max(0, min(12, _to_int(en.get("attack_bonus"), 3))),
+                        "damage_dice": str(en.get("damage_dice") or "1d6+1").strip(),
+                    }
+                )
+        enc = {"reason": str(raw_enc.get("reason") or node["title"]).strip(), "enemies": norm_enemies} if norm_enemies else {}
         norm_nodes.append(
             {
                 "node_key": nk,
@@ -908,11 +1077,11 @@ def normalize_scenario_pack(
         if ck in seen_ckeys:
             ck = f"{ck}_{i + 1}"
         seen_ckeys.add(ck)
-        seg_max = max(2, min(12, int(clk.get("segments_max", 4))))
+        seg_max = max(2, min(12, _to_int(clk.get("segments_max"), 4)))
         milestones = []
         for ms in clk.get("milestones") or []:
             if isinstance(ms, dict) and ms.get("event"):
-                at = max(1, min(seg_max - 1, int(ms.get("at", seg_max // 2))))
+                at = max(1, min(seg_max - 1, _to_int(ms.get("at"), seg_max // 2)))
                 milestones.append({"at": at, "event": str(ms["event"]).strip()})
         adv_on = [str(a).strip() for a in (clk.get("advance_on") or ["failed_roll", "time_advance", "stagnation"]) if str(a).strip()]
         norm_clocks.append(
@@ -920,7 +1089,7 @@ def normalize_scenario_pack(
                 "clock_key": ck,
                 "title": str(clk["title"]).strip(),
                 "description": str(clk.get("description") or "").strip(),
-                "segments_filled": max(0, min(seg_max, int(clk.get("segments_filled", 0)))),
+                "segments_filled": max(0, min(seg_max, _to_int(clk.get("segments_filled")))),
                 "segments_max": seg_max,
                 "status": "active",
                 "hidden": bool(clk.get("hidden", i > 0)),
@@ -945,6 +1114,8 @@ def save_scenario_pack(pack: dict[str, Any], directory: Path = SCENARIOS_DIR) ->
     pid = slugify_key(pack.get("pack_id") or pack.get("title") or "scenario")
     pack["pack_id"] = pid
     out_path = directory / f"{pid}.json"
+    if out_path.is_file():
+        out_path.replace(out_path.with_suffix(".json.bak"))  # L'ancienne version reste récupérable.
     out_path.write_text(json.dumps(pack, ensure_ascii=False, indent=2), encoding="utf-8")
     return out_path
 
@@ -1198,13 +1369,20 @@ def instantiate_scenario_pack(
 
     # 4. Horloges de Menace
     for clk in norm["threat_clocks"]:
-        # La malédiction du module de Prescott commence après une heure dans la tour.
+        # La malédiction du module de Prescott commence après une heure dans la tour, et le lac supporte 1d3 vœux.
         if (norm["pack_id"] == "la_fleche_aveugle_au_ciel" and clk["clock_key"] == "clk_cecite_bleu"
                 and "loc_camp_ricalu" in loc_key_to_id):
             meta = db.get_campaign(camp_id)["director_meta"]
             meta["exposure_clock"] = {
-                "key": clk["clock_key"], "minutes": 60,
+                "key": clk["clock_key"], "minutes": 60, "outside_minutes": 0,
                 "locations": [lid for key, lid in loc_key_to_id.items() if key != "loc_camp_ricalu"],
+            }
+            meta["spire_state"] = {
+                "spark_active": False,
+                "last_room_num": 0,
+                "spark_power": 0,
+                "wishes_limit": engine.rng.randint(1, 3),
+                "wishes_made": 0,
             }
             db.update_campaign(camp_id, {"director_meta": meta})
             clk = {**clk, "advance_on": ["exposure"], "milestones": []}
@@ -1236,9 +1414,9 @@ def instantiate_scenario_pack(
                     "name": pj["name"],
                     "archetype": pj.get("archetype", "Aventurier"),
                     "race": pj.get("race", "Humain"),
-                    "hp_max": int(pj.get("hp_max", 22)),
-                    "ac": int(pj.get("ac", 14)),
-                    "gold": int(pj.get("gold", 25)),
+                    "hp_max": _to_int(pj.get("hp_max"), 22),
+                    "ac": _to_int(pj.get("ac"), 14),
+                    "gold": _to_int(pj.get("gold"), 25),
                     "stats": pj.get("stats") or {"FOR": 12, "DEX": 13, "CON": 12, "INT": 12, "SAG": 12, "CHA": 12},
                     "proficient_skills": pj.get("proficient_skills") or [],
                     "inventory": pj.get("inventory") or [],
@@ -1327,12 +1505,16 @@ async def import_scenario_file(
             use_ai=use_ai,
         )
 
+    repairs = repair_story_graph(pack["story_nodes"], pack["threat_clocks"])
+    validation = validate_scenario_pack(pack)
+    validation["warnings"] = [*pack.pop("compile_warnings", []), *repairs, *validation["warnings"]]
     pack_path = save_scenario_pack(pack) if save_pack else None
     snapshot = instantiate_scenario_pack(db, engine, pack)
     return {
         "pack": pack,
         "pack_path": str(pack_path) if pack_path else "",
         "meta": {k: v for k, v in meta.items() if k != "precompiled_pack"},
+        "validation": validation,
         "snapshot": snapshot,
     }
 

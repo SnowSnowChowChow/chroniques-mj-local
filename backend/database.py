@@ -6,6 +6,7 @@ import sqlite3
 import threading
 import time
 import uuid
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS messages (
     text TEXT NOT NULL,
     rolls_json TEXT NOT NULL DEFAULT '[]',
     audio_url TEXT NOT NULL DEFAULT '',
+    audio_urls_json TEXT NOT NULL DEFAULT '[]',
     location_id TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL
 );
@@ -210,6 +212,29 @@ CREATE TABLE IF NOT EXISTS story_flags (
     PRIMARY KEY (campaign_id, flag_key)
 );
 
+CREATE TABLE IF NOT EXISTS social_facts (
+    id TEXT PRIMARY KEY,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'promise',
+    actor_name TEXT NOT NULL DEFAULT '',
+    target_npc_id TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    location_id TEXT NOT NULL DEFAULT '',
+    witness_npc_ids_json TEXT NOT NULL DEFAULT '[]',
+    heard_by_json TEXT NOT NULL DEFAULT '{}',
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS turn_undo (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    label TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    data BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_turn_undo_campaign ON turn_undo(campaign_id, seq);
+
 CREATE TABLE IF NOT EXISTS voice_catalog (
     id TEXT PRIMARY KEY,
     label TEXT NOT NULL,
@@ -246,8 +271,24 @@ CREATE INDEX IF NOT EXISTS idx_memories_campaign ON memories(campaign_id);
 CREATE INDEX IF NOT EXISTS idx_story_nodes_campaign ON story_nodes(campaign_id, order_index);
 CREATE INDEX IF NOT EXISTS idx_threat_clocks_campaign ON threat_clocks(campaign_id);
 CREATE INDEX IF NOT EXISTS idx_story_flags_campaign ON story_flags(campaign_id);
+CREATE INDEX IF NOT EXISTS idx_social_facts_campaign ON social_facts(campaign_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_voice_catalog_filters ON voice_catalog(gender, species, accent, locked);
 """
+
+
+# Annulation de tour. Les tables d'état sont photographiées en entier ; les journaux, qui ne font que
+# s'allonger, sont simplement raccourcis à la taille qu'ils avaient.
+_UNDO_KEPT = 10
+_UNDO_STATE_TABLES = {
+    "locations": "id", "players": "id", "npcs": "id", "quests": "id", "story_nodes": "id",
+    "threat_clocks": "id", "social_facts": "id", "story_flags": "campaign_id, flag_key",
+}
+_UNDO_LOG_TABLES = ("messages", "memories", "npc_dialogues")
+# Réglages de table, pas événements de jeu : une annulation n'y touche pas.
+_UNDO_IGNORED = {
+    "campaigns": {"narrator_voice_json", "title", "created_at"},
+    "npcs": {"voice_speaker", "voice_style", "voice_fx", "voice_ref_audio", "avatar_color"},
+}
 
 
 class Database:
@@ -298,6 +339,9 @@ class Database:
                 ("knows", "TEXT NOT NULL DEFAULT ''"),
                 ("crack_condition", "TEXT NOT NULL DEFAULT ''"),
                 ("secret_revealed", "INTEGER NOT NULL DEFAULT 0"),
+            ],
+            "messages": [
+                ("audio_urls_json", "TEXT NOT NULL DEFAULT '[]'"),
             ],
         }
         for table, cols in migrations.items():
@@ -740,13 +784,17 @@ class Database:
     def add_message(self, campaign_id: str, data: dict[str, Any]) -> dict[str, Any]:
         mid = data.get("id") or new_id("msg")
         now = time.time()
+        raw_urls = [u for u in (data.get("audio_urls") or []) if u]
+        first_url = data.get("audio_url") or (raw_urls[0] if raw_urls else "")
+        if first_url and first_url not in raw_urls:
+            raw_urls.insert(0, first_url)
         with self.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO messages (
                     id, campaign_id, role, speaker_id, speaker_name, emotion,
-                    text, rolls_json, audio_url, location_id, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    text, rolls_json, audio_url, audio_urls_json, location_id, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     mid,
@@ -757,7 +805,8 @@ class Database:
                     data.get("emotion", ""),
                     data.get("text", ""),
                     _jdump(data.get("rolls", [])),
-                    data.get("audio_url", ""),
+                    first_url,
+                    _jdump(raw_urls),
                     data.get("location_id", ""),
                     now,
                 ),
@@ -767,8 +816,27 @@ class Database:
             return self._row_message(row)
 
     def update_message_audio(self, message_id: str, audio_url: str) -> None:
+        if not audio_url:
+            return
         with self.transaction() as conn:
-            conn.execute("UPDATE messages SET audio_url = ? WHERE id = ?", (audio_url, message_id))
+            row = conn.execute(
+                "SELECT audio_url, audio_urls_json FROM messages WHERE id = ?",
+                (message_id,),
+            ).fetchone()
+            if not row:
+                return
+            urls = _jload(row["audio_urls_json"], [])
+            if not isinstance(urls, list):
+                urls = []
+            if row["audio_url"] and row["audio_url"] not in urls:
+                urls.insert(0, row["audio_url"])
+            if audio_url not in urls:
+                urls.append(audio_url)
+            first = urls[0] if urls else audio_url
+            conn.execute(
+                "UPDATE messages SET audio_url = ?, audio_urls_json = ? WHERE id = ?",
+                (first, _jdump(urls), message_id),
+            )
 
     def list_messages(self, campaign_id: str, limit: int = 120) -> list[dict[str, Any]]:
         with self.transaction() as conn:
@@ -791,7 +859,96 @@ class Database:
     def _row_message(self, row: sqlite3.Row) -> dict[str, Any]:
         d = dict(row)
         d["rolls"] = _jload(d.pop("rolls_json", "[]"), [])
+        urls = _jload(d.pop("audio_urls_json", "[]"), [])
+        if not isinstance(urls, list):
+            urls = []
+        if d.get("audio_url") and d["audio_url"] not in urls:
+            urls.insert(0, d["audio_url"])
+        d["audio_urls"] = urls
         return d
+
+    def get_message(self, message_id: str) -> dict[str, Any] | None:
+        with self.transaction() as conn:
+            row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+            return self._row_message(row) if row else None
+
+    # ---------- Annulation du dernier tour ----------
+    def push_undo(self, campaign_id: str, label: str) -> None:
+        """Photographie la partie avant une action, pour pouvoir y revenir."""
+        with self.transaction() as conn:
+            camp = conn.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            if not camp:
+                return
+            photo = {
+                "campaign": dict(camp),
+                "tables": {
+                    table: [dict(r) for r in conn.execute(
+                        f"SELECT * FROM {table} WHERE campaign_id = ?", (campaign_id,))]
+                    for table in _UNDO_STATE_TABLES
+                },
+                "marks": {
+                    table: conn.execute(f"SELECT COALESCE(MAX(rowid), 0) FROM {table}").fetchone()[0]
+                    for table in _UNDO_LOG_TABLES
+                },
+            }
+            conn.execute(
+                "INSERT INTO turn_undo (campaign_id, label, created_at, data) VALUES (?, ?, ?, ?)",
+                (campaign_id, label[:120], time.time(), zlib.compress(_jdump(photo).encode("utf-8"))),
+            )
+            conn.execute(
+                "DELETE FROM turn_undo WHERE campaign_id = ? AND seq NOT IN "
+                "(SELECT seq FROM turn_undo WHERE campaign_id = ? ORDER BY seq DESC LIMIT ?)",
+                (campaign_id, campaign_id, _UNDO_KEPT),
+            )
+
+    def undo_label(self, campaign_id: str) -> str:
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT label FROM turn_undo WHERE campaign_id = ? ORDER BY seq DESC LIMIT 1", (campaign_id,)
+            ).fetchone()
+            return row["label"] if row else ""
+
+    def pop_undo(self, campaign_id: str) -> str | None:
+        """Revient à la dernière photographie. Retourne son libellé, ou None s'il n'y en a pas."""
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM turn_undo WHERE campaign_id = ? ORDER BY seq DESC LIMIT 1", (campaign_id,)
+            ).fetchone()
+            if not row:
+                return None
+            photo = json.loads(zlib.decompress(row["data"]).decode("utf-8"))
+
+            for table, mark in photo["marks"].items():
+                conn.execute(f"DELETE FROM {table} WHERE campaign_id = ? AND rowid > ?", (campaign_id, mark))
+
+            camp = {k: v for k, v in photo["campaign"].items() if k not in _UNDO_IGNORED["campaigns"] | {"id"}}
+            conn.execute(
+                f"UPDATE campaigns SET {', '.join(f'{k} = ?' for k in camp)} WHERE id = ?",
+                (*camp.values(), campaign_id),
+            )
+
+            for table, key in _UNDO_STATE_TABLES.items():
+                rows = photo["tables"][table]
+                ident = "flag_key" if table == "story_flags" else "id"
+                now = {r[0] for r in conn.execute(
+                    f"SELECT {ident} FROM {table} WHERE campaign_id = ?", (campaign_id,))}
+                before = {r[ident] for r in rows}
+                if table == "players":
+                    # Un personnage créé ou retiré entre-temps l'a été par quelqu'un, pas par le tour.
+                    rows = [r for r in rows if r["id"] in now]
+                else:
+                    for gone in now - before:
+                        conn.execute(f"DELETE FROM {table} WHERE campaign_id = ? AND {ident} = ?", (campaign_id, gone))
+                for r in rows:
+                    kept = [c for c in r if c not in _UNDO_IGNORED.get(table, set())]
+                    # Mise à jour sur place : un remplacement effacerait les dialogues liés au PNJ.
+                    conn.execute(
+                        f"INSERT INTO {table} ({', '.join(r)}) VALUES ({', '.join('?' * len(r))}) "
+                        f"ON CONFLICT({key}) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in kept)}",
+                        tuple(r.values()),
+                    )
+            conn.execute("DELETE FROM turn_undo WHERE seq = ?", (row["seq"],))
+            return str(row["label"] or "Dernier tour")
 
     # ---------- Mémoire vectorielle ----------
     def add_memory(
@@ -1077,6 +1234,85 @@ class Database:
                 (campaign_id, flag_key),
             )
 
+    # ---------- Mémoire Sociale PNJ (Témoins, Promesses, Rumeurs avec Source) ----------
+    def add_social_fact(self, campaign_id: str, data: dict[str, Any]) -> dict[str, Any]:
+        fid = data.get("id") or new_id("sf")
+        now = time.time()
+        witnesses = list(dict.fromkeys(str(x) for x in (data.get("witness_npc_ids") or []) if str(x).strip()))
+        heard_by = data.get("heard_by") if isinstance(data.get("heard_by"), dict) else {}
+        with self.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO social_facts (
+                    id, campaign_id, kind, actor_name, target_npc_id, summary,
+                    status, location_id, witness_npc_ids_json, heard_by_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    fid,
+                    campaign_id,
+                    str(data.get("kind") or "promise"),
+                    str(data.get("actor_name") or ""),
+                    str(data.get("target_npc_id") or ""),
+                    str(data.get("summary") or "").strip()[:320],
+                    str(data.get("status") or "active"),
+                    str(data.get("location_id") or ""),
+                    _jdump(witnesses),
+                    _jdump(heard_by),
+                    now,
+                ),
+            )
+        return self.get_social_fact(fid)  # type: ignore[return-value]
+
+    def get_social_fact(self, fact_id: str) -> dict[str, Any] | None:
+        with self.transaction() as conn:
+            row = conn.execute("SELECT * FROM social_facts WHERE id = ?", (fact_id,)).fetchone()
+            return self._row_social_fact(row) if row else None
+
+    def list_social_facts(self, campaign_id: str, npc_id: str | None = None) -> list[dict[str, Any]]:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT * FROM social_facts WHERE campaign_id = ? ORDER BY created_at ASC",
+                (campaign_id,),
+            ).fetchall()
+            items = [self._row_social_fact(r) for r in rows]
+        if npc_id is None:
+            return items
+        return [
+            f
+            for f in items
+            if f["target_npc_id"] == npc_id
+            or npc_id in f["witness_npc_ids"]
+            or npc_id in f["heard_by"]
+        ]
+
+    def transmit_social_fact(self, fact_id: str, recipient_npc_id: str, source_name: str) -> dict[str, Any] | None:
+        fact = self.get_social_fact(fact_id)
+        if not fact:
+            return None
+        if recipient_npc_id == fact["target_npc_id"] or recipient_npc_id in fact["witness_npc_ids"]:
+            return fact
+        heard = dict(fact["heard_by"])
+        if recipient_npc_id not in heard:
+            heard[recipient_npc_id] = {"source": source_name.strip() or "un voyageur", "at": time.time()}
+            with self.transaction() as conn:
+                conn.execute(
+                    "UPDATE social_facts SET heard_by_json = ? WHERE id = ?",
+                    (_jdump(heard), fact_id),
+                )
+        return self.get_social_fact(fact_id)
+
+    def update_social_fact_status(self, fact_id: str, status: str) -> dict[str, Any] | None:
+        with self.transaction() as conn:
+            conn.execute("UPDATE social_facts SET status = ? WHERE id = ?", (status, fact_id))
+        return self.get_social_fact(fact_id)
+
+    def _row_social_fact(self, row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d["witness_npc_ids"] = _jload(d.pop("witness_npc_ids_json", "[]"), [])
+        d["heard_by"] = _jload(d.pop("heard_by_json", "{}"), {})
+        return d
+
     # ---------- Base de données des Voix & Archétypes Physiques (200+ voix) ----------
     def upsert_voice_profiles(self, profiles: list[dict[str, Any]]) -> int:
         """Insère ou met à jour en lot les profils vocaux dans `voice_catalog`."""
@@ -1206,3 +1442,337 @@ class Database:
         d["locked"] = bool(d.get("locked", 0))
         d["custom"] = bool(d.get("custom", 0))
         return d
+
+    # ---------- Duplication sélective de campagne (Point de sauvegarde) ----------
+    def duplicate_campaign(self, campaign_id: str, new_title: str = "") -> str:
+        """Clone intégralement une campagne dans SQLite avec de nouveaux IDs (point de sauvegarde indépendant)."""
+        now = time.time()
+        with self.transaction() as conn:
+            orig = conn.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            if not orig:
+                raise ValueError(f"Campagne introuvable : {campaign_id}")
+            orig_d = dict(orig)
+            new_cid = new_id("camp")
+
+            # Pré-calcul des tables de correspondance d'IDs
+            locs = [dict(r) for r in conn.execute("SELECT * FROM locations WHERE campaign_id = ?", (campaign_id,)).fetchall()]
+            loc_map = {r["id"]: new_id("loc") for r in locs}
+
+            players = [dict(r) for r in conn.execute("SELECT * FROM players WHERE campaign_id = ?", (campaign_id,)).fetchall()]
+            player_map = {r["id"]: new_id("pj") for r in players}
+
+            npcs = [dict(r) for r in conn.execute("SELECT * FROM npcs WHERE campaign_id = ?", (campaign_id,)).fetchall()]
+            npc_map = {r["id"]: new_id("npc") for r in npcs}
+
+            entity_map = {**loc_map, **player_map, **npc_map}
+
+            # Remappage éventuel du combat en cours
+            combat = _jload(orig_d.get("combat_json"), {})
+            if isinstance(combat, dict) and isinstance(combat.get("combatants"), list):
+                for c in combat["combatants"]:
+                    if isinstance(c, dict):
+                        for ref in ("id", "location_id"):
+                            if c.get(ref) in entity_map:
+                                c[ref] = entity_map[c[ref]]
+
+            # Les règles du scénario (zone d'exposition, dernier résumé) citent aussi des lieux.
+            director_meta = orig_d["director_meta_json"]
+            for old_ref, new_ref in entity_map.items():
+                director_meta = director_meta.replace(f'"{old_ref}"', f'"{new_ref}"')
+
+            title = (new_title or "").strip() or f"{orig_d['title']} (Copie)"
+            conn.execute(
+                """
+                INSERT INTO campaigns (
+                    id, title, genre, tone, pitch, world_lore, gm_secret_plot,
+                    current_location_id, day, time_of_day, world_minutes,
+                    clock_time_accumulator, weather, campaign_recap,
+                    recap_last_msg_count, combat_json, narrator_voice_json,
+                    source_scenario, director_meta_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    new_cid,
+                    title,
+                    orig_d["genre"],
+                    orig_d["tone"],
+                    orig_d["pitch"],
+                    orig_d["world_lore"],
+                    orig_d["gm_secret_plot"],
+                    loc_map.get(orig_d["current_location_id"], orig_d["current_location_id"]),
+                    orig_d["day"],
+                    orig_d["time_of_day"],
+                    orig_d["world_minutes"],
+                    orig_d["clock_time_accumulator"],
+                    orig_d["weather"],
+                    orig_d["campaign_recap"],
+                    orig_d["recap_last_msg_count"],
+                    _jdump(combat),
+                    orig_d["narrator_voice_json"],
+                    orig_d["source_scenario"],
+                    director_meta,
+                    now,
+                    now,
+                ),
+            )
+
+            for r in locs:
+                conns = _jload(r["connections_json"], [])
+                remapped_conns = [loc_map.get(c, c) for c in conns] if isinstance(conns, list) else []
+                conn.execute(
+                    """
+                    INSERT INTO locations (id, campaign_id, name, description, atmosphere, danger_level, connections_json, discovered)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        loc_map[r["id"]],
+                        new_cid,
+                        r["name"],
+                        r["description"],
+                        r["atmosphere"],
+                        r["danger_level"],
+                        _jdump(remapped_conns),
+                        r["discovered"],
+                    ),
+                )
+
+            for r in players:
+                conn.execute(
+                    """
+                    INSERT INTO players (
+                        id, campaign_id, name, archetype, race, level, xp, hp, hp_max, ac, gold,
+                        stats_json, proficient_skills_json, inventory_json, conditions_json, backstory, avatar_color
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        player_map[r["id"]],
+                        new_cid,
+                        r["name"],
+                        r["archetype"],
+                        r["race"],
+                        r["level"],
+                        r["xp"],
+                        r["hp"],
+                        r["hp_max"],
+                        r["ac"],
+                        r["gold"],
+                        r["stats_json"],
+                        r["proficient_skills_json"],
+                        r["inventory_json"],
+                        r["conditions_json"],
+                        r["backstory"],
+                        r["avatar_color"],
+                    ),
+                )
+
+            for r in npcs:
+                conn.execute(
+                    """
+                    INSERT INTO npcs (
+                        id, campaign_id, name, role, location_id, personality, motivations, knows,
+                        secrets, crack_condition, secret_revealed, relation, mood, hp, hp_max, ac,
+                        attack_bonus, damage_dice, is_alive, met_by_party, voice_speaker, voice_style,
+                        voice_fx, voice_ref_audio, avatar_color
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        npc_map[r["id"]],
+                        new_cid,
+                        r["name"],
+                        r["role"],
+                        loc_map.get(r["location_id"], r["location_id"]),
+                        r["personality"],
+                        r["motivations"],
+                        r["knows"],
+                        r["secrets"],
+                        r["crack_condition"],
+                        r["secret_revealed"],
+                        r["relation"],
+                        r["mood"],
+                        r["hp"],
+                        r["hp_max"],
+                        r["ac"],
+                        r["attack_bonus"],
+                        r["damage_dice"],
+                        r["is_alive"],
+                        r["met_by_party"],
+                        r["voice_speaker"],
+                        r["voice_style"],
+                        r["voice_fx"],
+                        r["voice_ref_audio"],
+                        r["avatar_color"],
+                    ),
+                )
+
+            for r in conn.execute("SELECT * FROM npc_dialogues WHERE campaign_id = ? ORDER BY seq ASC", (campaign_id,)).fetchall():
+                rd = dict(r)
+                mapped_npc = npc_map.get(rd["npc_id"])
+                if not mapped_npc:
+                    continue
+                conn.execute(
+                    "INSERT INTO npc_dialogues (campaign_id, npc_id, player_name, utterance, reply) VALUES (?, ?, ?, ?, ?)",
+                    (new_cid, mapped_npc, rd["player_name"], rd["utterance"], rd["reply"]),
+                )
+
+            for r in conn.execute("SELECT * FROM quests WHERE campaign_id = ?", (campaign_id,)).fetchall():
+                rd = dict(r)
+                conn.execute(
+                    """
+                    INSERT INTO quests (id, campaign_id, title, description, status, objectives_json, reward, giver_npc_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_id("quest"),
+                        new_cid,
+                        rd["title"],
+                        rd["description"],
+                        rd["status"],
+                        rd["objectives_json"],
+                        rd["reward"],
+                        npc_map.get(rd["giver_npc_id"], rd["giver_npc_id"]),
+                    ),
+                )
+
+            for r in conn.execute("SELECT * FROM messages WHERE campaign_id = ? ORDER BY created_at ASC", (campaign_id,)).fetchall():
+                rd = dict(r)
+                conn.execute(
+                    """
+                    INSERT INTO messages (
+                        id, campaign_id, role, speaker_id, speaker_name, emotion,
+                        text, rolls_json, audio_url, audio_urls_json, location_id, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_id("msg"),
+                        new_cid,
+                        rd["role"],
+                        entity_map.get(rd["speaker_id"], rd["speaker_id"]),
+                        rd["speaker_name"],
+                        rd["emotion"],
+                        rd["text"],
+                        rd["rolls_json"],
+                        rd["audio_url"],
+                        rd.get("audio_urls_json", "[]"),
+                        loc_map.get(rd["location_id"], rd["location_id"]),
+                        rd["created_at"],
+                    ),
+                )
+
+            for r in conn.execute("SELECT * FROM memories WHERE campaign_id = ?", (campaign_id,)).fetchall():
+                rd = dict(r)
+                conn.execute(
+                    """
+                    INSERT INTO memories (id, campaign_id, entity_id, kind, content, importance, embedding_blob, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_id("mem"),
+                        new_cid,
+                        entity_map.get(rd["entity_id"], rd["entity_id"]),
+                        rd["kind"],
+                        rd["content"],
+                        rd["importance"],
+                        rd["embedding_blob"],
+                        rd["created_at"],
+                    ),
+                )
+
+            nodes = [dict(r) for r in conn.execute("SELECT * FROM story_nodes WHERE campaign_id = ?", (campaign_id,)).fetchall()]
+            node_map = {r["id"]: new_id("snode") for r in nodes}
+            for r in nodes:
+                conn_nodes = _jload(r["connected_nodes_json"], [])
+                remapped_nodes = [node_map.get(x, x) for x in conn_nodes] if isinstance(conn_nodes, list) else []
+                conn.execute(
+                    """
+                    INSERT INTO story_nodes (
+                        id, campaign_id, node_key, title, location_id, node_type, status, summary,
+                        clues_json, required_flags_json, unlock_flags_json, connected_nodes_json,
+                        encounter_json, gm_notes, order_index
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        node_map[r["id"]],
+                        new_cid,
+                        r["node_key"],
+                        r["title"],
+                        loc_map.get(r["location_id"], r["location_id"]),
+                        r["node_type"],
+                        r["status"],
+                        r["summary"],
+                        r["clues_json"],
+                        r["required_flags_json"],
+                        r["unlock_flags_json"],
+                        _jdump(remapped_nodes),
+                        r["encounter_json"],
+                        r["gm_notes"],
+                        r["order_index"],
+                    ),
+                )
+
+            for r in conn.execute("SELECT * FROM threat_clocks WHERE campaign_id = ?", (campaign_id,)).fetchall():
+                rd = dict(r)
+                conn.execute(
+                    """
+                    INSERT INTO threat_clocks (
+                        id, campaign_id, clock_key, title, description, segments_filled, segments_max,
+                        status, hidden, advance_on_json, milestones_json, trigger_event, trigger_flag, stop_flag
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_id("clk"),
+                        new_cid,
+                        rd["clock_key"],
+                        rd["title"],
+                        rd["description"],
+                        rd["segments_filled"],
+                        rd["segments_max"],
+                        rd["status"],
+                        rd["hidden"],
+                        rd["advance_on_json"],
+                        rd["milestones_json"],
+                        rd["trigger_event"],
+                        rd["trigger_flag"],
+                        rd["stop_flag"],
+                    ),
+                )
+
+            for r in conn.execute("SELECT * FROM story_flags WHERE campaign_id = ?", (campaign_id,)).fetchall():
+                rd = dict(r)
+                conn.execute(
+                    "INSERT INTO story_flags (campaign_id, flag_key, label, source, created_at) VALUES (?, ?, ?, ?, ?)",
+                    (new_cid, rd["flag_key"], rd["label"], rd["source"], rd["created_at"]),
+                )
+
+            for r in conn.execute("SELECT * FROM social_facts WHERE campaign_id = ?", (campaign_id,)).fetchall():
+                rd = dict(r)
+                wids = _jload(rd["witness_npc_ids_json"], [])
+                remapped_wids = [npc_map.get(x, x) for x in wids] if isinstance(wids, list) else []
+                heard = _jload(rd["heard_by_json"], {})
+                remapped_heard = (
+                    {npc_map.get(k, k): v for k, v in heard.items()}
+                    if isinstance(heard, dict)
+                    else {}
+                )
+                conn.execute(
+                    """
+                    INSERT INTO social_facts (
+                        id, campaign_id, kind, actor_name, target_npc_id, summary, status,
+                        location_id, witness_npc_ids_json, heard_by_json, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        new_id("sf"),
+                        new_cid,
+                        rd["kind"],
+                        rd["actor_name"],
+                        npc_map.get(rd["target_npc_id"], rd["target_npc_id"]),
+                        rd["summary"],
+                        rd["status"],
+                        loc_map.get(rd["location_id"], rd["location_id"]),
+                        _jdump(remapped_wids),
+                        _jdump(remapped_heard),
+                        rd["created_at"],
+                    ),
+                )
+
+            return new_cid

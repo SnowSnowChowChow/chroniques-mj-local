@@ -7,7 +7,7 @@ from backend.main import app
 
 
 def test_api_and_websocket() -> None:
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 1234)) as client:
         # 1. Frontend servi
         r = client.get("/")
         assert r.status_code == 200
@@ -40,7 +40,7 @@ def test_api_and_websocket() -> None:
         assert len(snap["players"]) >= 1
 
         # 6. Jet de dé manuel + WebSocket temps réel
-        with client.websocket_connect(f"/ws/{cid}?role=mobile&player_name=TestPhone") as ws:
+        with client.websocket_connect(f"ws://localhost/ws/{cid}?role=mobile&player_name=TestPhone") as ws:
             first_msg = ws.receive_json()
             assert first_msg["type"] in ("presence", "state_update")
 

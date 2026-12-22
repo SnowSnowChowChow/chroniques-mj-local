@@ -146,7 +146,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # "host_only" : seule la machine hôte (enceintes du salon/PC) lit les voix du MJ
     # "all_clients" : chaque téléphone/PC joue l'audio
     "audio_broadcast_mode": "host_only",
-    # Serveur réseau
+    # Serveur réseau. False : le PC n'écoute plus que lui-même, les téléphones ne peuvent plus se connecter.
+    "lan_enabled": os.environ.get("MJ_LAN", "1") != "0",
     "https_port": int(os.environ.get("MJ_HTTPS_PORT", "8443")),
     "http_port": int(os.environ.get("MJ_HTTP_PORT", "8000")),
 }

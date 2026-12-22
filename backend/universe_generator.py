@@ -6,12 +6,11 @@ import logging
 import re
 from typing import Any
 
-import httpx
-
-from .config import settings
-from .database import Database, new_id
+from .database import Database
 from .llama_service import llama_service
-from .world_engine import AVATAR_PALETTE, WorldEngine
+from .scenario_compiler import instantiate_scenario_pack, normalize_scenario_pack
+from .story_director import slugify_key
+from .world_engine import WorldEngine
 
 logger = logging.getLogger("chroniques.generator")
 
@@ -103,10 +102,55 @@ Retourne UNIQUEMENT un objet JSON valide respectant exactement cette structure :
       "location_key": "loc_1",
       "personality": "Traits de caractère et façon de parler",
       "motivations": "Ce qu'il/elle veut",
+      "knows": "Ce qu'il/elle sait de façon publique ou partageable",
       "secrets": "Ce qu'il/elle cache",
+      "crack_condition": "Condition concrète pour qu'il/elle révèle son secret (preuve, service ou jet DD 12)",
       "relation": 5,
       "mood": "Inquiet",
       "voice_hint": "homme/femme + âge + timbre + style"
+    }}
+  ],
+  "story_nodes": [
+    {{
+      "node_key": "node_1",
+      "title": "Scène d'ouverture",
+      "location_key": "loc_1",
+      "node_type": "scene",
+      "status": "active",
+      "summary": "Enjeu concret immédiat",
+      "clues": [{{"id": "clue_1", "text": "Premier indice concret", "flag": "piste_1", "skill": "Investigation", "dc": 11}}],
+      "required_flags": [],
+      "unlock_flags": ["acte_1_ok"],
+      "connected_nodes": ["node_2"],
+      "gm_notes": "Astuce de mise en scène"
+    }},
+    {{
+      "node_key": "node_2",
+      "title": "Confrontation finale",
+      "location_key": "loc_4",
+      "node_type": "climax",
+      "status": "locked",
+      "summary": "Dénouement face à la menace principale",
+      "clues": [{{"id": "clue_2", "text": "Point faible de la menace", "flag": "menace_vaincue", "skill": "Perception", "dc": 13}}],
+      "required_flags": ["piste_1"],
+      "unlock_flags": ["menace_vaincue"],
+      "connected_nodes": [],
+      "encounter": {{"reason": "Affrontement final", "enemies": [{{"name": "Antagoniste", "hp_max": 24, "ac": 14, "attack_bonus": 4, "damage_dice": "1d8+2"}}]}},
+      "gm_notes": "Autoriser négociation, ruse ou combat"
+    }}
+  ],
+  "threat_clocks": [
+    {{
+      "clock_key": "clk_menace",
+      "title": "Escalade de la Menace",
+      "description": "La faction adverse progresse si les héros tardent ou échouent.",
+      "segments_max": 4,
+      "hidden": false,
+      "advance_on": ["failed_roll", "time_advance", "stagnation"],
+      "milestones": [{{"at": 2, "event": "Un signe concret montre que l'ennemi resserre son étau."}}],
+      "trigger_event": "La menace frappe directement le groupe !",
+      "trigger_flag": "menace_declenchee",
+      "stop_flag": "menace_vaincue"
     }}
   ],
   "starting_quest": {{
@@ -122,14 +166,15 @@ Retourne UNIQUEMENT un objet JSON valide respectant exactement cette structure :
     "text": "Première réplique parlée par ce PNJ aux joueurs (2 phrases)."
   }}
 }}
-Génère 4 lieux et 4 PNJ variés (dont 2 dans loc_1)."""
+Génère 4 lieux, 4 PNJ variés (dont au moins 1 dans loc_1), 3 à 4 story_nodes (dont le dernier en climax verrouillé) et 2 threat_clocks."""
 
         try:
             content = await llama_service.chat(
                 system_prompt="Tu réponds uniquement en JSON valide en français, sans texte autour.",
                 user_prompt=prompt,
-                temperature=0.8,
-                max_tokens=1800,
+                temperature=0.65,
+                max_tokens=2600,
+                json_mode=True,
             )
             generated = _extract_json_block(content)
         except Exception as exc:
@@ -169,7 +214,9 @@ Génère 4 lieux et 4 PNJ variés (dont 2 dans loc_1)."""
                     "location_key": "loc_1",
                     "personality": "Pragmatique, nerveux et bien renseigné.",
                     "motivations": "Trouver des alliés fiables sans attirer l'attention.",
-                    "secrets": "Il détient un indice capital sur la menace principale.",
+                    "knows": f"La Zone Interdite recèle l'origine des troubles qui frappent {title}.",
+                    "secrets": "Il détient la clé d'accès directe vers le cœur de la Zone Interdite.",
+                    "crack_condition": "Gagner sa confiance ou réussir Persuasion / Intuition DD 11.",
                     "relation": 10,
                     "mood": "Pressé",
                     "voice_hint": "homme mûr, voix grave et méfiante",
@@ -189,131 +236,92 @@ Génère 4 lieux et 4 PNJ variés (dont 2 dans loc_1)."""
             },
         }
 
-    camp_id = new_id("camp")
-    # Créer la campagne
-    is_scifi = any(w in genre.lower() for w in ("sci-fi", "science", "cyber", "space", "futur"))
-    camp = db.create_campaign(
+    # Garantir des nœuds Directeur d'Histoire, une horloge et le format Pack V3 complet
+    locs_gen = generated.get("locations") or []
+    if not generated.get("story_nodes"):
+        nodes_auto: list[dict[str, Any]] = []
+        for idx, l in enumerate(locs_gen):
+            if not isinstance(l, dict):
+                continue
+            lkey = l.get("key") or f"loc_{idx + 1}"
+            is_last = idx == len(locs_gen) - 1 and len(locs_gen) > 1
+            flag_k = slugify_key(f"piste_{idx + 1}")
+            nodes_auto.append(
+                {
+                    "node_key": slugify_key(f"node_{idx + 1}_{l.get('name', 'scene')}"),
+                    "title": l.get("name", f"Étape {idx + 1}"),
+                    "location_key": lkey,
+                    "node_type": "climax" if is_last else "scene",
+                    "status": "locked" if is_last else ("active" if idx == 0 else "available"),
+                    "summary": l.get("description", pitch)[:240],
+                    "clues": [
+                        {
+                            "id": f"clue_{idx + 1}",
+                            "text": f"Indice crucial découvert à {l.get('name', lkey)}",
+                            "flag": "univers_resolu" if is_last else flag_k,
+                            "skill": "Investigation",
+                            "dc": 11 + idx,
+                        }
+                    ],
+                    "required_flags": [slugify_key("piste_1")] if is_last else [],
+                    "unlock_flags": ["univers_resolu"] if is_last else [flag_k],
+                    "connected_nodes": [],
+                    "gm_notes": l.get("atmosphere", ""),
+                }
+            )
+        for idx in range(len(nodes_auto) - 1):
+            nodes_auto[idx]["connected_nodes"] = [nodes_auto[idx + 1]["node_key"]]
+        generated["story_nodes"] = nodes_auto
+
+    if not generated.get("threat_clocks"):
+        generated["threat_clocks"] = [
+            {
+                "clock_key": "clk_menace_univers",
+                "title": "Escalade de la Menace",
+                "description": "Les forces adverses avancent leur pion à chaque échec ou perte de temps.",
+                "segments_max": 4,
+                "hidden": False,
+                "advance_on": ["failed_roll", "time_advance", "stagnation"],
+                "milestones": [{"at": 2, "event": "La pression monte : des éclaireurs adverses repèrent votre trace."}],
+                "trigger_event": "La menace principale passe à l'attaque directe !",
+                "trigger_flag": "menace_declenchee",
+                "stop_flag": "univers_resolu",
+            }
+        ]
+
+    for npc in generated.get("npcs") or []:
+        if isinstance(npc, dict):
+            if not npc.get("knows"):
+                npc["knows"] = npc.get("motivations") or f"Connaît les rumeurs locales de {title}."
+            if npc.get("secrets") and not npc.get("crack_condition"):
+                npc["crack_condition"] = "Gagner sa confiance par un service concret ou réussir Persuasion DD 12."
+
+    quests_list = generated.get("quests") or []
+    sq = generated.get("starting_quest")
+    if isinstance(sq, dict) and sq.get("title") and not quests_list:
+        quests_list = [sq]
+
+    pack = normalize_scenario_pack(
         {
-            "id": camp_id,
+            "pack_id": slugify_key(title),
             "title": title,
+            "original_title": title,
+            "author": "Studio Univers IA",
+            "license": "Création locale",
             "genre": genre,
             "tone": tone,
             "pitch": pitch,
             "world_lore": generated.get("world_lore", pitch),
             "gm_secret_plot": generated.get("gm_secret_plot", ""),
             "time_of_day": generated.get("time_of_day", "Crépuscule"),
-            "weather": generated.get("weather", "Clair"),
-            "narrator_voice": {
-                "speaker": "Ryan",
-                "style": f"Voix cinématique et immersive de Maître du Jeu pour un univers {genre}, diction claire en français.",
-                "fx": "narrator",
-            },
+            "weather": generated.get("weather", "Atmosphère chargée"),
+            "locations": locs_gen,
+            "npcs": generated.get("npcs") or [],
+            "story_nodes": generated.get("story_nodes") or [],
+            "threat_clocks": generated.get("threat_clocks") or [],
+            "quests": quests_list,
+            "intro_narration": generated.get("intro_narration") or f"L'aventure commence dans {title}.",
+            "intro_npc_line": generated.get("intro_npc_line"),
         }
     )
-
-    # Mapper les clés de lieux -> IDs réels
-    raw_locs = generated.get("locations") or []
-    key_to_id: dict[str, str] = {}
-    for i, loc in enumerate(raw_locs):
-        k = loc.get("key") or f"loc_{i+1}"
-        key_to_id[k] = new_id("loc")
-
-    first_loc_id = ""
-    for i, loc in enumerate(raw_locs):
-        k = loc.get("key") or f"loc_{i+1}"
-        lid = key_to_id[k]
-        if not first_loc_id:
-            first_loc_id = lid
-        conns = [key_to_id[c] for c in (loc.get("connects_to") or []) if c in key_to_id]
-        db.upsert_location(
-            camp_id,
-            {
-                "id": lid,
-                "name": loc.get("name", f"Lieu {i+1}"),
-                "description": loc.get("description", ""),
-                "atmosphere": loc.get("atmosphere", ""),
-                "danger_level": int(loc.get("danger_level", 1)),
-                "connections": conns,
-                "discovered": bool(loc.get("discovered", i < 3)),
-            },
-        )
-
-    db.update_campaign(camp_id, {"current_location_id": first_loc_id})
-
-    # Créer les PNJ avec voix uniques assignées
-    npc_name_to_id: dict[str, str] = {}
-    for i, npc in enumerate(generated.get("npcs") or []):
-        lkey = npc.get("location_key", "loc_1")
-        lid = key_to_id.get(lkey, first_loc_id)
-        hint = f"{npc.get('name', '')} {npc.get('role', '')} {npc.get('voice_hint', '')} {npc.get('personality', '')}"
-        if is_scifi and any(w in hint.lower() for w in ("ia", "robot", "android", "drone", "radio")):
-            hint += " radio"
-        sp, style, fx = engine.pick_voice_for_npc(camp_id, hint)
-        created = db.upsert_npc(
-            camp_id,
-            {
-                "name": npc.get("name", f"PNJ {i+1}"),
-                "role": npc.get("role", "Personnage"),
-                "location_id": lid,
-                "personality": npc.get("personality", ""),
-                "motivations": npc.get("motivations", ""),
-                "secrets": npc.get("secrets", ""),
-                "relation": int(npc.get("relation", 0)),
-                "mood": npc.get("mood", "Neutre"),
-                "met_by_party": lid == first_loc_id,
-                "voice_speaker": sp,
-                "voice_style": npc.get("voice_hint") or style,
-                "voice_fx": fx,
-                "avatar_color": AVATAR_PALETTE[i % len(AVATAR_PALETTE)],
-            },
-        )
-        npc_name_to_id[created["name"].lower()] = created["id"]
-
-    # Quête initiale
-    sq = generated.get("starting_quest")
-    if isinstance(sq, dict) and sq.get("title"):
-        db.upsert_quest(
-            camp_id,
-            {
-                "title": sq["title"],
-                "description": sq.get("description", ""),
-                "status": "active",
-                "objectives": sq.get("objectives", []),
-                "reward": sq.get("reward", ""),
-            },
-        )
-
-    # Scène d'introduction
-    intro_narr = generated.get("intro_narration") or f"L'aventure commence dans {title}."
-    db.add_message(
-        camp_id,
-        {
-            "role": "narrator",
-            "speaker_id": "narrator",
-            "speaker_name": "Maître du Jeu",
-            "emotion": "immersif et cinématique",
-            "text": intro_narr,
-            "location_id": first_loc_id,
-        },
-    )
-
-    intro_npc = generated.get("intro_npc_line")
-    if isinstance(intro_npc, dict) and intro_npc.get("text"):
-        nname = intro_npc.get("npc_name", "")
-        nid = npc_name_to_id.get(nname.lower(), "")
-        if not nid and npc_name_to_id:
-            nid = next(iter(npc_name_to_id.values()))
-        npc_obj = db.get_npc(nid) if nid else None
-        db.add_message(
-            camp_id,
-            {
-                "role": "npc",
-                "speaker_id": npc_obj["id"] if npc_obj else "narrator",
-                "speaker_name": npc_obj["name"] if npc_obj else (nname or "Maître du Jeu"),
-                "emotion": intro_npc.get("emotion", "expressif"),
-                "text": intro_npc["text"],
-                "location_id": first_loc_id,
-            },
-        )
-
-    return engine.get_snapshot(camp_id)
+    return instantiate_scenario_pack(db, engine, pack)
