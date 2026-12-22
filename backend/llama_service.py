@@ -13,6 +13,7 @@ import atexit
 import json
 import logging
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -167,15 +168,7 @@ class LlamaServerManager:
             self._state = "loading"
             self._last_error = ""
             num_ctx = int(settings.get("llm_num_ctx", 8192))
-            base_fit_target = int(settings.get("llama_fit_target_mb", 3000))
-            # Si Qwen3-TTS est DÉJÀ chargé en VRAM (~2.3 Go), réserver ~1.4 Go de marge WDDM
-            try:
-                from .tts_service import tts_service
-
-                tts_loaded = tts_service.status().get("state") == "ready"
-            except Exception:
-                tts_loaded = False
-            fit_target = 1400 if tts_loaded else base_fit_target
+            fit_target = int(settings.get("llama_fit_target_mb", 4900))
             threads = int(settings.get("llama_threads", 8))
 
             cmd = [
@@ -198,40 +191,52 @@ class LlamaServerManager:
             logger.info("Démarrage llama-server MoE : %s", " ".join(cmd))
             log_path = DATA_DIR / "llama_server.log"
             self._log_file = log_path.open("w", encoding="utf-8", errors="replace")
-            t0 = time.perf_counter()
-            self._proc = subprocess.Popen(
-                cmd,
-                stdout=self._log_file,
-                stderr=subprocess.STDOUT,
-                text=True,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            self._loaded_model_path = wanted_model
-            self._loaded_port = port
+            # Le modèle se place toujours avant la voix. Dans l'autre ordre, la VRAM déborde : 8 tokens/s au lieu de 55.
+            from .tts_service import tts_service
 
-            while time.perf_counter() - t0 < timeout_s:
-                if self._proc.poll() is not None:
-                    code = self._proc.returncode
-                    self._state = "error"
-                    self._last_error = f"llama-server s'est arrêté prématurément (code {code}). Voir data/llama_server.log"
-                    logger.error(self._last_error)
-                    return False
-                if await self._is_health_ok(port):
-                    self._state = "ready"
-                    self._last_error = ""
-                    logger.info(
-                        "llama-server prêt (%s) en %.2fs sur http://127.0.0.1:%d",
-                        Path(wanted_model).name,
-                        time.perf_counter() - t0,
-                        port,
-                    )
-                    return True
-                await asyncio.sleep(0.5)
+            placed = threading.Event()
+            await asyncio.to_thread(tts_service.make_room, placed)
+            try:
+                return await self._launch(cmd, wanted_model, port, timeout_s)
+            finally:
+                placed.set()
 
-            self._state = "error"
-            self._last_error = f"Délai dépassé ({timeout_s}s) au chargement de llama-server."
-            logger.error(self._last_error)
-            return False
+    async def _launch(self, cmd: list[str], wanted_model: str, port: int, timeout_s: int) -> bool:
+        """Lance le processus et attend qu'il réponde (appelé sous `_lock`)."""
+        t0 = time.perf_counter()
+        self._proc = subprocess.Popen(
+            cmd,
+            stdout=self._log_file,
+            stderr=subprocess.STDOUT,
+            text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self._loaded_model_path = wanted_model
+        self._loaded_port = port
+
+        while time.perf_counter() - t0 < timeout_s:
+            if self._proc.poll() is not None:
+                code = self._proc.returncode
+                self._state = "error"
+                self._last_error = f"llama-server s'est arrêté prématurément (code {code}). Voir data/llama_server.log"
+                logger.error(self._last_error)
+                return False
+            if await self._is_health_ok(port):
+                self._state = "ready"
+                self._last_error = ""
+                logger.info(
+                    "llama-server prêt (%s) en %.2fs sur http://127.0.0.1:%d",
+                    Path(wanted_model).name,
+                    time.perf_counter() - t0,
+                    port,
+                )
+                return True
+            await asyncio.sleep(0.5)
+
+        self._state = "error"
+        self._last_error = f"Délai dépassé ({timeout_s}s) au chargement de llama-server."
+        logger.error(self._last_error)
+        return False
 
     async def warmup(self) -> dict[str, Any]:
         """Précharge llama-server + une mini requête pour chauffer les pages RAM/n-gram."""

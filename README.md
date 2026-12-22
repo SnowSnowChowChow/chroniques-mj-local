@@ -59,6 +59,7 @@ Le serveur démarre deux accès simultanés :
 ### Pendant la partie
 - **🎭 Action** : votre héros agit ou parle dans l'histoire. Maintenez le bouton (ou Espace) pour parler, ou écrivez puis **Agir** (Entrée).
 - **💬 Question** : vous parlez au MJ hors jeu (argent, points de vie, règles, rappel de l'histoire). Aucun PNJ ne répond et le temps n'avance pas. Maintenez le bouton, ou écrivez puis **Question** (Maj + Entrée). En mains-libres, commencez par « MJ, … ».
+- **🔄 Recommencer** : relance la même histoire depuis le début, avec des héros neufs. L'ancienne partie reste dans la liste. Pour une autre histoire : **📚 Scénarios**, puis **▶ Lancer**.
 - **Annuler le tour** : revient avant la dernière action (10 tours au maximum) : récit, dés, objets, horloge et indices.
 - **Couper le MJ** : arrête la voix en cours sans toucher à la partie.
 - **Repos** : court ou long. Le temps passe et les menaces avancent.

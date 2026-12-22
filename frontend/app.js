@@ -1668,7 +1668,15 @@
       const pGpu = $("pillVram");
       if (info.gpu.available) {
         pGpu.textContent = `RTX: ${info.gpu.used_vram_gb}/${info.gpu.total_vram_gb} Go`;
-        pGpu.className = "pill " + (info.gpu.free_vram_gb > 1.5 ? "ok" : "warn");
+        const lowVram = info.gpu.free_vram_gb < 0.3;
+        const lowRam = info.ram?.free_gb != null && info.ram.free_gb < 1.5;
+        if (info.ram?.total_gb) pGpu.textContent += ` · RAM libre ${info.ram.free_gb} Go`;
+        pGpu.className = "pill " + (lowVram || lowRam ? "err" : "ok");
+        pGpu.title = lowVram || lowRam ? "Mémoire saturée : le MJ sera très lent." : "Mémoire suffisante.";
+        if ((lowVram || lowRam) && !state.memoryWarned && !IS_PLAYER_MODE) {
+          toast(`⚠️ ${lowVram ? "Carte graphique" : "RAM"} saturée : le MJ va ralentir. Fermez Chrome, les jeux ou le fond d'écran animé.`);
+        }
+        state.memoryWarned = lowVram || lowRam;
       }
 
       // Alerte HTTPS pour téléphones accédant en HTTP sur le LAN
@@ -1772,7 +1780,7 @@
     const res = await api("/api/campaigns");
     state.campaigns = res.campaigns || [];
     $("campaignSelect").innerHTML = state.campaigns
-      .map((c) => `<option value="${c.id}">${escapeHtml(c.title)} (${escapeHtml(c.genre)})</option>`)
+      .map((c) => `<option value="${c.id}">${escapeHtml(c.title)} (${escapeHtml(c.genre)})${c.message_count != null ? ` · ${c.message_count} messages` : ""}</option>`)
       .join("");
 
     const targetId =
@@ -1819,6 +1827,7 @@
   }
 
   async function openCampaign(campaignId) {
+    if (state.campaignId !== campaignId || !state.snapshot?.messages?.length) renderSuggestions([]);
     state.campaignId = campaignId;
     $("campaignSelect").value = campaignId;
     const roleParam = IS_PLAYER_MODE ? "?role=player" : "";
@@ -2333,6 +2342,23 @@
         refreshBackupsModal();
       };
     }
+
+    $("restartCampaignBtn").onclick = async () => {
+      const title = state.snapshot?.campaign?.title;
+      if (!title || !confirm(`Recommencer « ${title} » depuis le début ?\n\nVotre partie actuelle reste dans la liste.`)) return;
+      const btn = $("restartCampaignBtn");
+      btn.disabled = true;
+      try {
+        const snap = await api(`/api/campaigns/${state.campaignId}/restart`, { method: "POST" });
+        renderSuggestions([]);
+        await loadCampaignsAndOpen(snap.campaign.id);
+        toast(`🔄 Nouvelle partie : « ${snap.campaign.title} »`);
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    };
 
     if ($("duplicateCampaignBtn")) {
       $("duplicateCampaignBtn").onclick = async () => {

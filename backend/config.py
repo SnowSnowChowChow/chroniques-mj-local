@@ -118,7 +118,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "llm_backend": _default_llm_backend(),
     "llama_model_path": _default_gguf_path(),
     "llama_server_port": int(os.environ.get("MJ_LLAMA_PORT", "8089")),
-    "llama_fit_target_mb": int(os.environ.get("MJ_LLAMA_FIT_TARGET_MB", "4200")),
+    "llama_fit_target_mb": int(os.environ.get("MJ_LLAMA_FIT_TARGET_MB", "4900")),
     "llama_threads": int(os.environ.get("MJ_LLAMA_THREADS", "8")),
     # Ollama LLM & Embeddings
     "ollama_url": os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434"),

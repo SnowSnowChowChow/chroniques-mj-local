@@ -93,6 +93,23 @@ class TTSService:
                 self._vram_mb = 0
                 self._state = "idle"
 
+    def make_room(self, until: threading.Event) -> None:
+        """Rend la VRAM et met la voix en attente pendant que le modèle de langage se place sur la carte.
+
+        Passe par l'unique fil de la voix : aucune synthèse n'est coupée, les suivantes attendent `until`.
+        """
+        started = threading.Event()
+
+        def hold() -> None:
+            try:
+                self.unload()
+            finally:
+                started.set()
+            until.wait(timeout=200)
+
+        self._executor.submit(hold)
+        started.wait(timeout=60)
+
     def _ensure_model(self, mode: str) -> Any:
         # "qwen3_bank" et "qwen3_clone" utilisent tous deux le même modèle Qwen3-TTS-12Hz-0.6B-Base
         normalized_mode = "qwen3_clone" if mode in ("qwen3_bank", "qwen3_clone") else "qwen3_custom"

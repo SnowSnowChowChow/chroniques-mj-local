@@ -24,6 +24,8 @@ Audit de tout le code, puis environ 280 tours libres avec le vrai Qwen 4 (voix c
 - [x] **Compilateur** : reprise après coupure, réparation des paquets incomplets et copie de l'ancien fichier.
 
 - [x] **Questions hors jeu** ([off_game.py](../backend/off_game.py)) : boutons **🎭 Action** et **💬 Question**, à la voix ou à l'écrit. Le MJ répond sans PNJ, sans faire passer le temps et sans rien écrire dans l'histoire. Or, points de vie et inventaire sont lus sur la fiche. Le modèle ne reçoit aucun secret pour les questions libres. « Répète-moi l'histoire » ou « combien d'argent il me reste » sont aussi reconnus sans le bouton.
+- [x] **Lenteur du MJ** : le résumé lu à l'ouverture chargeait la voix avant Qwen, et la carte graphique débordait (7,7 tokens/s). Qwen se place maintenant toujours en premier : 59 tokens/s seul, environ 20 à 35 pendant que la voix parle. Marge portée à 4 900 Mo. Une alerte signale une RAM ou une VRAM saturée.
+- [x] **Recommencer une histoire** : bouton **🔄 Recommencer**, l'ancienne partie est conservée.
 - [x] **Ménage** : code jamais appelé retiré (ancienne synthèse phrase par phrase, modèle d'objet, constantes).
 
 **Reste ouvert :**

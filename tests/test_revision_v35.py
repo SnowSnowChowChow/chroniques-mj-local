@@ -117,6 +117,23 @@ class AccessTests(Table):
         self.assertEqual(table.patch(f"/api/campaigns/{other}/players/{self.hero['id']}", json={"hp": 1}).status_code, 404)
         self.assertEqual(table.delete(f"/api/campaigns/{other}/players/{self.hero['id']}").status_code, 404)
 
+    async def test_restart_keeps_the_old_game(self) -> None:
+        await self.play("J'attends.", "Le feu crépite doucement dans la grande cheminée.")
+        self.db.update_player(self.hero["id"], {"gold": 1})
+        pc = self.client()
+        fresh = pc.post(f"/api/campaigns/{self.cid}/restart").json()
+        titles = [c["title"] for c in self.db.list_campaigns()]
+        self.assertTrue(any("(ancienne partie)" in t for t in titles), titles)
+        self.assertNotIn("J'attends.", [m["text"] for m in fresh["messages"]])
+        self.assertNotEqual(fresh["players"][0]["gold"], 1)
+        old = next(c for c in self.db.list_campaigns() if "(ancienne partie)" in c["title"])
+        self.assertIn("J'attends.", [m["text"] for m in self.engine.get_snapshot(old["id"])["messages"]])
+        first = pc.post("/api/scenarios/library/la_fleche_aveugle_au_ciel/load").json()["campaign"]["id"]
+        second = pc.post(f"/api/campaigns/{first}/restart").json()["campaign"]["id"]
+        self.assertNotEqual(first, second)
+        self.assertTrue(self.db.get_campaign(first))
+        self.assertEqual(self.phone().post(f"/api/campaigns/{first}/restart").status_code, 403)
+
 
 class RuleTests(Table):
     def fight(self, **enemy) -> None:
@@ -261,6 +278,21 @@ class StoryTests(Table):
         self.assertEqual(self.db.list_social_facts(self.cid), [])
         self.record(f"Bram, {quote}.", proposals=[event])
         self.assertEqual(len(self.db.list_social_facts(self.cid)), 1)
+
+
+class MemoryOrderTests(unittest.TestCase):
+    def test_voice_waits_while_the_model_loads(self) -> None:
+        import threading
+        from backend.tts_service import TTSService
+        tts, placed, order = TTSService(), threading.Event(), []
+        tts._model, tts._state = object(), "ready"
+        tts.make_room(placed)
+        self.assertIsNone(tts._model)
+        job = tts._executor.submit(lambda: order.append("voix"))
+        order.append("modèle")
+        placed.set()
+        job.result(timeout=5)
+        self.assertEqual(order, ["modèle", "voix"])
 
 
 class OffGameTests(Table):

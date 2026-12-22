@@ -251,6 +251,23 @@ async def _check_ollama() -> dict[str, Any]:
     return {"online": False, "models": []}
 
 
+def _ram_info() -> dict[str, Any]:
+    """RAM libre et totale du PC (Windows), sans dépendance."""
+    try:
+        import ctypes
+
+        class _Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (n, ctypes.c_ulonglong) for n in ("total", "free", "page_total", "page_free", "v_total", "v_free", "v_ext")]
+
+        st = _Status(length=ctypes.sizeof(_Status))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return {"total_gb": round(st.total / 1024**3, 1), "free_gb": round(st.free / 1024**3, 1)}
+    except Exception:
+        pass
+    return {}
+
+
 def _gpu_info() -> dict[str, Any]:
     try:
         import torch
@@ -287,6 +304,7 @@ async def get_system_info(request: Request) -> dict[str, Any]:
         "lan_enabled": bool(settings.get("lan_enabled", True)),
         "local_http_url": f"http://localhost:{http_port}",
         "gpu": _gpu_info(),
+        "ram": _ram_info(),
         "llm": llama_service.status(),
         "ollama": ollama_info,
         "memory_mode": memory.last_recall_mode,
@@ -527,6 +545,27 @@ async def delete_campaign(campaign_id: str) -> dict[str, Any]:
     if not db.list_campaigns():
         seed_default_fantasy_campaign(db)
     return {"deleted": campaign_id}
+
+
+@app.post("/api/campaigns/{campaign_id}/restart")
+async def restart_campaign(campaign_id: str) -> dict[str, Any]:
+    """Relance la même histoire depuis le début. La partie en cours est toujours conservée."""
+    camp = db.get_campaign(campaign_id)
+    if not camp:
+        raise HTTPException(status_code=404, detail="Campagne introuvable")
+    async with hub.get_turn_lock(campaign_id):
+        if campaign_id == "camp_val_dombre":
+            # Cette campagne a des identifiants fixes : l'ancienne partie devient une copie, puis on repart à neuf.
+            db.duplicate_campaign(campaign_id, new_title=f"{camp['title']} (ancienne partie)")
+            db.delete_campaign(campaign_id)
+            seed_default_fantasy_campaign(db, force=True)
+            return engine.get_snapshot(campaign_id)
+        pack = load_scenario_pack_by_id((camp.get("director_meta") or {}).get("pack_id") or camp["title"])
+        if not pack:
+            raise HTTPException(
+                status_code=409,
+                detail="Cette partie n'est liée à aucun scénario enregistré. Lancez-en un depuis 📚 Scénarios ou ✨ Univers IA.")
+        return instantiate_scenario_pack(db, engine, pack)
 
 
 @app.post("/api/campaigns/{campaign_id}/duplicate")

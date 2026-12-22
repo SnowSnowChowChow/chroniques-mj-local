@@ -331,10 +331,10 @@ def seed_default_campaign_director(db: Database, camp_id: str = "camp_val_dombre
         db.upsert_threat_clock(camp_id, clk)
 
 
-def seed_default_fantasy_campaign(db: Database) -> dict[str, Any]:
-    """Crée la campagne Fantasy 'Les Cendres de Val-d'Ombre' si aucune campagne n'existe."""
+def seed_default_fantasy_campaign(db: Database, force: bool = False) -> dict[str, Any]:
+    """Crée la campagne Fantasy 'Les Cendres de Val-d'Ombre' si aucune campagne n'existe (ou si `force`)."""
     existing = db.list_campaigns()
-    if existing:
+    if existing and not force:
         seed_default_campaign_director(db)
         return existing[0]
 
