@@ -476,8 +476,8 @@
         break;
       case "gm_assistant":
         state.voiceMuted = false;
-        appendGmAssistantCard(evt);
-        scrollFeedToBottom();
+        if (appendGmAssistantCard(evt) === $("storyFeed").firstElementChild) $("storyFeed").scrollTop = 0;
+        else scrollFeedToBottom();
         break;
       case "voice_pcm_chunk":
         if (!state.voiceMuted) enqueuePcmChunk(evt);
@@ -851,7 +851,9 @@
         }
       };
     }
-    feed.appendChild(card);
+    // Nouvelle partie : le briefing présente l'histoire, il passe donc avant la première scène.
+    if (evt.mode === "auto" && !feed.querySelector(".msg-player")) feed.prepend(card);
+    else feed.appendChild(card);
     if (Array.isArray(evt.suggested_actions) && evt.suggested_actions.length) {
       renderSuggestions(evt.suggested_actions);
     }
@@ -1800,7 +1802,7 @@
       const res = await api(`/api/campaigns/${encodeURIComponent(targetCamp)}/gm-recap?mode=${encodeURIComponent(mode)}`, {
         method: "POST",
       });
-      if (state.campaignId === targetCamp && res?.id && res?.audio_url) {
+      if (state.campaignId === targetCamp && res?.id) {
         const card = $("storyFeed")?.querySelector(`[data-assistant-id="${CSS.escape(res.id)}"]`);
         if (!card) appendGmAssistantCard(res);
       }
@@ -2351,6 +2353,7 @@
       try {
         const snap = await api(`/api/campaigns/${state.campaignId}/restart`, { method: "POST" });
         renderSuggestions([]);
+        state.feedCampaignId = null; // Val-d'Ombre garde le même identifiant : sans cela, l'ancien récit resterait affiché.
         await loadCampaignsAndOpen(snap.campaign.id);
         toast(`🔄 Nouvelle partie : « ${snap.campaign.title} »`);
       } catch (err) {
