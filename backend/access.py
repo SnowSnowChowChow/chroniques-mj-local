@@ -29,7 +29,7 @@ _PLAYER_ROUTES = [
     ("GET", re.compile(r"/api/system/(?:info|qrcode)")),
     ("GET", re.compile(r"/api/campaigns")),
     ("GET", re.compile(_CAMPAIGN)),
-    ("POST", re.compile(_CAMPAIGN + r"/(?:action|voice-action|roll|players|move|rest|gm-hint|gm-recap)")),
+    ("POST", re.compile(_CAMPAIGN + r"/(?:action|voice-action|roll|players|move|rest|gm-hint|gm-recap|combat/move)")),
     ("POST", re.compile(_CAMPAIGN + r"/voice/stop")),
     ("POST", re.compile(_CAMPAIGN + r"/speak/[^/]+")),
     ("POST", re.compile(r"/api/voices/preview")),

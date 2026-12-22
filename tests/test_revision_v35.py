@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
-from backend import access, main, off_game, scenario_compiler, social_memory
+from backend import access, battle_map, combat_intent, main, off_game, scenario_compiler, social_memory
 from backend.config import settings
 from backend.database import Database
 from backend.default_campaign import seed_default_fantasy_campaign
@@ -209,6 +209,268 @@ class RuleTests(Table):
         hall = next(i for n, i in places.items() if "Salle 1 " in n)
         res = await self.play("J'entre dans la tour.", f'[NARRATEUR] Vous entrez.\n[STATE] {{"move_to_location": "{hall}"}}')
         self.assertEqual(res["state"]["campaign"]["current_location_id"], hall)
+
+
+class HostageTests(Table):
+    """La partie du 22 décembre : Vrik pris en otage par Thorin, puis « décapité » par Lyana, esquivait encore."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        snap = instantiate_scenario_pack(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
+        self.cid = snap["campaign"]["id"]
+        heroes = {p["name"]: p for p in snap["players"]}
+        self.thorin, self.lyana = heroes["Thorin"], heroes["Lyana"]
+        self.vrik = next(n for n in snap["npcs"] if n["name"].startswith("Vrik"))
+        self.db.update_npc(self.vrik["id"], {"location_id": snap["campaign"]["current_location_id"]})
+        self.db.add_message(self.cid, {"role": "npc", "speaker_id": self.vrik["id"], "speaker_name": self.vrik["name"], "text": "Alors ?"})
+        self.vrik["role"] = "Chaman gobelin de la tribu Ricalu"
+        self.thief = {"id": "enemy_1", "name": "Voleur Ricalu en Cape Bleue", "role": ""}
+
+    async def says(self, hero, text: str, answer: str = "[NARRATEUR] La scène continue."):
+        self.hero = hero
+        return await self.play(text, answer)
+
+    def dice(self, value: int) -> None:
+        self.engine.rng = type("De", (random.Random,), {"randint": lambda _, a, b: min(b, value)})()
+
+    def alive(self) -> bool:
+        return bool(self.db.get_npc(self.vrik["id"])["is_alive"])
+
+    def fight(self) -> None:
+        self.engine.start_combat(self.cid, [{"name": self.vrik["name"]}, {"name": self.thief["name"], "hp_max": 9}],
+                                 first=self.lyana["id"])
+        self.engine.let_act(self.cid, self.lyana["id"])
+        combat = self.db.get_campaign(self.cid)["combat"]
+        combat["combatants"].sort(key=lambda c: (c["kind"] != "player", c["name"] != "Lyana"))
+        self.db.update_campaign(self.cid, {"combat": combat})
+
+    def test_what_the_player_means(self) -> None:
+        foes, vrik = [self.thief, self.vrik], self.vrik["id"]
+        for text, held, wanted in (
+            ("Je charge aussi et je tente d'attraper le goblin et de le prendre en otage.", set(), ("seize", vrik)),
+            ("Je n'ai rien à foutre de ce que t'as à dire, je le décapite.", {vrik}, ("execute", vrik)),
+            ("Je n'ai rien à foutre de ce que t'as à dire, je le décapite.", set(), ("attack", vrik)),
+            ("Je me jette sur le Chaman et je le décapite et je lève la tête pour intimider les autres goblins.", set(), ("attack", vrik)),
+            ("Je mets une flèche dans mon arc et je tente de tirer directement dans la tête du goblin.", set(), ("attack", vrik)),
+            ("Je lui tranche la gorge.", {vrik}, ("execute", vrik)),
+            ("J'attaque le voleur.", {vrik}, ("attack", "enemy_1")),
+            ("Je relâche Vrik.", {vrik}, ("release", vrik)),
+            ("Je menace de le décapiter.", {vrik}, ("", "")),
+            ("Je ne le tue pas.", {vrik}, ("", "")),
+            ("Je le décapite ?", {vrik}, ("", "")),
+            ("J'attrape la corde et je saisis ma torche.", set(), ("", "")),
+            ("Je frappe à la porte.", set(), ("", "")),
+            ("Je tire sur la corde.", set(), ("", "")),
+            ("Je prends la parole pour lui répondre.", set(), ("", "")),
+        ):
+            action, target = combat_intent.read(text, foes, vrik, held)
+            self.assertEqual((action, (target or {}).get("id", "")), wanted, text)
+
+    async def test_hostage_then_execution(self) -> None:
+        self.fight()
+        self.dice(16)
+        await self.says(self.thorin, "Je charge aussi et je tente d'attraper le goblin et de le prendre en otage.")
+        self.assertEqual(self.engine.captives(self.cid)[self.vrik["id"]]["by_name"], "Thorin")
+        result = await self.says(self.lyana, "Je n'ai rien à foutre de ce que t'as à dire, je le décapite.")
+        self.assertFalse(self.alive())
+        self.assertFalse(any("Lyana →" in r["label"] for r in result["rolls"]))
+        self.assertEqual(self.engine.captives(self.cid), {})
+        self.assertTrue(self.db.get_campaign(self.cid)["combat"]["active"])  # le voleur se bat encore
+
+    async def test_failed_grab_leaves_him_free(self) -> None:
+        self.fight()
+        self.dice(2)
+        await self.says(self.thorin, "J'attrape Vrik et je le prends en otage.")
+        self.assertEqual(self.engine.captives(self.cid), {})
+        self.assertEqual(self.engine.current_fighter(self.cid)["name"], "Lyana")
+
+    async def test_captive_does_not_act_and_is_freed_with_his_holder(self) -> None:
+        self.fight()
+        self.dice(16)
+        self.engine.seize(self.cid, self.thorin, self.db.get_npc(self.vrik["id"]))
+        self.engine.execute_player_combat_action(self.cid, self.lyana["id"], "defend")
+        _, notes = self.engine.execute_player_combat_action(self.cid, self.thorin["id"], "defend")
+        self.assertTrue(any("Vrik" in n and "ne peut pas agir" in n for n in notes))
+        self.assertFalse(any("Vrik" in n and "attaque" in n for n in notes))
+        for p in (self.thorin, self.lyana):
+            self.db.update_player(p["id"], {"hp": 1})
+        for hero in (self.lyana, self.thorin):
+            self.engine.execute_player_combat_action(self.cid, hero["id"], "defend")
+        self.engine.free_captives(self.cid, holder_id=self.thorin["id"])
+        self.assertEqual(self.engine.captives(self.cid), {})
+
+    async def test_outside_combat_and_on_the_road(self) -> None:
+        self.dice(16)
+        await self.says(self.thorin, "Je prends Vrik en otage.")
+        self.assertIn(self.vrik["id"], self.engine.captives(self.cid))
+        prompts = []
+
+        async def stream(**kwargs):
+            prompts.append(kwargs["user_prompt"])
+            yield "[NARRATEUR] Il grogne."
+
+        with patch.object(llama_service, "stream_chat", stream):
+            await self.gm.handle_player_turn(self.cid, self.lyana["id"], "Lyana", "J'observe le ciel.")
+        self.assertIn("OTAGES : Vrik", prompts[0])
+        here = self.db.get_npc(self.vrik["id"])["location_id"]
+        place = next(l["id"] for l in self.db.list_locations(self.cid) if l["id"] != here)
+        self.engine.bring_captives(self.cid, place)
+        self.db.update_campaign(self.cid, {"current_location_id": place})
+        self.assertIn(self.vrik["id"], self.engine.captives(self.cid))
+        await self.says(self.lyana, "Je l'égorge.")
+        self.assertFalse(self.alive())
+
+    async def test_the_opening_blow_counts(self) -> None:
+        self.dice(15)
+        for plan in ("[ROLL: stat=DEX skill=Tir dc=14 reason=Flèche en tête]",
+                     f"[COMBAT_START: reason=Duel | enemies={self.vrik['name']}:14:12:3:1d6]"):
+            self.db.update_npc(self.vrik["id"], {"hp": 14})
+            self.db.update_campaign(self.cid, {"combat": {"active": False}})
+            result = await self.says(self.lyana, "Je tire une flèche dans la tête du chaman.", plan)
+            self.assertLess(self.db.get_npc(self.vrik["id"])["hp"], 14)
+            self.assertTrue(any("Arc court" in r["label"] for r in result["rolls"]))
+
+    async def test_crossing_the_field_is_dangerous(self) -> None:
+        self.fight()
+        self.dice(15)
+        result = await self.says(self.lyana, "Je traverse tout le terrain.")
+        self.assertTrue(any("se déplace" in f for f in result["facts"]))
+        self.assertEqual(self.engine.current_fighter(self.cid)["name"], "Thorin")
+
+    async def test_any_attempt_takes_the_turn(self) -> None:
+        self.fight()
+        for hero in (self.lyana, self.thorin):
+            result = await self.says(hero, "Je tente de renverser la marmite.", "[ROLL: stat=FOR skill=Athlétisme dc=12 reason=Marmite]")
+        self.assertTrue(any("Attaque ennemie" in r["label"] for r in result["rolls"]))
+        before = self.db.get_campaign(self.cid)["combat"]
+        await self.says(self.lyana, "J'observe le chaman.")
+        self.assertEqual(before["turn_index"], self.db.get_campaign(self.cid)["combat"]["turn_index"])
+
+    def test_reading_moves(self) -> None:
+        for text, wanted in (("Je traverse tout le terrain.", "cross"), ("Je cours jusqu'à la tour.", "cross"), ("J'avance.", "move"), ("Je m'approche du mur.", "move"),
+                             ("Je m'enfuis.", "flee"), ("Je ne fuis pas.", ""), ("Je marche vers la tour.", "move"),
+                             ("Est-ce que je peux traverser ?", ""), ("Je lui parle calmement.", "")):
+            self.assertEqual(combat_intent.moves(text), wanted, text)
+
+    async def test_newcomers_really_join(self) -> None:
+        self.fight()
+        state = '\n[STATE] {"enemies_join": ["Gobelin à la massette", "Dragon"]}'
+        for _ in range(2):
+            await self.says(self.lyana, "J'observe.", "[NARRATEUR] Un gobelin à la massette sort de l'ombre." + state)
+        names = [c["name"] for c in self.db.get_campaign(self.cid)["combat"]["combatants"]]
+        self.assertEqual(names.count("Gobelin à la massette"), 1)
+        self.assertNotIn("Dragon", names)
+
+    async def test_combat_sheet_is_never_spoken(self) -> None:
+        result = await self.says(self.lyana, "J'observe.", f"[PNJ:{self.vrik['name']}|froid] Reculez !\n"
+                                 "Voleur (blessé) : 6 PV/9 Gobelin : trébiche, pas de dégâts")
+        self.assertEqual([m["text"] for m in result["messages"]], ["Reculez !"])
+
+
+class BattleMapTests(Table):
+    """La grille : distances, trajets, portées et ennemis qui avancent."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.engine.start_combat(self.cid, [{"name": "Brute", "hp_max": 60, "ac": 5, "damage_dice": "1d2"}], first=self.hero["id"])
+        self.place(self.hero, 2, 4)
+        self.place(self.friend, 2, 6)
+        self.foe = next(c for c in self.combat()["combatants"] if c["kind"] == "enemy")
+        self.place(self.foe, 8, 4)
+        combat = self.combat()
+        combat["map"]["blocked"] = []
+        self.db.update_campaign(self.cid, {"combat": combat})
+
+    def combat(self):
+        return self.db.get_campaign(self.cid)["combat"]
+
+    def place(self, who, x: int, y: int) -> None:
+        combat = self.combat()
+        next(c for c in combat["combatants"] if c["id"] == who["id"]).update(x=x, y=y)
+        self.db.update_campaign(self.cid, {"combat": combat})
+
+    def at(self, who):
+        return battle_map.pos(next(c for c in self.combat()["combatants"] if c["id"] == who["id"]))
+
+    def test_every_new_map_is_fair(self) -> None:
+        for _ in range(60):
+            combat = {"combatants": [{"id": f"h{i}", "kind": "player", "hp": 9} for i in range(4)]
+                      + [{"id": f"e{i}", "kind": "enemy", "hp": 9} for i in range(4)]}
+            battle_map.ensure(combat, "Une forêt sombre")
+            cells = [battle_map.pos(c) for c in combat["combatants"]] + [tuple(b) for b in combat["map"]["blocked"]]
+            self.assertEqual(len(cells), len(set(cells)))
+            for hero in combat["combatants"][:4]:
+                self.assertTrue(any(len(battle_map.approach(combat, hero, foe, 1)) <= battle_map.SPEED for foe in combat["combatants"][4:]))
+        self.assertEqual(combat["map"]["theme"], "foret")
+
+    def test_moving_is_limited_and_keeps_the_turn(self) -> None:
+        self.engine.move_fighter(self.cid, self.hero["id"], 5, 4)
+        self.assertEqual(self.at(self.hero), (5, 4))
+        self.assertEqual(self.engine.current_fighter(self.cid)["id"], self.hero["id"])
+        self.assertEqual(self.engine.get_snapshot(self.cid)["combat"]["map"]["steps_left"], 3)
+        for x, y in ((0, 0), (8, 4), (99, 1), (2, 6)):
+            with self.assertRaises(ValueError):
+                self.engine.move_fighter(self.cid, self.hero["id"], x, y)
+        with self.assertRaises(ValueError):
+            self.engine.move_fighter(self.cid, self.friend["id"], 3, 6)
+        self.engine.execute_player_combat_action(self.cid, self.hero["id"], "defend")
+        self.assertEqual(self.engine.get_snapshot(self.cid)["combat"]["map"]["steps_left"], 6)
+
+    def test_melee_walks_to_the_target(self) -> None:
+        self.engine.execute_player_combat_action(self.cid, self.hero["id"], "attack", self.foe["id"])
+        self.assertEqual(battle_map.distance(self.at(self.hero), (8, 4)), 1)
+
+    def test_too_far_means_no_attack(self) -> None:
+        self.place(self.hero, 0, 0)
+        self.place(self.foe, 11, 8)
+        rolls, notes = self.engine.execute_player_combat_action(self.cid, self.hero["id"], "attack", self.foe["id"])
+        self.assertFalse([r for r in rolls if r["label"].startswith("Attaque (")])
+        self.assertTrue(any("trop loin" in n for n in notes))
+
+    def test_a_bow_shoots_from_afar_and_rocks_protect(self) -> None:
+        self.db.update_player(self.hero["id"], {"inventory": [{"name": "Arc court", "kind": "weapon", "damage": "1d6", "stat": "DEX", "equipped": True}]})
+        combat = self.combat()
+        combat["map"]["blocked"] = [[5, 4]]
+        self.db.update_campaign(self.cid, {"combat": combat})
+        rolls, _ = self.engine.execute_player_combat_action(self.cid, self.hero["id"], "attack", self.foe["id"])
+        self.assertEqual(self.at(self.hero), (2, 4))
+        self.assertEqual(rolls[0]["dc"], self.foe["ac"] + 2)
+
+    def test_leaving_contact_costs_a_blow(self) -> None:
+        self.place(self.hero, 7, 4)
+        rolls, notes = self.engine.move_fighter(self.cid, self.hero["id"], 3, 4)
+        self.assertEqual(sum("Attaque ennemie" in r["label"] for r in rolls), 1)
+        self.place(self.foe, 11, 0)
+        rolls, _ = self.engine.move_fighter(self.cid, self.hero["id"], 2, 4)
+        self.assertEqual(rolls, [])
+
+    def test_enemies_come_closer_before_they_strike(self) -> None:
+        self.place(self.foe, 11, 4)
+        self.place(self.hero, 0, 4)
+        self.place(self.friend, 0, 6)
+        self.engine.execute_player_combat_action(self.cid, self.hero["id"], "defend")
+        rolls, _ = self.engine.execute_player_combat_action(self.cid, self.friend["id"], "defend")
+        self.assertEqual(rolls, [])
+        self.assertEqual(self.at(self.foe)[0], 5)
+
+    async def test_spoken_moves(self) -> None:
+        self.place(self.hero, 5, 4)
+        await self.play("Je recule.", "[NARRATEUR] Vous reculez.")
+        self.assertLess(self.at(self.hero)[0], 5)
+        fighters = self.combat()["combatants"]
+        for text, goal in (("Je m'approche de la brute.", self.foe["id"]), ("Je traverse tout le terrain.", "far"),
+                           ("J'avance.", "closer"), ("Je cours jusqu'à la gauche.", "left"), ("J'observe.", "")):
+            self.assertEqual(combat_intent.destination(text, fighters, self.hero["id"]), goal, text)
+
+    def test_old_fights_get_a_map(self) -> None:
+        combat = self.combat()
+        combat.pop("map")
+        for c in combat["combatants"]:
+            c.pop("x"), c.pop("y")
+        self.db.update_campaign(self.cid, {"combat": combat})
+        first = self.engine.get_snapshot(self.cid)["combat"]
+        self.assertTrue(first["map"]["reach"])
+        self.assertEqual(first["map"]["blocked"], self.engine.get_snapshot(self.cid)["combat"]["map"]["blocked"])
 
 
 class StoryTests(Table):

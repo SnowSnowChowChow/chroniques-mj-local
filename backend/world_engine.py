@@ -11,6 +11,7 @@ import random
 import re
 from typing import Any
 
+from . import battle_map
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -129,6 +130,18 @@ class WorldEngine:
         present_npcs = [
             n for n in npcs if current_loc and n["location_id"] == current_loc["id"] and n["is_alive"]
         ]
+
+        combat = camp.get("combat") or {}
+        if combat.get("active") and combat.get("combatants"):
+            if self._ensure_map(camp, combat):
+                self.db.update_campaign(campaign_id, {"combat": combat})
+            camp["combat"] = combat = copy.deepcopy(combat)
+            fighter = self.current_fighter(campaign_id)
+            me = next((c for c in combat["combatants"] if fighter and c["id"] == fighter["id"]), None)
+            left = self._steps_left(combat, me) if me else 0
+            combat["map"]["steps_left"] = left
+            combat["map"]["reach"] = [list(cell) for cell, path in battle_map.explore(combat, me, left).items()
+                                      if path] if me else []
 
         return {
             "campaign": camp,
@@ -324,7 +337,9 @@ class WorldEngine:
         campaign_id: str,
         enemies: list[dict[str, Any]],
         reason: str = "Combat engagé",
+        first: str = "",
     ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
+        """`first` : le héros qui ouvre les hostilités. Il agit avant tout le monde, son coup n'est pas perdu."""
         camp = self.db.get_campaign(campaign_id)
         if not camp:
             raise ValueError("Campagne introuvable")
@@ -333,6 +348,7 @@ class WorldEngine:
 
         known = self.db.list_npcs(campaign_id)
         valid = []
+        captives = self.captives(campaign_id)
         for enemy in enemies or []:
             if not isinstance(enemy, dict):
                 continue
@@ -347,7 +363,8 @@ class WorldEngine:
                         npc = matches[0]
             if npc:
                 if (not npc["is_alive"] or npc["hp"] <= 0 or npc["location_id"] != loc_id
-                        or any(e.get("npc_id") == npc["id"] for e in valid)):
+                        or any(e.get("npc_id") == npc["id"] for e in valid)
+                        or npc["id"] in captives):
                     continue
                 enemy = {**enemy, "name": npc["name"], "npc_id": npc["id"], "voice_speaker": npc["voice_speaker"],
                          "hp_max": npc["hp_max"], "hp": npc["hp"]}
@@ -425,7 +442,7 @@ class WorldEngine:
             )
             notes.append(f"- {ename} (PV {hp_max}, CA {ac}) : initiative {init_roll.total}")
 
-        combatants.sort(key=lambda c: c["initiative"], reverse=True)
+        combatants.sort(key=lambda c: (c["id"] == first, c["initiative"]), reverse=True)
         combat_state = {
             "active": True,
             "round": 1,
@@ -434,6 +451,7 @@ class WorldEngine:
             "combatants": combatants,
             "log": list(notes),
         }
+        self._ensure_map(camp, combat_state)
         self.db.update_campaign(campaign_id, {"combat": combat_state})
 
         # Si les premiers dans l'ordre d'initiative sont des ennemis, on les résout tout de suite jusqu'au premier PJ
@@ -442,6 +460,103 @@ class WorldEngine:
         notes.extend(enemy_notes)
         camp_fresh = self.db.get_campaign(campaign_id)
         return (camp_fresh["combat"] if camp_fresh else combat_state), rolls, notes
+
+    # ---------- Grille de combat ----------
+    def _ensure_map(self, camp: dict[str, Any], combat: dict[str, Any]) -> bool:
+        loc = self.db.get_location(camp.get("current_location_id", "")) or {}
+        return battle_map.ensure(combat, f"{loc.get('name', '')} {loc.get('description', '')}")
+
+    @staticmethod
+    def _steps_left(combat: dict[str, Any], me: dict[str, Any]) -> int:
+        moved = combat.get("moved") or {}
+        return battle_map.SPEED - (int(moved.get("steps", 0)) if moved.get("id") == me["id"] else 0)
+
+    def _walk(self, campaign_id: str, combat: dict[str, Any], me: dict[str, Any], path: list[tuple[int, int]],
+              why: str = "") -> tuple[list[dict[str, Any]], list[str]]:
+        """Déplace un héros case par case. Quitter le contact d'un ennemi libre lui offre un coup."""
+        if not path:
+            return [], []
+        rolls: list[dict[str, Any]] = []
+        notes: list[str] = []
+        held = self.captives(campaign_id)
+        foes = [c for c in battle_map.standing(combat) if c["kind"] == "enemy" and c["id"] not in held]
+        done = len(path)
+        for step, foe in battle_map.left_behind(path, battle_map.pos(me), foes):
+            notes.append(f"⚠️ {me['name']} quitte le contact de {foe['name']}, qui frappe au passage.")
+            a_rolls, a_notes = self._enemy_attack(campaign_id, foe, me)
+            rolls.extend(a_rolls)
+            notes.extend(a_notes)
+            if me["hp"] <= 0:
+                done = step
+                break
+        trail = [battle_map.pos(me), *path[:done]]
+        me["x"], me["y"] = trail[-1]
+        steps = battle_map.SPEED - self._steps_left(combat, me) + done
+        combat["moved"] = {"id": me["id"], "steps": steps}
+        if done:
+            notes.insert(0, f"👣 {me['name']} se déplace de {battle_map.meters(done)}{why}.")
+        for c in combat["combatants"]:
+            if held.get(c["id"], {}).get("by") == me["id"] and me["hp"] > 0 and len(trail) > 1:
+                c["x"], c["y"] = battle_map.free_near(combat, trail[-2], c) or battle_map.pos(c)
+        return rolls, notes
+
+    def _close_in(self, campaign_id: str, combat: dict[str, Any], me: dict[str, Any], target: dict[str, Any],
+                  reach: int) -> tuple[bool, list[dict[str, Any]], list[str]]:
+        """Avance le héros jusqu'à portée. Faux s'il est encore trop loin, ou tombé en chemin."""
+        path = battle_map.approach(combat, me, target, reach)
+        steps = battle_map.toward(combat, me, path or [], self._steps_left(combat, me))
+        rolls, notes = self._walk(campaign_id, combat, me, steps, f" vers {target['name']}")
+        if me["hp"] <= 0:
+            return False, rolls, notes
+        gap = battle_map.distance(battle_map.pos(me), battle_map.pos(target))
+        if gap > reach:
+            notes.append(f"📏 {target['name']} est encore à {battle_map.meters(gap)} de {me['name']} : trop loin pour l'atteindre ce tour-ci.")
+        return gap <= reach, rolls, notes
+
+    def _path_for(self, combat: dict[str, Any], me: dict[str, Any], goal: str) -> list[tuple[int, int]]:
+        """Traduit une intention parlée (« je recule », « je traverse ») en trajet sur la grille."""
+        paths = battle_map.explore(combat, me, self._steps_left(combat, me))
+        foes = [battle_map.pos(c) for c in battle_map.standing(combat) if c["kind"] == "enemy"]
+        x, y = battle_map.pos(me)
+        ahead = 1 if x < battle_map.WIDTH / 2 else -1
+        scores = {
+            "far": lambda c: ahead * c[0],
+            "away": lambda c: min((battle_map.distance(c, f) for f in foes), default=0),
+            "right": lambda c: c[0], "left": lambda c: -c[0], "down": lambda c: c[1], "up": lambda c: -c[1],
+        }
+        if goal == "closer":
+            near = min((c for c in battle_map.standing(combat) if c["kind"] == "enemy"), default=None,
+                       key=lambda c: battle_map.distance((x, y), battle_map.pos(c)))
+            goal = near["id"] if near else ""
+        if goal in scores:
+            return paths[max(paths, key=lambda c: (scores[goal](c), -len(paths[c])))]
+        target = next((c for c in battle_map.standing(combat) if c["id"] == goal and c["id"] != me["id"]), None)
+        path = battle_map.approach(combat, me, target, 1) if target else None
+        return battle_map.toward(combat, me, path or [], self._steps_left(combat, me))
+
+    def move_fighter(self, campaign_id: str, player_id: str, x: int, y: int) -> tuple[list[dict[str, Any]], list[str]]:
+        """Clic sur la carte : le héros bouge sans finir son tour. ValueError si le déplacement est interdit."""
+        self.let_act(campaign_id, player_id)
+        fighter = self.current_fighter(campaign_id)
+        if not fighter:
+            raise ValueError("Aucun héros ne peut se déplacer maintenant.")
+        if fighter["id"] != player_id:
+            raise ValueError(f"C'est à {fighter['name']} de jouer.")
+        camp = self.db.get_campaign(campaign_id) or {}
+        combat = copy.deepcopy(camp["combat"])
+        self._ensure_map(camp, combat)
+        me = next(c for c in combat["combatants"] if c["id"] == player_id)
+        me["hp"] = int(fighter["hp"])
+        path = battle_map.explore(combat, me, self._steps_left(combat, me)).get((x, y))
+        if not path:
+            raise ValueError("Cette case est occupée ou trop loin pour ce tour.")
+        rolls, notes = self._walk(campaign_id, combat, me, path)
+        combat["log"] = (combat.get("log") or [])[-20:] + notes
+        if me["hp"] > 0:
+            self.db.update_campaign(campaign_id, {"combat": combat})
+            return rolls, notes
+        e_rolls, e_notes = self._end_turn(campaign_id, combat, [])
+        return rolls + e_rolls, notes + e_notes
 
     def _find_weapon(self, player: dict[str, Any], preferred_name: str = "") -> dict[str, Any]:
         inv = player.get("inventory") or []
@@ -510,6 +625,74 @@ class WorldEngine:
                 notes.append(f"🛏️ {p['name']} récupère {gained} PV ({new_hp}/{hp_max}).")
         return notes or ["🛏️ Le groupe se repose. Personne n'était blessé."]
 
+    # ---------- Otages ----------
+    def captives(self, campaign_id: str) -> dict[str, dict[str, Any]]:
+        """Adversaires maîtrisés ici : {id: {name, by, by_name}}. Ils ne peuvent ni agir ni esquiver."""
+        camp = self.db.get_campaign(campaign_id) or {}
+        out = {}
+        for cid, info in ((camp.get("director_meta") or {}).get("captives") or {}).items():
+            npc = self.db.get_npc(cid)
+            if not npc or (npc["is_alive"] and npc["location_id"] == camp.get("current_location_id")):
+                out[cid] = info
+        return out
+
+    def _save_captives(self, campaign_id: str, captives: dict[str, dict[str, Any]]) -> None:
+        meta = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("director_meta") or {})
+        meta["captives"] = captives
+        self.db.update_campaign(campaign_id, {"director_meta": meta})
+
+    def free_captives(self, campaign_id: str, *, target_id: str = "", holder_id: str = "") -> list[str]:
+        captives = self.captives(campaign_id)
+        freed = [c for c, info in captives.items() if c == target_id or (holder_id and info["by"] == holder_id)]
+        if not freed:
+            return []
+        self._save_captives(campaign_id, {c: i for c, i in captives.items() if c not in freed})
+        return [f"🔓 {captives[c]['name']} n'est plus maîtrisé." for c in freed]
+
+    def bring_captives(self, campaign_id: str, location_id: str) -> None:
+        """Le groupe emmène ses otages. À appeler juste avant de changer de lieu."""
+        for cid in self.captives(campaign_id):
+            if self.db.get_npc(cid):
+                self.db.update_npc(cid, {"location_id": location_id})
+
+    def seize(self, campaign_id: str, player: dict[str, Any], target: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+        """Maîtriser quelqu'un : plus il lui reste de PV, plus c'est difficile."""
+        captives = self.captives(campaign_id)
+        if target["id"] in captives:
+            return [], [f"🔗 {target['name']} est déjà maîtrisé par {captives[target['id']]['by_name']}."]
+        roll, summary = self.execute_skill_check(
+            campaign_id, player["id"], stat="FOR", skill="Athlétisme",
+            dc=10 + min(10, int(target["hp"]) // 4), reason=f"Maîtriser {target['name']}")
+        if not roll["success"]:
+            return [roll], [summary, f"💨 {target['name']} se dégage et reste libre."]
+        captives[target["id"]] = {"name": target["name"], "by": player["id"], "by_name": player["name"]}
+        self._save_captives(campaign_id, captives)
+        return [roll], [summary, f"🔗 {player['name']} maîtrise {target['name']} et le tient en otage."]
+
+    def execute_captive(self, campaign_id: str, player: dict[str, Any], target: dict[str, Any]) -> list[str]:
+        """Un otage ne peut pas esquiver : sa mise à mort réussit sans jet."""
+        self.free_captives(campaign_id, target_id=target["id"])
+        npc = self.db.get_npc(target["id"])
+        if npc and npc["campaign_id"] == campaign_id:
+            self.db.update_npc(npc["id"], {"hp": 0, "is_alive": False})
+        return [f"☠️ {player['name']} exécute {target['name']}, maîtrisé et sans défense — VAINCU !"]
+
+    def let_act(self, campaign_id: str, player_id: str) -> None:
+        """Entre héros qui se suivent, l'ordre est libre : celui qui parle passe devant."""
+        combat = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("combat") or {})
+        fighter = self.current_fighter(campaign_id)
+        # Un héros qui a commencé à marcher finit son tour avant de laisser la main.
+        if not combat.get("active") or not fighter or (combat.get("moved") or {}).get("id") == fighter["id"]:
+            return
+        order, idx = combat["combatants"], int(combat["turn_index"])
+        for pos in range(idx, len(order)):
+            if order[pos]["kind"] != "player":
+                return
+            if order[pos]["id"] == player_id:
+                order.insert(idx, order.pop(pos))
+                self.db.update_campaign(campaign_id, {"combat": combat})
+                return
+
     def _find_combat_target(self, combat: dict[str, Any], target_hint: str | None) -> dict[str, Any] | None:
         living_enemies = [c for c in combat.get("combatants", []) if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
         if not living_enemies:
@@ -529,7 +712,9 @@ class WorldEngine:
         target_hint: str | None = None,
         weapon_or_item: str = "",
         mode: str = "normal",
+        goal: str = "",
     ) -> tuple[list[dict[str, Any]], list[str]]:
+        """`goal` : où aller avec l'action « act » (identifiant d'un combattant, « far », « away », « left »…)."""
         camp = self.db.get_campaign(campaign_id)
         if not camp:
             return [], []
@@ -550,6 +735,10 @@ class WorldEngine:
 
         rolls: list[dict[str, Any]] = []
         notes: list[str] = []
+
+        self._ensure_map(camp, combat)
+        me = next((c for c in combat["combatants"] if c["id"] == player["id"]), None) or {
+            "id": player["id"], "kind": "player", "name": player["name"], "hp": 0, "x": 0, "y": 0}
 
         # Retirer le bonus défense du tour précédent de ce joueur
         for c in combat["combatants"]:
@@ -580,23 +769,58 @@ class WorldEngine:
                 self.db.update_campaign(campaign_id, {"combat": combat})
                 notes.extend(self.revive_downed(campaign_id))
                 return rolls, notes
+        elif action == "act":
+            # Courir, manœuvrer, tenter autre chose : le tour est pris, les ennemis jouent.
+            w_rolls, w_notes = self._walk(campaign_id, combat, me, self._path_for(combat, me, goal) if goal else [])
+            rolls.extend(w_rolls)
+            notes.extend(w_notes)
+        elif action in ("seize", "execute"):
+            target = self._find_combat_target(combat, target_hint)
+            near = False
+            if target:
+                near, w_rolls, w_notes = self._close_in(campaign_id, combat, me, target, 1)
+                rolls.extend(w_rolls)
+                notes.extend(w_notes)
+            if not target:
+                notes.append("Plus aucun adversaire debout.")
+            elif not near:
+                pass
+            elif action == "seize":
+                s_rolls, s_notes = self.seize(campaign_id, player, target)
+                rolls.extend(s_rolls)
+                notes.extend(s_notes)
+            elif target["id"] in self.captives(campaign_id):
+                notes.extend(self.execute_captive(campaign_id, player, target))
+                target["hp"], target["alive"] = 0, False
         else:
             # Attaque déterministe
             target = self._find_combat_target(combat, target_hint)
+            weapon = self._find_weapon(player, weapon_or_item)
+            reach = battle_map.weapon_range(weapon)
+            near = False
+            if target:
+                near, w_rolls, w_notes = self._close_in(campaign_id, combat, me, target, reach)
+                rolls.extend(w_rolls)
+                notes.extend(w_notes)
             if not target:
                 notes.append("Plus aucun adversaire debout.")
-            else:
-                weapon = self._find_weapon(player, weapon_or_item)
+            elif near:
                 w_stat = (weapon.get("stat") or "FOR").upper()
                 stat_score = int((player.get("stats") or {}).get(w_stat, 12))
                 atk_mod = stat_modifier(stat_score) + proficiency_bonus(int(player.get("level", 1)))
                 mode_safe = mode if mode in ("normal", "advantage", "disadvantage") else "normal"
+                if mode_safe == "normal" and target["id"] in self.captives(campaign_id):
+                    mode_safe = "advantage"
+                target_ac = int(target["ac"])
+                if reach > 1 and battle_map.covered(combat, battle_map.pos(me), battle_map.pos(target)):
+                    target_ac += 2
+                    notes.append(f"🪨 {target['name']} est en partie à couvert (+2 CA).")
 
                 atk_roll = roll_expression(
                     f"1d20{'+' if atk_mod >= 0 else ''}{atk_mod}",
                     mode=mode_safe,  # type: ignore[arg-type]
                     label=f"Attaque ({weapon['name']}) — {player['name']} → {target['name']}",
-                    dc=int(target["ac"]),
+                    dc=target_ac,
                     rng=self.rng,
                 )
                 rolls.append(atk_roll.to_dict())
@@ -627,6 +851,7 @@ class WorldEngine:
                     target["hp"] = max(0, old_hp - total_dmg)
                     if target["hp"] == 0:
                         target["alive"] = False
+                        self.free_captives(campaign_id, target_id=target["id"])
                     npc = self.db.get_npc(target["id"])
                     if npc and npc["campaign_id"] == campaign_id:
                         self.db.update_npc(target["id"], {"hp": target["hp"], "is_alive": target["hp"] > 0})
@@ -635,21 +860,25 @@ class WorldEngine:
                     state_tag = " — VAINCU !" if target["hp"] == 0 else f" ({target['hp']}/{target['hp_max']} PV restants)"
                     notes.append(
                         f"⚔️ {crit_tag}{player['name']} touche {target['name']} avec {weapon['name']} "
-                        f"(jet {atk_roll.total} vs CA {target['ac']}) et inflige {total_dmg} dégâts{state_tag}."
+                        f"(jet {atk_roll.total} vs CA {target_ac}) et inflige {total_dmg} dégâts{state_tag}."
                     )
                 else:
                     notes.append(
                         f"🛡️ {player['name']} attaque {target['name']} avec {weapon['name']} "
-                        f"(jet {atk_roll.total} vs CA {target['ac']}) mais le coup est paré ou esquivé."
+                        f"(jet {atk_roll.total} vs CA {target_ac}) mais le coup est paré ou esquivé."
                     )
 
-        # Vérifier fin de combat (tous ennemis vaincus)
+        e_rolls, notes = self._end_turn(campaign_id, combat, notes)
+        return rolls + e_rolls, notes
+
+    def _end_turn(self, campaign_id: str, combat: dict[str, Any], notes: list[str]) -> tuple[list[dict[str, Any]], list[str]]:
+        """Fin du tour d'un héros : victoire ou défaite, sinon les ennemis jouent jusqu'au prochain héros."""
         ended, end_notes = self._check_combat_victory_or_defeat(campaign_id, combat)
         notes.extend(end_notes)
         if ended:
             combat["log"] = (combat.get("log") or [])[-20:] + notes
             self.db.update_campaign(campaign_id, {"combat": combat})
-            return rolls, notes
+            return [], notes
 
         # Avancer au tour suivant et exécuter les tours ennemis intermédiaires
         self._advance_turn_index(combat)
@@ -657,14 +886,13 @@ class WorldEngine:
         self.db.update_campaign(campaign_id, {"combat": combat})
 
         e_rolls, e_notes = self._run_leading_enemy_turns(campaign_id)
-        rolls.extend(e_rolls)
-        notes.extend(e_notes)
-        return rolls, notes
+        return e_rolls, notes + e_notes
 
     def _advance_turn_index(self, combat: dict[str, Any]) -> None:
         combatants = combat.get("combatants") or []
         if not combatants:
             return
+        combat.pop("moved", None)
         n = len(combatants)
         idx = int(combat.get("turn_index", 0))
         for _ in range(n):
@@ -675,6 +903,86 @@ class WorldEngine:
             if combatants[idx].get("alive", True) and combatants[idx].get("hp", 0) > 0:
                 combat["turn_index"] = idx
                 return
+
+    def _enemy_attack(self, campaign_id: str, actor: dict[str, Any], target_c: dict[str, Any],
+                      ) -> tuple[list[dict[str, Any]], list[str]]:
+        rolls: list[dict[str, Any]] = []
+        notes: list[str] = []
+        target_player = self.db.get_player(target_c["id"])
+        if not target_player:
+            return [], []
+
+        eff_ac = int(target_player["ac"]) + (2 if target_c.get("defending") else 0)
+        atk_bonus = int(actor.get("attack_bonus", 3))
+        atk_roll = roll_expression(
+            f"1d20+{atk_bonus}",
+            label=f"Attaque ennemie — {actor['name']} → {target_player['name']}",
+            dc=eff_ac,
+            rng=self.rng,
+        )
+        rolls.append(atk_roll.to_dict())
+
+        if atk_roll.success and not atk_roll.is_critical_failure:
+            dmg_roll = roll_expression(
+                actor.get("damage_dice", "1d6+1"),
+                label=f"Dégâts — {actor['name']}",
+                rng=self.rng,
+            )
+            dmg = max(1, dmg_roll.total * (2 if atk_roll.is_critical_success else 1))
+            dmg_dict = dmg_roll.to_dict()
+            dmg_dict["total"] = dmg
+            rolls.append(dmg_dict)
+
+            new_hp = max(0, int(target_player["hp"]) - dmg)
+            conditions = list(target_player.get("conditions") or [])
+            if new_hp == 0 and "Inconscient" not in conditions:
+                conditions.append("Inconscient")
+            self.db.update_player(target_player["id"], {"hp": new_hp, "conditions": conditions})
+            target_c["hp"] = new_hp
+            target_c["alive"] = new_hp > 0
+            freed = self.free_captives(campaign_id, holder_id=target_player["id"]) if new_hp == 0 else []
+
+            status = " — TOMBE INCONSCIENT !" if new_hp == 0 else f" ({new_hp}/{target_player['hp_max']} PV)"
+            notes.append(
+                f"🩸 {actor['name']} frappe {target_player['name']} "
+                f"(jet {atk_roll.total} vs CA {eff_ac}) et inflige {dmg} dégâts{status}."
+            )
+            notes.extend(freed)
+        else:
+            notes.append(
+                f"💨 {actor['name']} attaque {target_player['name']} "
+                f"(jet {atk_roll.total} vs CA {eff_ac}) mais manque son coup !"
+            )
+        return rolls, notes
+
+    def join_combat(self, campaign_id: str, names: list[Any], narration: str) -> list[str]:
+        """Un adversaire que le MJ vient de faire surgir dans le récit entre réellement dans le combat."""
+        camp = self.db.get_campaign(campaign_id) or {}
+        combat = copy.deepcopy(camp.get("combat") or {})
+        if not combat.get("active") or not isinstance(names, list):
+            return []
+        order, notes = combat["combatants"], []
+        npcs = self.db.list_npcs(campaign_id)
+        limit = sum(c["kind"] == "player" for c in order) + 2
+        for raw in names:
+            name = " ".join(str(raw.get("name") if isinstance(raw, dict) else raw or "").split())[:60]
+            standing = sum(c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0 for c in order)
+            if (len(name) < 4 or standing >= limit or name.casefold() not in (narration or "").casefold()
+                    or any(name.casefold() in c["name"].casefold() or c["name"].casefold() in name.casefold() for c in order)
+                    or any(name.casefold() in n["name"].casefold() for n in npcs)):
+                continue
+            speaker, _, fx = self.pick_voice_for_npc(campaign_id, name)
+            order.append({
+                "id": new_id("enemy"), "kind": "enemy", "name": name[0].upper() + name[1:], "role": "Ennemi",
+                "initiative": 0, "hp": 9, "hp_max": 9, "ac": 12, "attack_bonus": 3, "damage_dice": "1d6+1",
+                "xp_reward": 40, "gold_reward": 10, "loot": [], "voice_speaker": speaker, "voice_fx": fx,
+                "defending": False, "alive": True, "location_id": camp.get("current_location_id", "")})
+            notes.append(f"⚔️ {order[-1]['name']} entre dans le combat (PV 9, CA 12).")
+        if notes:
+            self._ensure_map(camp, combat)
+            combat["log"] = (combat.get("log") or [])[-20:] + notes
+            self.db.update_campaign(campaign_id, {"combat": combat})
+        return notes
 
     def _run_leading_enemy_turns(self, campaign_id: str) -> tuple[list[dict[str, Any]], list[str]]:
         """Exécute automatiquement les tours des ennemis jusqu'au prochain joueur vivant."""
@@ -691,6 +999,7 @@ class WorldEngine:
         if not combatants:
             return [], []
 
+        self._ensure_map(camp, combat)
         safety = len(combatants) + 2
         while combat.get("active") and safety > 0:
             safety -= 1
@@ -701,55 +1010,30 @@ class WorldEngine:
                 continue
             if actor["kind"] == "player":
                 break
+            if actor["id"] in self.captives(campaign_id):
+                notes.append(f"🔗 {actor['name']} est maîtrisé et ne peut pas agir.")
+                self._advance_turn_index(combat)
+                continue
 
             # C'est le tour d'un ennemi : choisir un PJ vivant
             living_players = [c for c in combatants if c["kind"] == "player" and c.get("alive", True) and c["hp"] > 0]
             if not living_players:
                 break
-            target_c = self.rng.choice(living_players)
-            target_player = self.db.get_player(target_c["id"])
-            if not target_player:
-                break
-
-            eff_ac = int(target_player["ac"]) + (2 if target_c.get("defending") else 0)
-            atk_bonus = int(actor.get("attack_bonus", 3))
-            atk_roll = roll_expression(
-                f"1d20+{atk_bonus}",
-                label=f"Attaque ennemie — {actor['name']} → {target_player['name']}",
-                dc=eff_ac,
-                rng=self.rng,
-            )
-            rolls.append(atk_roll.to_dict())
-
-            if atk_roll.success and not atk_roll.is_critical_failure:
-                dmg_roll = roll_expression(
-                    actor.get("damage_dice", "1d6+1"),
-                    label=f"Dégâts — {actor['name']}",
-                    rng=self.rng,
-                )
-                dmg = max(1, dmg_roll.total * (2 if atk_roll.is_critical_success else 1))
-                dmg_dict = dmg_roll.to_dict()
-                dmg_dict["total"] = dmg
-                rolls.append(dmg_dict)
-
-                new_hp = max(0, int(target_player["hp"]) - dmg)
-                conditions = list(target_player.get("conditions") or [])
-                if new_hp == 0 and "Inconscient" not in conditions:
-                    conditions.append("Inconscient")
-                self.db.update_player(target_player["id"], {"hp": new_hp, "conditions": conditions})
-                target_c["hp"] = new_hp
-                target_c["alive"] = new_hp > 0
-
-                status = " — TOMBE INCONSCIENT !" if new_hp == 0 else f" ({new_hp}/{target_player['hp_max']} PV)"
-                notes.append(
-                    f"🩸 {actor['name']} frappe {target_player['name']} "
-                    f"(jet {atk_roll.total} vs CA {eff_ac}) et inflige {dmg} dégâts{status}."
-                )
-            else:
-                notes.append(
-                    f"💨 {actor['name']} attaque {target_player['name']} "
-                    f"(jet {atk_roll.total} vs CA {eff_ac}) mais manque son coup !"
-                )
+            # Il vise le héros le plus vite atteint, avance vers lui, et ne frappe que s'il est à portée.
+            reach = battle_map.foe_range(actor)
+            routes = {c["id"]: battle_map.approach(combat, actor, c, reach) for c in living_players}
+            target_c = min(living_players, key=lambda c: 999 if routes[c["id"]] is None else len(routes[c["id"]]))
+            steps = battle_map.toward(combat, actor, routes[target_c["id"]] or [], battle_map.SPEED)
+            if steps:
+                actor["x"], actor["y"] = steps[-1]
+            gap = battle_map.distance(battle_map.pos(actor), battle_map.pos(target_c))
+            if steps or gap > reach:
+                notes.append(f"👣 {actor['name']} " + (f"avance de {battle_map.meters(len(steps))} vers" if steps else "cherche un passage vers")
+                             + f" {target_c['name']}" + (f" (encore à {battle_map.meters(gap)})." if gap > reach else "."))
+            if gap <= reach:
+                a_rolls, a_notes = self._enemy_attack(campaign_id, actor, target_c)
+                rolls.extend(a_rolls)
+                notes.extend(a_notes)
 
             ended, end_notes = self._check_combat_victory_or_defeat(campaign_id, combat)
             notes.extend(end_notes)
@@ -763,7 +1047,11 @@ class WorldEngine:
 
     def _check_combat_victory_or_defeat(self, campaign_id: str, combat: dict[str, Any]) -> tuple[bool, list[str]]:
         combatants = combat.get("combatants") or []
-        living_enemies = [c for c in combatants if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
+        captives = self.captives(campaign_id)
+        for c in combatants:
+            c["held_by"] = captives.get(c["id"], {}).get("by_name", "")
+        living_enemies = [c for c in combatants if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0
+                          and not c["held_by"]]
         living_players = [c for c in combatants if c["kind"] == "player" and c.get("alive", True) and c["hp"] > 0]
 
         if not living_enemies:
@@ -771,7 +1059,7 @@ class WorldEngine:
             total_xp = sum(int(c.get("xp_reward", 35)) for c in combatants if c["kind"] == "enemy")
             total_gold = sum(int(c.get("gold_reward", 8)) for c in combatants if c["kind"] == "enemy")
             players = self.db.list_players(campaign_id)
-            notes = [f"🏆 VICTOIRE ! Tous les ennemis sont vaincus (+{total_xp} XP et +{total_gold} pièces d'or partagés)."]
+            notes = [f"🏆 VICTOIRE ! Tous les ennemis sont vaincus ou maîtrisés (+{total_xp} XP et +{total_gold} pièces d'or partagés)."]
             if players:
                 xp_each = max(10, total_xp // len(players))
                 gold_each = total_gold // len(players)
@@ -1019,6 +1307,7 @@ class WorldEngine:
                 campaign_id=campaign_id,
                 enemies=start_c.get("enemies", []),
                 reason=start_c.get("reason", "Embuscade !"),
+                first=start_c.get("first", ""),
             )
             rolls.extend(c_rolls)
             facts.extend(c_notes)
@@ -1028,6 +1317,7 @@ class WorldEngine:
         if isinstance(move_to, str) and move_to.strip():
             found = self.find_location(campaign_id, move_to)
             if found and found["id"] != camp.get("current_location_id"):
+                self.bring_captives(campaign_id, found["id"])
                 self.db.update_campaign(campaign_id, {"current_location_id": found["id"]})
                 self.db.upsert_location(campaign_id, {**found, "discovered": True})
                 facts.append(f"🗺️ Le groupe se rend à : {found['name']}.")

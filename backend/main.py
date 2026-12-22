@@ -43,6 +43,7 @@ from .llama_service import llama_service
 from .memory import MemoryManager
 from .npc_dialogue import DialogueError
 from .models import (
+    FighterMove,
     CreateCampaignRequest,
     CreatePlayerRequest,
     ManualRollRequest,
@@ -1013,6 +1014,7 @@ async def move_location(request: Request, campaign_id: str, req: MoveLocationReq
     if not reachable:
         raise HTTPException(status_code=409, detail=why)
     db.push_undo(campaign_id, f"Déplacement vers {loc['name']}")
+    engine.bring_captives(campaign_id, loc["id"])
     db.update_campaign(campaign_id, {"current_location_id": loc["id"]})
     db.upsert_location(campaign_id, {**loc, "discovered": True})
     spire_facts = engine.director.track_numbered_room_move(campaign_id, loc["id"])
@@ -1171,6 +1173,25 @@ async def update_narrator_voice(campaign_id: str, req: UpdateNpcVoiceRequest) ->
     snap = engine.get_snapshot(campaign_id)
     await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
     return {"campaign": camp, "state": snap}
+
+
+@app.post("/api/campaigns/{campaign_id}/combat/move")
+async def move_fighter(request: Request, campaign_id: str, req: FighterMove) -> dict[str, Any]:
+    """Clic sur une case de la carte : le héros bouge, sans finir son tour ni solliciter le modèle."""
+    _need_campaign(campaign_id)
+    if hub.get_turn_lock(campaign_id).locked():
+        raise HTTPException(status_code=409, detail="Attendez la fin du tour.")
+    async with hub.get_turn_lock(campaign_id):
+        db.push_undo(campaign_id, "Déplacement en combat")
+        try:
+            rolls, facts = engine.move_fighter(campaign_id, req.player_id, req.x, req.y)
+        except ValueError as exc:
+            db.pop_undo(campaign_id)
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        snap = engine.get_snapshot(campaign_id)
+    await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": rolls, "facts": facts})
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
+    return {"ok": True}
 
 
 @app.post("/api/campaigns/{campaign_id}/combat/end")

@@ -103,3 +103,9 @@ class TickClockRequest(BaseModel):
 class SetStoryFlagRequest(BaseModel):
     flag_key: str = Field(..., min_length=1, max_length=80)
     label: str = ""
+
+
+class FighterMove(BaseModel):
+    player_id: str
+    x: int
+    y: int

@@ -880,6 +880,7 @@
     const mobileCombatBtn = $("mobileCombatBtn");
 
     if (!combat.active) {
+      state.mapBig = false;
       tabBtn.classList.remove("combat-alert");
       mobileCombatBtn.classList.remove("combat-alert");
       $("combatPanelContent").innerHTML = `
@@ -904,6 +905,7 @@
       .map((p) => `<option value="${p.id}" ${p.id === state.selectedPlayerId ? "selected" : ""}>${escapeHtml(p.name)} (${p.hp}/${p.hp_max} PV)</option>`)
       .join("");
 
+    const marks = window.BattleMap.marks(combatants);
     const rowsHtml = combatants
       .map((c, idx) => {
         const pct = Math.max(0, Math.min(100, Math.round((c.hp / Math.max(1, c.hp_max)) * 100)));
@@ -913,22 +915,28 @@
         return `
           <div class="combatant-row ${isCurrent ? "current-turn" : ""} ${!c.alive || c.hp <= 0 ? "dead" : ""}">
             <div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:4px;">
-              <strong>${isCurrent ? "👉 " : ""}${icon} ${escapeHtml(c.name)}</strong>
+              <strong>${isCurrent ? "👉 " : ""}${combat.map ? `<span class="bm-mark ${c.kind === "player" ? "" : "foe"}">${escapeHtml(marks[c.id])}</span>` : icon} ${escapeHtml(c.name)}</strong>
               <span>Init ${c.initiative} · CA ${c.ac}</span>
             </div>
             <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
             <div class="pj-meta-row">
               <span>❤️ ${c.hp}/${c.hp_max} PV ${c.defending ? "· 🛡️ Défense (+2 CA)" : ""}</span>
-              <span>${c.alive && c.hp > 0 ? "Actif" : "Vaincu"}</span>
+              <span>${!c.alive || c.hp <= 0 ? "Vaincu" : c.held_by ? `🔗 Otage de ${escapeHtml(c.held_by)}` : "Actif"}</span>
             </div>
           </div>
         `;
       })
       .join("");
 
+    if (!livingEnemies.some((e) => e.id === state.combatTarget)) state.combatTarget = livingEnemies[0]?.id || null;
     const enemyOptions = livingEnemies
-      .map((e) => `<option value="${e.id}">${escapeHtml(e.name)} (${e.hp}/${e.hp_max} PV)</option>`)
+      .map((e) => `<option value="${e.id}" ${e.id === state.combatTarget ? "selected" : ""}>${escapeHtml(e.name)} (${e.hp}/${e.hp_max} PV)</option>`)
       .join("");
+    const weapons = (getSelectedPlayer()?.inventory || []).filter((i) => i.kind === "weapon")
+      .sort((a, b) => !!b.equipped - !!a.equipped);
+    const weaponOptions = weapons.map((w) => `<option ${w.name === state.combatWeapon ? "selected" : ""}>${escapeHtml(w.name)}</option>`).join("");
+    const canMove = actor?.kind === "player" && actor.hp > 0 && !waiting;
+    const steps = Number(combat.map?.steps_left || 0);
 
     $("combatPanelContent").innerHTML = `
       <div class="combat-header-box">
@@ -939,10 +947,23 @@
         <div class="muted" style="margin-top:3px;">${escapeHtml(combat.reason || "")}</div>
       </div>
 
+      ${combat.map ? `<div class="battle-map ${state.mapBig ? "big" : ""}" id="battleMap">
+        <div class="battle-map-bar">
+          <span class="muted">${canMove ? `👣 ${escapeHtml(actor.name)} : ${String(steps * 1.5).replace(".", ",")} m à parcourir` : waiting ? `⏳ Tour de ${escapeHtml(actor.name)}` : "Les ennemis jouent"}</span>
+          <button class="btn btn-sm btn-outline" id="btnMapBig">${state.mapBig ? "✖ Réduire" : "🔍 Agrandir"}</button>
+        </div>
+        <div class="battle-map-canvas" id="battleMapCanvas"></div>
+        ${state.mapBig && canMove ? `<div class="battle-map-actions">
+          <button class="btn btn-gold" data-map-act="btnCombatAttack">⚔️ Attaquer ${escapeHtml(livingEnemies.find((e) => e.id === state.combatTarget)?.name || "")}</button>
+          <button class="btn btn-outline" data-map-act="btnCombatDefend">🛡️ Se défendre (fin du tour)</button>
+        </div>` : ""}
+      </div>` : ""}
+
       ${rowsHtml}
 
       <div class="section-mini-title" style="margin-top:12px;">${waiting ? `⏳ C'est à ${escapeHtml(actor.name)} d'agir` : "Actions rapides de combat"}</div>
       <select id="combatTargetSelect" style="width:100%;margin-bottom:6px;">${enemyOptions}</select>
+      ${weapons.length > 1 ? `<select id="combatWeaponSelect" aria-label="Arme" style="width:100%;margin-bottom:6px;">${weaponOptions}</select>` : ""}
       <div class="combat-actions-box">
         <button class="btn btn-gold btn-sm" id="btnCombatAttack" ${lock}>⚔️ Attaquer</button>
         <button class="btn btn-outline btn-sm" id="btnCombatDefend" ${lock}>🛡️ Se défendre</button>
@@ -953,16 +974,51 @@
         <select id="healTargetSelect">${healOptions}</select>
       </label>
       <div class="muted" style="margin-top:8px;font-size:11.5px;">
-        Vous pouvez aussi décrire librement votre coup au micro !
+        Touchez une case bleue pour bouger, puis agissez : l'action termine le tour. Une case vaut 1,5 m.
+        Vous pouvez aussi tout dire au micro (« je recule », « j'attaque Vrik »).
       </div>
     `;
 
+    if (combat.map) {
+      $("btnMapBig").onclick = () => {
+        state.mapBig = !state.mapBig;
+        renderCombatPanel();
+      };
+      document.querySelectorAll("[data-map-act]").forEach((btn) => {
+        btn.onclick = () => {
+          $(btn.dataset.mapAct).click();
+          state.mapBig = false; // Le récit du MJ se lit derrière la carte.
+          renderCombatPanel();
+        };
+      });
+      window.BattleMap.render($("battleMapCanvas"), combat, {
+        canMove,
+        targetId: state.combatTarget,
+        big: state.mapBig,
+        onTarget: (id) => {
+          state.combatTarget = id;
+          renderCombatPanel();
+        },
+        onMove: (x, y) =>
+          api(`/api/campaigns/${state.campaignId}/combat/move`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ player_id: actor.id, x, y }),
+          }).catch((err) => toast(err.message)),
+      });
+    }
+    $("combatTargetSelect").onchange = (ev) => {
+      state.combatTarget = ev.target.value;
+      renderCombatPanel();
+    };
+    if ($("combatWeaponSelect")) $("combatWeaponSelect").onchange = (ev) => (state.combatWeapon = ev.target.value);
     $("endCombatBtn").onclick = () =>
       api(`/api/campaigns/${state.campaignId}/combat/end`, { method: "POST" }).catch((err) => toast(err.message));
     $("btnCombatAttack").onclick = () => {
       const tid = $("combatTargetSelect")?.value;
-      const tname = $("combatTargetSelect")?.selectedOptions?.[0]?.textContent || "l'ennemi";
-      sendTextAction(`J'attaque ${tname} !`, "combat_attack", tid);
+      const tname = livingEnemies.find((e) => e.id === tid)?.name || "l'ennemi";
+      const weapon = $("combatWeaponSelect")?.value || null;
+      sendTextAction(`J'attaque ${tname}${weapon ? ` avec ${weapon}` : ""} !`, "combat_attack", tid, weapon);
     };
     $("btnCombatDefend").onclick = () => sendTextAction("J'adopte une posture défensive !", "combat_defend");
     $("btnCombatHeal").onclick = () => {
