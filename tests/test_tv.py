@@ -203,6 +203,13 @@ class ScreenTests(unittest.TestCase):
         faces = {c["name"]: c["image"] for c in tv.view_of(snap)["combat"]["combatants"]}
         self.assertTrue(faces["Zombie 2"].startswith("/tv/media/jetons/"))
         self.assertEqual(faces["Rat"], "")
+        # Figurines de la carte en relief : personnage détouré s'il existe, sans rien écrire dans la partie.
+        (self.media / "silhouettes" / "Zombie.webp").write_bytes(b"image")
+        fighters = tv.view_of(self.engine.get_snapshot(self.cid))["combat"]["combatants"]
+        figures = {c["name"]: c["figure"] for c in fighters}
+        self.assertTrue(figures["Zombie 2"].startswith("/tv/media/silhouettes/"))
+        self.assertEqual(figures["Rat"], "")
+        self.assertTrue(all("figure" not in c for c in self.db.get_campaign(self.cid)["combat"]["combatants"]))
         self.assertTrue(all("image" not in c for c in self.db.get_campaign(self.cid)["combat"]["combatants"]))
 
     # ---------- Direct ----------
@@ -266,6 +273,23 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(self.pc.post(f"/api/campaigns/{self.cid}/restart").status_code, 200)
         self.assertEqual(queue.get_nowait(), {"type": "stop"})
         self.assertTrue(queue.get_nowait()["view"]["clock"].startswith("Jour 1 "))
+
+    def test_flat_map_choice_is_kept(self) -> None:
+        self.enterContext(patch.object(settings, "path", self.media.parent / "settings.json"))
+        self.enterContext(patch.dict(settings._data))
+        self.enterContext(patch.object(tv.screens, "relief", True))
+        self.assertTrue(self.pc.get("/api/tv/host").json()["relief"])
+        self.assertFalse(self.pc.patch("/api/tv/options", json={"relief": False}).json()["relief"])
+        self.assertFalse(tv.Screens().relief)  # au prochain lancement aussi
+        self.assertIn('"tv_relief": false', settings.path.read_text(encoding="utf-8"))
+
+    def test_the_3d_library_is_served_locally(self) -> None:
+        tele = self.tele()
+        library = tele.get("/static/vendor/three.min.js")
+        self.assertEqual(library.status_code, 200)
+        self.assertIn("SPDX-License-Identifier: MIT", library.text)
+        for page in ("battle_map.js", "battle_map_3d.js", "tv.js"):
+            self.assertNotRegex(tele.get(f"/static/{page}").text, r"https?://", page)
 
     def test_options_from_the_pc(self) -> None:
         before = tv.screens.options()

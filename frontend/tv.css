@@ -64,6 +64,9 @@ h1, h2, .face strong { font-family: Cinzel, Georgia, "Noto Serif", serif; font-w
 .bar.mid i { background: #f0c25b; }
 .bar.low i { background: #f0746d; }
 
+/* Le décor cesse de glisser derrière la carte : toute la puissance va au combat. */
+.fighting .backdrop img { animation-play-state: paused; }
+
 /* Le lieu et l'heure tiennent sur une ligne au-dessus de la carte. */
 .fighting .place { top: 3.5vh; max-width: 66vw; display: flex; align-items: baseline; gap: 2vw; white-space: nowrap; }
 .fighting .place h1 { overflow: hidden; text-overflow: ellipsis; }

@@ -3,7 +3,7 @@
   "use strict";
   const $ = (id) => document.getElementById(id);
   const show = (id, on) => $(id).classList.toggle("hidden", !on);
-  const state = { view: null, options: { show: "auto", music: true, volume: 60 }, tracks: {}, ws: null, started: false };
+  const state = { view: null, options: { show: "auto", music: true, volume: 60, relief: true }, tracks: {}, ws: null, started: false };
 
   // ===================== PAROLES =====================
   // Le PC joue la voix : la télé connaît la durée de chaque phrase et rejoue la même file, sans le son.
@@ -181,10 +181,13 @@
     sky.drops = Array.from({ length: n }, () => ({ x: Math.random() * 960, y: Math.random() * 540, v: 0.5 + Math.random() }));
     $("weather").getContext("2d").clearRect(0, 0, 960, 540);
   }
+  // Petit appareil en plein combat : la carte en relief passe avant la pluie.
+  const SMALL = /Silk|AFT[A-Z]|Android/i.test(navigator.userAgent);
   function drawWeather() {
     if (!sky.drops.length) return;
     const g = $("weather").getContext("2d");
     g.clearRect(0, 0, 960, 540);
+    if (SMALL && state.view?.combat) return;
     g.fillStyle = sky.kind === "braises" ? "#ffb35c" : "#eef3ff";
     g.strokeStyle = "#c9d8f0";
     g.globalAlpha = sky.kind === "pluie" ? 0.4 : 0.75;
@@ -211,8 +214,8 @@
     const fight = state.options.show !== "decor" && view.combat;
     document.body.classList.toggle("fighting", Boolean(fight));
     show("battle", Boolean(fight));
-    if (!fight) return;
-    window.BattleMap.render($("battleMap"), fight, { canMove: false, big: true });
+    if (!fight) { window.BattleMap3D.close(); return; }
+    window.BattleMap.render($("battleMap"), fight, { canMove: false, big: true, tv: true, relief: state.options.relief });
     $("round").textContent = fight.round;
     const now = Number(fight.turn_index || 0);
     // Dix lignes tiennent à l'écran : au-delà, les ennemis tombés laissent la place.
@@ -311,6 +314,11 @@
     navigator.wakeLock?.request("screen").catch(() => {});
   }
   document.addEventListener("click", start);
+  // Flèches de la télécommande, quand le navigateur de la télé les transmet : elles tournent la carte en relief.
+  document.addEventListener("keydown", (ev) => {
+    const way = { ArrowLeft: -1, ArrowRight: 1 }[ev.key];
+    if (way && state.view?.combat) window.BattleMap3D.turn((way * Math.PI) / 6);
+  });
   document.addEventListener("keydown", (ev) => { if (["Enter", " ", "MediaPlayPause"].includes(ev.key)) start(); });
 
   // ===================== LIAISON AVEC LE PC =====================
@@ -331,7 +339,13 @@
 
   function receive(evt) {
     if (evt.type === "hello") state.tracks = evt.music;
-    else if (evt.type === "options") { state.options = evt; apply(); }
+    else if (evt.type === "options") {
+      // Remettre le relief depuis le PC relance un essai, même après un repli automatique.
+      if (evt.relief && !state.options.relief) window.BattleMap3D.retry();
+      state.options = evt;
+      if (evt.relief) window.BattleMap3D.preload();
+      apply();
+    }
     else if (evt.type === "view") { state.view = evt.view; apply(); }
     else if (evt.type === "speech") { hear(evt); tick(); }
     else if (evt.type === "stop") { lines = []; tick(); }

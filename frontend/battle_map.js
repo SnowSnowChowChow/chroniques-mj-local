@@ -1,4 +1,4 @@
-/* Carte de combat vue de dessus (SVG). Le serveur décide des positions et des cases accessibles : ici on dessine et on clique. */
+/* Carte de combat vue de dessus (SVG), et aiguillage vers la vue en relief (battle_map_3d.js). Le serveur décide des positions et des cases accessibles : ici on dessine et on clique. */
 (() => {
   "use strict";
   const CELL = 100;
@@ -8,6 +8,7 @@
     interieur: { ground: "#3a2b20", spot: "#453427", kind: "crate" },
     ville: { ground: "#35373d", spot: "#40434a", kind: "crate" },
     vaisseau: { ground: "#1d2a36", spot: "#263746", kind: "crate" },
+    cimetiere: { ground: "#33382a", spot: "#3d4332", kind: "rock" },
     plaine: { ground: "#38402a", spot: "#434c32", kind: "rock" },
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -17,14 +18,19 @@
     return v - Math.floor(v);
   };
 
+  /** Une image peinte montre le lieu et ses bords. La grille n'en couvre que le centre dégagé : l'eau, les murs et les
+      meubles peints tout autour restent hors des cases, donc on ne marche pas dessus. */
+  const PAINTED = 0.72;
+  const margins = (map) => [map.w, map.h].map((n) => (n / PAINTED - n) / 2);
+
   const OBSTACLES = {
     tree: (cx, cy, r) => `<circle cx="${cx + 6}" cy="${cy + 9}" r="44" fill="#0006"/>
       <circle cx="${cx}" cy="${cy}" r="43" fill="#3f6b41"/><circle cx="${cx - 9}" cy="${cy - 10}" r="${24 + r * 8}" fill="#568a55"/>
       <circle cx="${cx}" cy="${cy}" r="7" fill="#5b4229"/>`,
     rock: (cx, cy, r) => `<path d="M${cx - 42} ${cy + 22} L${cx - 26} ${cy - 30 - r * 8} L${cx + 14} ${cy - 40} L${cx + 42} ${cy - 4} L${cx + 28} ${cy + 36} L${cx - 20} ${cy + 40} Z" fill="#77757c"/>
       <path d="M${cx - 26} ${cy - 30 - r * 8} L${cx + 14} ${cy - 40} L${cx + 2} ${cy - 2} Z" fill="#98969d"/>`,
-    crate: (cx, cy) => `<rect x="${cx - 38}" y="${cy - 38}" width="76" height="76" rx="6" fill="#8a6338" stroke="#5a3e20" stroke-width="6"/>
-      <path d="M${cx - 36} ${cy - 36} L${cx + 36} ${cy + 36} M${cx + 36} ${cy - 36} L${cx - 36} ${cy + 36}" stroke="#5a3e20" stroke-width="6"/>`,
+    crate: (cx, cy) => `<rect x="${cx - 38}" y="${cy - 38}" width="76" height="76" rx="6" fill="#6b4e2f" stroke="#3b2917" stroke-width="6"/>
+      <path d="M${cx - 36} ${cy - 36} L${cx + 36} ${cy + 36} M${cx + 36} ${cy - 36} L${cx - 36} ${cy + 36}" stroke="#3b2917" stroke-width="6"/>`,
   };
 
   /** Repère court et unique de chaque pion : « Vr », « Vo », « Vo2 »… */
@@ -92,15 +98,27 @@
     // Les morts d'abord : un vivant posé sur la même case reste visible.
     const tokens = [...combat.combatants].filter((c) => c.x !== undefined).sort((a, b) => (a.hp > 0) - (b.hp > 0))
       .map((c) => token(c, mark[c.id], { current: c.id === current, target: c.id === targetId, big })).join("");
-    return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Carte de combat"><svg width="${w}" height="${h}">
-      <rect width="${w}" height="${h}" fill="${theme.ground}"/>${spots}
-      ${map.image ? `<image href="${esc(map.image)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice"/>` : ""}
+    const [mx, my] = margins(map).map((n) => n * CELL);
+    const rim = map.image ? 45 : 0;
+    const frame = `x="${-rim}" y="${-rim}" width="${w + 2 * rim}" height="${h + 2 * rim}"`;
+    const edges = `${-rim} ${-rim} ${w + 2 * rim} ${h + 2 * rim}`;
+    return `<svg viewBox="${edges}" role="img" aria-label="Carte de combat"><svg ${frame} viewBox="${edges}">
+      <rect ${frame} fill="${theme.ground}"/>${spots}
+      ${map.image ? `<image href="${esc(map.image)}" x="${-mx}" y="${-my}" width="${w + 2 * mx}" height="${h + 2 * my}" preserveAspectRatio="xMidYMid slice"/>` : ""}
       <path d="${lines}" stroke="${map.image ? "#ffffff40" : "#ffffff1c"}" stroke-width="2" fill="none"/>${reach}${walls}${tokens}</svg></svg>`;
   }
 
   window.BattleMap = {
     marks,
+    noise,
+    margins,
+    /** options.relief : vue en 3D si l'appareil la tient, sinon la carte à plat ci-dessus. */
     render(box, combat, options) {
+      if (options.relief && window.BattleMap3D?.render(box, combat, options)) {
+        box.onclick = null; // la vue en relief gère elle-même ses clics
+        return;
+      }
+      if (!options.relief) window.BattleMap3D?.close();
       box.innerHTML = svg(combat, options);
       box.onclick = (ev) => {
         const foe = ev.target.closest("[data-foe]");

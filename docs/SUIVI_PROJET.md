@@ -14,6 +14,14 @@
 - « Je fouille le corps » ou « je ramasse la masse du sergent » : le moteur donne ce qui est écrit, une seule fois. Marche sur un mort ou un captif, jamais sur un vivant libre. Griffes et poings (`kind: natural`) ne se ramassent pas. Un captif privé de son arme se bat à mains nues.
 - L'or d'un PNJ équipé n'est plus versé à la victoire : il se trouve en le fouillant. Les joueurs ne voient pas à l'avance ce qu'il porte.
 
+### 26 décembre 2026 — Carte de combat en relief
+
+- [battle_map_3d.js](../frontend/battle_map_3d.js) affiche la même grille en 3D sur la télé et le PC : obstacles en volume, figurines debout, vaincus couchés, vue que l'on tourne. Les règles ne changent pas. Tout volume posé sur la grille est une case bloquée.
+- Le fond peint déborde maintenant de la grille, qui n'en couvre que le centre (72 %), en relief comme à plat : l'eau, les murs et les meubles peints au bord sortent des cases où l'on marche. Dans quelques coins, un bout de meuble peint peut encore mordre sur une case libre.
+- L'image n'est calculée que quand quelque chose bouge. Si un appareil rame, le dessin s'allège, puis passe à une image fixe par action, et enfin la carte à plat revient seule. Sur un Fire Stick (1 Go de mémoire), textures et résolution sont réduites d'office.
+- Pour couper le relief : bouton **À plat** au-dessus de la carte sur le PC, liste **Carte de combat sur la télé** dans 📺 Télé. Le téléphone garde la carte à plat.
+- three.js 0.188 (MIT) est servi par le jeu : [vendor/LISEZMOI.md](../frontend/vendor/LISEZMOI.md).
+- Reste à essayer sur le vrai Fire Stick, et pendant que Qwen parle.
 ### 26 décembre 2026 — Essai du scénario complet
 
 - Le texte d'un secret n'est donné au MJ que si le joueur a fait de quoi l'obtenir (jet réussi, confiance, ou un mot de `crack_condition`). Avant, une simple question suffisait.
@@ -41,7 +49,7 @@
 - `data/tele/cartes/<lieu>.jpg` sert de fond à la carte de combat (télé, PC, téléphones). Un décor « <lieu> (nuit) » remplace celui du jour. Sans image, les dessins restent.
 - [build_images.py](../backend/build_images.py) peint portraits, décors et fonds de carte avec le ComfyUI et le Z-Image Turbo du PC, seulement si la carte graphique est libre.
 - Celui qui parle se tient dans le décor du lieu (`silhouettes/`) et les pions de combat portent son visage (`jetons/`). Le détourage repeint le personnage sur un fond vert avec la même graine : aucun modèle de plus.
-- Les meubles peints sur un fond ne bloquent pas les déplacements : seuls les obstacles dessinés comptent.
+- Seuls les obstacles dessinés bloquent les déplacements. Un fond doit garder son centre dégagé : ses bords débordent de la grille.
 
 ### 26 décembre 2026 — Corrections après l'essai avec le vrai Qwen
 
@@ -81,7 +89,7 @@ Audit de tout le code, puis environ 280 tours libres avec le vrai Qwen 4 (voix c
 - [x] **Recommencer une histoire** : bouton **🔄 Recommencer**, l'ancienne partie est conservée.
 - [x] **Otages et exécutions** ([combat_intent.py](../backend/combat_intent.py)) : une prise d'otage réussie est retenue. L'otage ne peut plus esquiver, fuir ni attaquer, il suit le groupe, et sa mise à mort réussit sans jet. Le coup qui ouvre un combat est réellement joué, un coup décrit en phrase libre inflige ses dégâts, et la fiche de combat n'est plus lue par un PNJ.
 - [x] **Ennemis actifs** : en combat, un déplacement ou une tentative prend le tour du héros, puis les ennemis jouent. Traverser la mêlée expose à une attaque au passage. Un adversaire que le MJ fait surgir rejoint vraiment le combat.
-- [x] **Carte de combat, étape 1** ([battle_map.py](../backend/battle_map.py), [battle_map.js](../frontend/battle_map.js)) : grille de 12 × 9 cases (1,5 m), obstacles et fond selon le lieu, déplacement au clic ou à la voix (9 m par tour), portée des armes, couvert, coup reçu en quittant un ennemi, ennemis qui avancent avant de frapper. Étapes suivantes : vue 3D, puis décors travaillés.
+- [x] **Carte de combat, étape 1** ([battle_map.py](../backend/battle_map.py), [battle_map.js](../frontend/battle_map.js)) : grille de 12 × 9 cases (1,5 m), obstacles et fond selon le lieu, déplacement au clic ou à la voix (9 m par tour), portée des armes, couvert, coup reçu en quittant un ennemi, ennemis qui avancent avant de frapper. Vue 3D faite le 26 décembre. Étape suivante : décors travaillés.
 - [x] **Multijoueur sur téléphone** ([hero_sheet.py](../backend/hero_sheet.py), [test_multijoueur.py](../tests/test_multijoueur.py)) : un téléphone joue un seul héros et parle toujours en son nom. Avant, la fenêtre de choix ne s'ouvrait pas et tous les téléphones jouaient le premier héros. Création du personnage avec budget de points, modification de la fiche, objets à équiper, donner ou jeter. Deux joueurs qui parlent en même temps passent l'un après l'autre. Les téléphones suivent la partie ouverte sur le PC, et une liaison de secours sert quand le navigateur refuse le WebSocket (cas connu de l'iPhone avec un certificat local). Contrôlé avec un PC et deux téléphones simulés dans Chrome, un faux MJ et un faux micro.
 - [x] **Écran télé** ([tv.py](../backend/tv.py), [tv.js](../frontend/tv.js), [tv_art.js](../frontend/tv_art.js)) : page pour Fire Stick qui suit la partie ouverte sur le PC. 11 décors et portraits dessinés en SVG, 6 musiques composées par [build_ambiances.py](../backend/build_ambiances.py), carte de combat, paroles et dés. Télé autorisée par un code, port HTTP séparé qui ne sert que cet écran. 0 Go VRAM. Images et musiques personnelles dans `data/tele/`. Reste à essayer sur la vraie télé : veille du Fire Stick, fluidité, volume.
 - [x] **Choix automatique des voix** ([voice_bank.py](../backend/voice_bank.py), [test_voix.py](../tests/test_voix.py)) : les indices sont cherchés par mots entiers (« roi » n'est plus trouvé dans « froid », ni « lin » dans « gobelin »), et le nom et le rôle priment pour le genre. Avant, un PNJ sans voix imposée pouvait recevoir une voix du mauvais genre ou un accent étranger sans raison. Les PNJ déjà créés gardent leur voix.

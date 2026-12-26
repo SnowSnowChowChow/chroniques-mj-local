@@ -1064,6 +1064,9 @@
     feed.scrollTop = feed.scrollHeight;
   }
 
+  /** Vue en relief : sur le PC seulement. Le téléphone garde la carte à plat, plus simple à toucher. */
+  const mapRelief = () => !IS_PLAYER_MODE && localStorage.getItem("chroniques_carte") !== "plat";
+
   function renderCombatPanel() {
     const combat = state.snapshot?.combat || { active: false };
     const tabBtn = $("tabBtnCombat");
@@ -1073,6 +1076,7 @@
     if (!combat.active) {
       if (IS_PLAYER_MODE && mobileCombatBtn.classList.contains("active")) document.querySelector('[data-mtab="story"]').click();
       state.mapBig = false;
+      window.BattleMap3D.close();
       tabBtn.classList.remove("combat-alert");
       mobileCombatBtn.classList.remove("combat-alert");
       $("combatPanelContent").innerHTML = `
@@ -1142,6 +1146,7 @@
       ${combat.map ? `<div class="battle-map ${state.mapBig ? "big" : ""}" id="battleMap">
         <div class="battle-map-bar">
           <span class="muted">${canMove ? `👣 ${escapeHtml(actor.name)} : ${String(steps * 1.5).replace(".", ",")} m à parcourir` : waiting ? `⏳ Tour de ${escapeHtml(actor.name)}` : "Les ennemis jouent"}</span>
+          ${IS_PLAYER_MODE ? "" : `<button class="btn btn-sm btn-outline" id="btnMapRelief" title="${window.BattleMap3D.failure ? `Relief coupé : ${window.BattleMap3D.failure}. Cliquez pour réessayer.` : "Passer de la vue en relief à la vue à plat"}">${mapRelief() && !window.BattleMap3D.failure ? "🗺️ À plat" : "🧊 Relief"}</button>`}
           <button class="btn btn-sm btn-outline" id="btnMapBig">${state.mapBig ? "✖ Réduire" : "🔍 Agrandir"}</button>
         </div>
         <div class="battle-map-canvas" id="battleMapCanvas"></div>
@@ -1172,6 +1177,12 @@
     `;
 
     if (combat.map) {
+      if ($("btnMapRelief")) $("btnMapRelief").onclick = () => {
+        const on = !mapRelief() || Boolean(window.BattleMap3D.failure);
+        localStorage.setItem("chroniques_carte", on ? "relief" : "plat");
+        window.BattleMap3D.retry();
+        renderCombatPanel();
+      };
       $("btnMapBig").onclick = () => {
         state.mapBig = !state.mapBig;
         renderCombatPanel();
@@ -1187,6 +1198,12 @@
         canMove,
         targetId: state.combatTarget,
         big: state.mapBig,
+        relief: mapRelief(),
+        interactive: true,
+        onFallback: (why) => {
+          toast(`Carte repassée à plat : ${why}.`);
+          setTimeout(renderCombatPanel, 0);
+        },
         onTarget: (id) => {
           state.combatTarget = id;
           renderCombatPanel();

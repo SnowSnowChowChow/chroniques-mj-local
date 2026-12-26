@@ -16,6 +16,7 @@ CELL_M = 1.5
 Cell = tuple[int, int]
 
 _THEMES = (
+    ("cimetiere", r"cimeti[èe]re"),
     ("foret", r"for[êe]t|bois\b|clairi[èe]re|jungle|marais|sentier|bosquet|campement"),
     ("grotte", r"grotte|caverne|mine\b|souterrain|crypte|catacombe|tunnel|donjon|égout"),
     ("vaisseau", r"vaisseau|station|cyber|labo|hangar|néon"),

@@ -149,7 +149,9 @@ class WorldEngine:
             combat["map"]["steps_left"] = left
             combat["map"]["image"] = tv.media_url("cartes", (current_loc or {}).get("name", ""))
             for c in combat["combatants"]:
-                c["image"] = tv.media_url("jetons", c["name"]) or tv.media_url("jetons", re.sub(r"\s*#?\d+$", "", c["name"]))
+                kind = re.sub(r"\s*#?\d+$", "", c["name"])  # « Zombie 2 » a l'image de « Zombie »
+                c["image"] = tv.media_url("jetons", c["name"]) or tv.media_url("jetons", kind)
+                c["figure"] = tv.media_url("silhouettes", c["name"]) or tv.media_url("silhouettes", kind)
             combat["map"]["reach"] = [list(cell) for cell, path in battle_map.explore(combat, me, left).items()
                                       if path] if me else []
 

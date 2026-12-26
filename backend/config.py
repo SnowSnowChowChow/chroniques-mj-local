@@ -152,6 +152,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "http_port": int(os.environ.get("MJ_HTTP_PORT", "8000")),
     # Écran télé (Fire Stick) : port HTTP du réseau local qui ne sert que cette page.
     "tv_port": int(os.environ.get("MJ_TV_PORT", "8001")),
+    "tv_relief": True,  # carte de combat en 3D sur la télé
 }
 
 

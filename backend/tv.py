@@ -171,7 +171,8 @@ def look_of(name: str, role: str = "", personality: str = "", voice: str = "") -
     }
 
 
-_FIGHTER = ("id", "name", "kind", "x", "y", "hp", "hp_max", "alive", "held_by", "fled", "fleeing", "yielded", "image")
+_FIGHTER = ("id", "name", "kind", "x", "y", "hp", "hp_max", "alive", "held_by", "fled", "fleeing", "yielded", "image",
+            "figure")
 
 
 def view_of(snap: dict[str, Any]) -> dict[str, Any]:
@@ -324,12 +325,14 @@ class Screens:
         self.show: str = "auto"  # auto | decor | carte
         self.music = True
         self.volume = 60
+        self.relief = bool(settings.get("tv_relief", True))  # carte de combat en 3D
         self.snapshot: Callable[[str], dict[str, Any]] | None = None
         self.latest: Callable[[], str] = lambda: ""
         self._said: set[str] = set()
 
     def options(self) -> dict[str, Any]:
-        return {"type": "options", "show": self.show, "music": self.music, "volume": self.volume}
+        return {"type": "options", "show": self.show, "music": self.music, "volume": self.volume,
+                "relief": self.relief}
 
     def send(self, event: dict[str, Any]) -> None:
         for queue, drop in list(self.queues.items()):
@@ -533,6 +536,7 @@ class OptionsPatch(BaseModel):
     show: Literal["auto", "decor", "carte"] | None = None
     music: bool | None = None
     volume: int | None = Field(default=None, ge=0, le=100)
+    relief: bool | None = None
 
 
 @router.get("/api/tv/host")
@@ -573,6 +577,8 @@ async def tv_options(request: Request, patch: OptionsPatch) -> dict[str, Any]:
     _host_only(request)
     for key, value in patch.model_dump(exclude_none=True).items():
         setattr(screens, key, value)
+    if patch.relief is not None:
+        settings.update({"tv_relief": patch.relief})  # une télé trop lente le reste aux parties suivantes
     screens.send(screens.options())
     return screens.options()
 

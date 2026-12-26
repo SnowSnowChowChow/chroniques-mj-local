@@ -40,6 +40,12 @@
           <option value="carte">Carte sans les visages pendant les combats</option>
         </select>
       </label>
+      <label>Carte de combat sur la télé
+        <select id="tvRelief">
+          <option value="3d">En relief (3D), à plat si la télé rame</option>
+          <option value="2d">Toujours à plat (2D)</option>
+        </select>
+      </label>
       <label>Musique d'ambiance
         <select id="tvMusic"><option value="tv">Sur la télé</option><option value="off">Coupée sur la télé</option></select>
       </label>
@@ -75,6 +81,7 @@
       : info.known ? "Télé déjà autorisée, en attente de connexion." : "Aucune télé connectée.";
     const focus = document.activeElement?.id;
     if (focus !== "tvShow") $("tvShow").value = info.show;
+    if (focus !== "tvRelief") $("tvRelief").value = info.relief ? "3d" : "2d";
     if (focus !== "tvMusic") $("tvMusic").value = info.music ? "tv" : "off";
     if (focus !== "tvVolume") $("tvVolume").value = info.volume;
     const codes = info.pending.join();
@@ -111,6 +118,7 @@
   $("tvClose").onclick = () => dialog.close();
   $("tvForget").onclick = attempt(() => call("/api/tv/forget", "POST"));
   $("tvShow").onchange = attempt(() => call("/api/tv/options", "PATCH", { show: $("tvShow").value }));
+  $("tvRelief").onchange = attempt(() => call("/api/tv/options", "PATCH", { relief: $("tvRelief").value === "3d" }));
   $("tvMusic").onchange = attempt(async () => {
     const on = $("tvMusic").value === "tv";
     await call("/api/tv/options", "PATCH", { music: on });
