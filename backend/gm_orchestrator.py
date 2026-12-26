@@ -103,7 +103,7 @@ _SOFT_CLAUSE_SPLIT_RE = re.compile(r"(?<=[,;:])\s+")
 
 # Clés du bloc [STATE] : le modèle les écrit parfois sans la balise, ligne par ligne.
 _STATE_KEYS = ("move_to_location", "npc_updates", "player_updates", "quest_updates", "clues_found", "flags_set",
-               "nodes_resolved", "secrets_cracked", "clocks_tick", "social", "enemies_join", "elapsed_minutes")
+               "nodes_resolved", "secrets_cracked", "clocks_tick", "social", "enemies_join", "released", "elapsed_minutes")
 _BARE_WORDS = ("state", "memory", "suggestions", *_STATE_KEYS)
 _RE_BARE_META = re.compile(
     r"(?im)^[ \t]*(?:(STATE|MEMORY|SUGGESTIONS?)[ \t]*:|(?=\{?[ \t]*\"?(?:" + "|".join(_STATE_KEYS) + r")\"?[ \t]*:))")
@@ -383,6 +383,27 @@ def _picked_up(player: dict[str, Any] | None, player_text: str, story: str, sour
     return ""
 
 
+# Un premier mot commun ne suffit pas à reconnaître quelqu'un : « Gobelin roux » n'est pas « Gobelin gris ».
+_COMMON_FIRST = re.compile(
+    r"^(?:gobelins?|gardes?|dame|sire|ma[iî]tre|ma[iî]tresse|chef|capitaine|sergent|fr[èe]re|s[œo]e?ur|p[èe]re|m[èe]re|vieux|vieille|"
+    r"jeune|grande?|petite?|premi\w+|deuxi[èe]me|troisi[èe]me|quatri[èe]me|le|la|les|un|une|agent|soldat|bandit|villageoise?|"
+    r"docteur|roi|reine|prince\w*|seigneur|lord|lady|messire|loup|orc|orque|squelette|voleur|marchande?)$", re.I)
+_RE_ESCAPE = re.compile(r"\b(?:évad|échapp|enfui|libèr|libér|détach|crochet|liens?|menottes?|barreaux|cellule|fauss\w+ compagnie)", re.I)
+
+
+def _same_person(asked: str, names: list[str]) -> int:
+    """Rang du nom désigné par une balise du modèle, ou -1. Le nom exact passe avant tout le reste."""
+    low, lows = asked.casefold().strip(), [n.casefold() for n in names]
+    flat = low.replace(" ", "")
+    first = low.split()[0] if low else ""
+    for same in (lambda n: n == low, lambda n: flat in n.replace(" ", ""),
+                 lambda n: n.split()[0] == first and not _COMMON_FIRST.match(first)):
+        found = next((i for i, n in enumerate(lows) if n.split() and same(n)), -1)
+        if low and found >= 0:
+            return found
+    return -1
+
+
 class GMOrchestrator:
     """Coordonne llama-server/Ollama en streaming, World Engine, RAG et FasterQwen3TTS sub-seconde."""
 
@@ -600,7 +621,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             for i, c in enumerate(combat.get("combatants") or []):
                 marker = "<-TOUR" if i == t_idx else ""
                 c_lines.append(
-                    f"  {c['name']}({c['kind']}) PV:{c['hp']}/{c['hp_max']} CA:{c['ac']} {'EN FUITE, PARTI' if c.get('fled') else 'FUIT' if c.get('fleeing') else 'OK' if c.get('alive', True) else 'MORT'} {marker}"
+                    f"  {c['name']}({c['kind']}) PV:{c['hp']}/{c['hp_max']} CA:{c['ac']} {'PARTI, VIVANT' if c.get('fled') else 'REND LES ARMES' if c.get('yielded') else 'FUIT, debout' if c.get('fleeing') else 'OK' if c.get('alive', True) else 'MORT'} {marker}"
                     + (f"à {battle_map.meters(battle_map.distance(battle_map.pos(here), battle_map.pos(c)))} de {actual_pname}"
                        if here and "x" in c and c["id"] != actual_pid else "")
                 )
@@ -614,6 +635,10 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                 "Si un NOUVEL adversaire surgit, écris son nom exact dans [STATE] : \"enemies_join\": [\"Nom\"]."
             )
 
+            if not any(f.startswith("🩸") for f in facts):
+                combat_block += ("\nPERSONNE N'A FRAPPÉ LES HÉROS CE TOUR : aucun coup ne les atteint. Tu peux montrer une menace, "
+                                 "une garde levée, jamais une arme qui touche.")
+
         facts_block = (
             " | ".join(facts)
             if facts
@@ -622,13 +647,19 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         if facts:
             facts_block += (
                 "\nRACONTE EXACTEMENT CE RÉSULTAT, sans chiffre : « touche » = l'arme entre et blesse, jamais une esquive ni "
-                "un vêtement effleuré ; s'il reste des PV, la cible est blessée mais vivante, tête non tranchée ; "
+                "un vêtement effleuré ; s'il reste des PV, la cible est blessée mais vivante, debout, ni mourante ni à terre, tête non tranchée ; "
+                "« enfui » = il est parti vivant, on ne le voit pas mourir ; "
                 "« VAINCU » = elle meurt maintenant et ne parle plus ; « paré ou esquivé » = aucune blessure."
             )
         captives = self.engine.captives(camp["id"])
         captives_line = "".join(
             f"\nOTAGES : {c['name']} est maîtrisé par {c['by_name']}. Il peut parler, mais ne peut NI esquiver, NI reculer, "
             "NI attaquer, NI s'échapper." for c in captives.values())
+        jailed = [p["name"] for p in snapshot["players"] if "Prisonnier" in (p.get("conditions") or [])]
+        if jailed:
+            captives_line += (
+                f"\nPRISONNIER : {', '.join(jailed)}, sans armes et surveillé. Partir ou s'évader demande un [ROLL]. "
+                "Si ses gardiens le relâchent dans ce tour, raconte-le et écris dans [STATE] : \"released\": [\"Nom\"].")
         events_line = (
             f"\n⚠️ ÉVÉNEMENT OBLIGATOIRE (DIRECTEUR/HORLOGE) : {' | '.join(director_events)}"
             if director_events
@@ -692,24 +723,12 @@ MÉCANIQUE : {facts_block}"""
             return "narrator", "narrator", "Maître du Jeu"
 
         # Chercher dans les PNJ présents puis tous les PNJ
-        low_ns = low.replace(" ", "")
-        for pool in (snapshot.get("present_npcs") or [], snapshot.get("npcs") or []):
-            for n in pool:
-                n_low = n["name"].lower()
-                if (
-                    n_low == low
-                    or low in n_low
-                    or low_ns in n_low.replace(" ", "")
-                    or n_low.split()[0] == low.split()[0]
-                ):
-                    return "npc", n["id"], n["name"]
-
-        # Chercher dans les ennemis du combat actif
-        combat = snapshot.get("combat") or {}
-        for c in combat.get("combatants") or []:
-            c_low = c["name"].lower()
-            if c_low == low or low in c_low or low_ns in c_low.replace(" ", "") or c_low.split()[0] == low.split()[0]:
-                return "npc", c["id"], c["name"]
+        fighters = [c for c in (snapshot.get("combat") or {}).get("combatants") or [] if c["kind"] == "enemy"]
+        here = [*(snapshot.get("present_npcs") or []), *sorted(fighters, key=lambda c: not c.get("alive", True))]
+        for pool in (here, snapshot.get("npcs") or []):
+            found = _same_person(clean, [n["name"] for n in pool])
+            if found >= 0:
+                return "npc", pool[found]["id"], pool[found]["name"]
 
         return "npc", new_id("tmp"), clean
 
@@ -1296,6 +1315,8 @@ MÉCANIQUE : {facts_block}"""
             stripped = line.strip()
             if not stripped:
                 return False
+            # L'espace finale sépare ce morceau du suivant : la perdre colle deux mots (« se lèveet »).
+            gap = " " if is_complete_line or line[-1:].isspace() else ""
 
             # 1. Interception mécanique (uniquement avant toute parole si allow_roll=True)
             if allow_roll and not any_spoken_emitted and cur_msg is None and not pending_line.strip():
@@ -1316,14 +1337,14 @@ MÉCANIQUE : {facts_block}"""
             if m:
                 await _finish_current_speaker()
                 in_meta_mode = "memory"
-                meta_memory_raw += m.group(1) + (" " if is_complete_line else "")
+                meta_memory_raw += m.group(1) + gap
                 return False
 
             m = _RE_SUGGESTIONS.match(stripped)
             if m:
                 await _finish_current_speaker()
                 in_meta_mode = "suggestions"
-                meta_suggestions_raw += m.group(1) + (" " if is_complete_line else "")
+                meta_suggestions_raw += m.group(1) + gap
                 return False
 
             if _RE_ACTION_IGNORE.match(stripped) or _RE_ROLL.match(stripped) or _RE_COMBAT_START.match(stripped) or _RE_COMBAT_ACTION.match(stripped):
@@ -1338,7 +1359,7 @@ MÉCANIQUE : {facts_block}"""
                 await _set_declared_speaker("narrator", "narrator", "Maître du Jeu", "grave et immersif")
                 rest = m.group(1)
                 if rest:
-                    await _append_spoken_delta(rest + (" " if is_complete_line else ""))
+                    await _append_spoken_delta(rest + gap)
                 return False
 
             # 4. Balise [PNJ:Nom|émotion] ou [Nom|émotion] (jamais un mot méta comme [réflexion])
@@ -1352,9 +1373,12 @@ MÉCANIQUE : {facts_block}"""
                 in_meta_mode = ""
                 emo = m.group(2) or "expressif"
                 rest = m.group(3)
+                rest = rest + gap if rest else ""
                 role, sp_id, sp_name = self._resolve_speaker_identity(snapshot, raw_name)
-                if role == "npc" and any(n["id"] == sp_id and (not n["is_alive"] or
-                        n["location_id"] != loc_id) for n in snapshot["npcs"]):
+                gone = any(c["id"] == sp_id and (not c.get("alive", True) or int(c["hp"]) <= 0)
+                           for c in (snapshot.get("combat") or {}).get("combatants") or [])
+                if role == "npc" and (gone or any(n["id"] == sp_id and (not n["is_alive"] or
+                        n["location_id"] != loc_id) for n in snapshot["npcs"])):
                     await _finish_current_speaker()
                     in_meta_mode = "" if is_complete_line else "ignore"
                     return False
@@ -1365,7 +1389,7 @@ MÉCANIQUE : {facts_block}"""
                     return False
                 await _set_declared_speaker(role, sp_id, sp_name, emo)
                 if rest:
-                    await _append_spoken_delta(rest + (" " if is_complete_line else ""))
+                    await _append_spoken_delta(rest)
                 return False
 
             # 4b. Balise simple [NomDuPNJ] sans pipe si elle correspond à un PNJ présent
@@ -1378,7 +1402,7 @@ MÉCANIQUE : {facts_block}"""
                     await _set_declared_speaker("npc", matched_npc["id"], matched_npc["name"], matched_npc.get("mood") or "expressif")
                     rest = m_bare.group(2)
                     if rest:
-                        await _append_spoken_delta(rest + (" " if is_complete_line else ""))
+                        await _append_spoken_delta(rest + gap)
                     return False
 
             # Balise inconnue du type [blabla] en début de ligne : ignorer silencieusement si c'est une note interne
@@ -1586,13 +1610,18 @@ MÉCANIQUE : {facts_block}"""
                 return rolls, notes
             o_rolls, o_notes = self._resolve_gesture(campaign_id, player, "attack", target, text)
             return rolls + o_rolls, notes + o_notes
+        if gesture == "yield" and not ((self.db.get_campaign(campaign_id) or {}).get("combat") or {}).get("active"):
+            return [], self.engine.imprison(
+                campaign_id, [p["id"] for p in self.db.list_players(campaign_id)
+                              if p["id"] == player["id"] or combat_intent.yields(text) == "all"], "la garde")
         if gesture == "release":
             return [], self.engine.free_captives(campaign_id, target_id=target["id"])
         if ((self.db.get_campaign(campaign_id) or {}).get("combat") or {}).get("active"):
             self.engine.let_act(campaign_id, player["id"])
             return self.engine.execute_player_combat_action(
                 campaign_id, player["id"], action=gesture, target_hint=(target or {}).get("id"),
-                goal=self._goal(campaign_id, player["id"], text) if gesture == "act" else "",
+                goal=(self._goal(campaign_id, player["id"], text) if gesture == "act"
+                      else combat_intent.yields(text) if gesture == "yield" else ""),
                 meters=combat_intent.meters_said(text) if gesture == "act" else None,
                 improvised=self._improvised(player, text) if gesture == "attack" else None,
                 weapon_or_item=combat_intent.weapon_named(text, player.get("inventory") or []))
@@ -1699,7 +1728,18 @@ MÉCANIQUE : {facts_block}"""
         gesture, target = "", None
         if action_type == "narrative" and player and int(player["hp"]) > 0 and not interlocutor and not quotes:
             gesture, target = self._read_gesture(campaign_id, snapshot, player_text)
-            if started_in_combat and not gesture:
+            gone = combat_intent.fallen(player_text, snapshot["combat"].get("combatants") or []) if started_in_combat else None
+            if gone:
+                # Frapper un mort : le geste ne coûte pas le tour, et personne ne doit inventer la suite.
+                gesture, target, allow_roll = "", None, False
+                up = ", ".join(c["name"] for c in snapshot["combat"]["combatants"]
+                               if c["kind"] == "enemy" and c.get("alive", True) and int(c["hp"]) > 0)
+                facts.append(f"✋ {gone['name']} {'est déjà parti' if gone.get('fled') else 'est déjà mort'} : aucun coup n'est porté, "
+                             f"aucun ennemi n'agit, c'est toujours à {player['name']}. Encore là : {up}.")
+            elif not gesture and combat_intent.yields(player_text) and (started_in_combat or any(
+                    d.get("arrest") for d in (camp.get("director_meta") or {}).get("deeds") or [])):
+                gesture = "yield"
+            if started_in_combat and not gesture and not gone:
                 gesture = {"flee": "flee", "cross": "act", "move": "act"}.get(combat_intent.moves(player_text), "")
                 if gesture in ("", "act") and (_drunk_potion(player, player_text) or _healed_friend(snapshot, player, player_text)):
                     gesture = "item"
@@ -1885,6 +1925,9 @@ MÉCANIQUE : {facts_block}"""
                 # Une tentative en plein combat prend le tour : les ennemis ne restent pas à regarder.
                 o_rolls, o_facts = self.engine.execute_player_combat_action(campaign_id, actual_pid, "act")
                 p_rolls, p_facts = p_rolls + o_rolls, p_facts + o_facts
+            if (player and "Prisonnier" in (player.get("conditions") or []) and any(r.get("success") for r in p_rolls)
+                    and (_RE_ESCAPE.search(player_text) or combat_intent.moves(player_text))):
+                p_facts = p_facts + self.engine.release(campaign_id, actual_pid)
             if player and not weighed and not started_in_combat and weight:
                 level, _ = consequences.weigh(player_text, victim)
                 if level > 0:
@@ -1976,6 +2019,11 @@ MÉCANIQUE : {facts_block}"""
             state_patch.pop("skill_checks", None)
             state_patch.pop("combat_action", None)
             joining = state_patch.pop("enemies_join", None) or []
+            freed = state_patch.pop("released", None) or []
+            if freed and re.search(r"\b(?:libèr|libér|relâch|détach)\w*|\blibres?\b", narrated_turn_text, re.I):
+                for p in self.db.list_players(campaign_id):
+                    if any(p["name"].casefold() == str(n).strip().casefold() for n in (freed if isinstance(freed, list) else [freed])):
+                        end_facts.extend(self.engine.release(campaign_id, p["id"]))
             if weighed and gesture and not (((self.db.get_campaign(campaign_id) or {}).get("combat") or {}).get("active")):
                 a_rolls, a_facts = self.engine.avengers(campaign_id, joining, narrated_turn_text, actual_pid)
                 end_rolls.extend(a_rolls)
@@ -1996,6 +2044,9 @@ MÉCANIQUE : {facts_block}"""
             if goal and goal["id"] != loc_id:
                 fighting = bool(((self.db.get_campaign(campaign_id) or camp).get("combat") or {}).get("active"))
                 reachable, why = self.engine.can_travel(campaign_id, goal["id"])
+                held = self.db.get_player(actual_pid) if actual_pid else None
+                if held and "Prisonnier" in (held.get("conditions") or []) and combat_intent.moves(player_text):
+                    reachable, why = False, f"{held['name']} est prisonnier : il faut d'abord s'évader ou être libéré."
                 if fighting or not reachable:
                     state_patch.pop("move_to_location")
                     end_facts.append("🧭 " + ("On ne voyage pas en plein combat." if fighting else why))

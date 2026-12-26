@@ -378,6 +378,7 @@ class WorldEngine:
                         or npc["id"] in captives):
                     continue
                 enemy = {**enemy, "name": npc["name"], "npc_id": npc["id"], "voice_speaker": npc["voice_speaker"],
+                         "innocent": enemy.get("innocent") or bool(first and consequences.is_innocent(npc)),
                          "hp_max": npc["hp_max"], "hp": npc["hp"]}
             elif enemy.get("npc_id"):
                 continue
@@ -387,7 +388,7 @@ class WorldEngine:
         enemies = valid
         combatants: list[dict[str, Any]] = []
         rolls: list[dict[str, Any]] = []
-        notes: list[str] = [f"⚔️ {reason} ! Jets d'initiative :"]
+        notes: list[str] = [f"⚔️ {reason} ! Jets d'initiative :", *self.release(campaign_id)]
 
         for p in players:
             if int(p["hp"]) <= 0:
@@ -443,6 +444,7 @@ class WorldEngine:
                     "damage_dice": dmg,
                     "xp_reward": max(15, min(400, _to_int(e.get("xp_reward"), 40))),
                     "gold_reward": max(0, min(100, _to_int(e.get("gold_reward"), 10))),
+                    "innocent": bool(e.get("innocent")),
                     "loot": e.get("loot", []),
                     "voice_speaker": voice_speaker,
                     "voice_fx": voice_fx,
@@ -693,9 +695,51 @@ class WorldEngine:
             self.db.update_npc(npc["id"], {"hp": 0, "is_alive": False})
         return [f"☠️ {player['name']} exécute {target['name']}, maîtrisé et sans défense — VAINCU !"]
 
+    # ---------- Reddition des héros ----------
+    def _give_up(self, campaign_id: str, combat: dict[str, Any], player: dict[str, Any], everyone: bool) -> list[str]:
+        foes = [c for c in combat["combatants"] if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
+        who = "Le groupe" if everyone else player["name"]
+        if foes and all(_FEARLESS.search(f"{c['name']} {c.get('role', '')}") for c in foes):
+            return [f"🏳️ {who} se rend, mais {foes[0]['name']} ne fait pas de quartier : le combat continue."]
+        for c in combat["combatants"]:
+            if c["kind"] == "player" and c["hp"] > 0 and (everyone or c["id"] == player["id"]):
+                c["yielded"] = True
+        return [f"🏳️ {who} jette ses armes et se rend. Plus personne ne frappe qui s'est rendu."]
+
+    def imprison(self, campaign_id: str, heroes: list[str], captors: str) -> list[str]:
+        """Une reddition a un prix : l'état « Prisonnier » dure jusqu'à une évasion, une libération ou un nouveau combat."""
+        names = []
+        for p in self.db.list_players(campaign_id):
+            if p["id"] in heroes:
+                conds = [c for c in p.get("conditions") or [] if c not in ("Inconscient", "Prisonnier")]
+                self.db.update_player(p["id"], {"hp": max(1, int(p["hp"])), "conditions": [*conds, "Prisonnier"]})
+                self.free_captives(campaign_id, holder_id=p["id"])
+                names.append(p["name"])
+        if not names:
+            return []
+        meta = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("director_meta") or {})
+        for deed in meta.get("deeds") or []:
+            deed["guards"] = deed["arrest"] = False
+        meta["pending_events"] = (list(meta.get("pending_events") or []) + [
+            f"[REDDITION] {', '.join(names)} : prisonnier de {captors}. Montre la suite concrète, à la mesure de ce qui est "
+            "reproché : liens, fouille, interrogatoire, cachot, juge ou rançon. Laisse une prise au joueur."])[-4:]
+        self.db.update_campaign(campaign_id, {"director_meta": meta})
+        return [f"⛓️ {', '.join(names)} : prisonnier de {captors}, désarmé et surveillé."]
+
+    def release(self, campaign_id: str, player_id: str = "") -> list[str]:
+        notes = []
+        for p in self.db.list_players(campaign_id):
+            if "Prisonnier" in (p.get("conditions") or []) and player_id in ("", p["id"]):
+                self.db.update_player(p["id"], {"conditions": [c for c in p["conditions"] if c != "Prisonnier"]})
+                notes.append(f"🔓 {p['name']} n'est plus prisonnier.")
+        return notes
+
     def let_act(self, campaign_id: str, player_id: str) -> None:
         """Entre héros qui se suivent, l'ordre est libre : celui qui parle passe devant."""
         combat = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("combat") or {})
+        for c in combat.get("combatants") or []:
+            if c["id"] == player_id and c.pop("yielded", False):  # il reprend les armes
+                self.db.update_campaign(campaign_id, {"combat": combat})
         fighter = self.current_fighter(campaign_id)
         # Un héros qui a commencé à marcher finit son tour avant de laisser la main.
         if not combat.get("active") or not fighter or (combat.get("moved") or {}).get("id") == fighter["id"]:
@@ -787,6 +831,8 @@ class WorldEngine:
                 self.db.update_campaign(campaign_id, {"combat": combat})
                 notes.extend(self.revive_downed(campaign_id))
                 return rolls, notes
+        elif action == "yield":
+            notes.extend(self._give_up(campaign_id, combat, player, goal == "all"))
         elif action == "scare":
             roll_dict, summary = self.execute_skill_check(
                 campaign_id, player["id"], stat="CHA", skill="Intimidation", dc=13, reason="Effrayer l'ennemi")
@@ -926,7 +972,7 @@ class WorldEngine:
             if idx >= n:
                 idx = 0
                 combat["round"] = int(combat.get("round", 1)) + 1
-            if combatants[idx].get("alive", True) and combatants[idx].get("hp", 0) > 0:
+            if combatants[idx].get("alive", True) and combatants[idx].get("hp", 0) > 0 and not combatants[idx].get("yielded"):
                 combat["turn_index"] = idx
                 return
 
@@ -1040,7 +1086,7 @@ class WorldEngine:
             npc = self.db.get_npc(actor["id"])
             if npc and npc["campaign_id"] == campaign_id:
                 consequences._run_away(self, campaign_id, npc)
-            return [f"🏃 {actor['name']} s'est enfui du combat."]
+            return [f"🏃 {actor['name']} s'est enfui du combat, vivant."]
         steps = battle_map.escape(combat, actor)
         if steps:
             actor["x"], actor["y"] = steps[-1]
@@ -1070,6 +1116,7 @@ class WorldEngine:
                 "initiative": 0, "hp": int(npc.get("hp") or hp_max), "hp_max": hp_max, "ac": int(foe.get("ac", 12)),
                 "attack_bonus": int(foe.get("attack_bonus", 3)), "damage_dice": foe.get("damage_dice", "1d6+1"),
                 "xp_reward": 40, "gold_reward": int(foe.get("gold_reward", 10)), "loot": [], "voice_speaker": speaker,
+                "innocent": bool(foe.get("innocent")),
                 "voice_fx": fx, "defending": False, "alive": True, "location_id": camp.get("current_location_id", "")})
             notes.append(f"⚔️ {foe['name']} entre dans le combat (PV {hp_max}, CA {foe.get('ac', 12)}).")
         if notes:
@@ -1151,7 +1198,8 @@ class WorldEngine:
                 continue
 
             # C'est le tour d'un ennemi : choisir un PJ vivant
-            living_players = [c for c in combatants if c["kind"] == "player" and c.get("alive", True) and c["hp"] > 0]
+            living_players = [c for c in combatants if c["kind"] == "player" and c.get("alive", True) and c["hp"] > 0
+                              and not c.get("yielded")]
             if not living_players:
                 break
             m_rolls, m_notes, busy = self._morale(campaign_id, combat, actor, living_players)
@@ -1197,16 +1245,19 @@ class WorldEngine:
             c["held_by"] = captives.get(c["id"], {}).get("by_name", "")
         living_enemies = [c for c in combatants if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0
                           and not c["held_by"]]
-        living_players = [c for c in combatants if c["kind"] == "player" and c.get("alive", True) and c["hp"] > 0]
+        living_players = [c for c in combatants if c["kind"] == "player" and c.get("alive", True) and c["hp"] > 0
+                          and not c.get("yielded")]
 
         if not living_enemies:
             combat["active"] = False
-            total_xp = sum(int(c.get("xp_reward", 35)) for c in combatants if c["kind"] == "enemy")
-            total_gold = sum(int(c.get("gold_reward", 8)) for c in combatants if c["kind"] == "enemy" and not c.get("fled"))
+            worthy = [c for c in combatants if c["kind"] == "enemy" and not c.get("innocent")]
+            total_xp = sum(int(c.get("xp_reward", 35)) for c in worthy)
+            total_gold = sum(int(c.get("gold_reward", 8)) for c in worthy if not c.get("fled"))
             players = self.db.list_players(campaign_id)
-            notes = [f"🏆 VICTOIRE ! Tous les ennemis sont vaincus, en fuite ou maîtrisés (+{total_xp} XP et +{total_gold} pièces d'or partagés)."]
+            notes = [f"🏆 VICTOIRE ! Tous les ennemis sont vaincus, en fuite ou maîtrisés (+{total_xp} XP et +{total_gold} pièces d'or partagés)."
+                     if worthy else "🩶 Plus personne ne résiste. S'en prendre à qui ne menaçait pas le groupe ne rapporte rien."]
             if players:
-                xp_each = max(10, total_xp // len(players))
+                xp_each = max(10, total_xp // len(players)) if worthy else 0
                 gold_each = total_gold // len(players)
                 for p in players:
                     new_xp = int(p["xp"]) + xp_each
@@ -1235,6 +1286,12 @@ class WorldEngine:
                         },
                     )
             return True, notes
+
+        if not living_players and any(c.get("yielded") for c in combatants):
+            combat["active"] = False
+            captors = ", ".join(c["name"] for c in living_enemies[:3])
+            return True, ["🏳️ Le combat cesse.", *self.imprison(
+                campaign_id, [c["id"] for c in combatants if c["kind"] == "player"], captors)]
 
         if not living_players:
             combat["active"] = False

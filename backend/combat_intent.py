@@ -85,6 +85,21 @@ def improvised(text: str) -> dict[str, Any] | None:
     return None
 
 
+_YIELD = re.compile(
+    r"\b(?:me\s+rends|(?:nous|on)\s+(?:nous|se)\s+rend(?:ons)?|capitul\w+)\b(?!\s+(?:à|au|aux|chez|vers|dans|sur|compte)\b"
+    r"(?!\s+(?:gardes?|soldats?|toi|vous|eux)\b))|"
+    r"\b(?:jett?|dépos|pos|lâch)\w*\s+(?:les|mes|nos|mon|ma)\s+(?:armes?|épées?|haches?|arcs?|dagues?)\b(?!\s+(?:sur|dans|contre|vers|au)\b)",
+    re.I)
+
+
+def yields(text: str) -> str:
+    """'one' : ce héros se rend. 'all' : tout le groupe. '' : personne."""
+    said = [c for c in affirmed_clauses(text) if _ACTS.search(c) and _YIELD.search(c)]
+    if not said:
+        return ""
+    return "all" if any(re.search(r"\b(?:nous|on)\b", c, re.I) for c in said) else "one"
+
+
 _CROSS = re.compile(
     r"\btravers\w*|\bcontourn\w*|\bfaufil\w*|\bd[ée]pass\w*|\b(?:cour\w*|fonc\w*|pass\w*)\b.{0,30}?\b(?:entre|derri[èe]re|"
     r"au\s+milieu|jusqu\w*|[àa]\s+travers|devant)\b", re.I)
@@ -116,7 +131,7 @@ def destination(text: str, combatants: list[dict[str, Any]], me: str) -> str:
     if _AWAY.search(said):
         return "away"
     others = [c for c in combatants if c["id"] != me and c.get("alive", True) and int(c.get("hp", 0)) > 0]
-    named = next((c for field in ("name", "role") for c in others if _names(said, _words(c.get(field, "")))), None)
+    named = next((c for field in ("name", "role") for c in _best(said, others, field)), None)
     if named:
         return str(named["id"])
     side = next((name for name, words in _SIDES if re.search(rf"\b(?:{words})\b", said, re.I)), "")
@@ -139,12 +154,36 @@ def _names(clause: str, words: list[str]) -> bool:
     return any(SequenceMatcher(None, said, word).ratio() >= 0.85 for said in _words(clause) for word in words)
 
 
+def _score(clause: str, name: str) -> int:
+    """Nombre de mots du nom entendus : « gobelin gris » désigne le gris, pas le premier gobelin venu."""
+    return sum(_names(clause, [w]) for w in _words(name))
+
+
+def _best(clause: str, candidates: list[dict[str, Any]], field: str = "name") -> list[dict[str, Any]]:
+    scores = [_score(clause, c.get(field, "")) for c in candidates]
+    top = max(scores, default=0)
+    return [c for c, n in zip(candidates, scores) if top and n == top]
+
+
+def fallen(text: str, combatants: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """L'adversaire visé, s'il est déjà mort ou parti et qu'aucun vivant ne répond mieux à ce nom."""
+    foes = [c for c in combatants if c["kind"] == "enemy"]
+    up = [c for c in foes if c.get("alive", True) and int(c["hp"]) > 0]
+    gone = [c for c in foes if c not in up]
+    for clause in affirmed_clauses(text):
+        if _ACTS.search(clause) and re.search(rf"\b(?:{_KILL}|{_HIT}|{_GRAB})", clause, re.I):
+            found = _best(clause, gone)
+            if found and _score(clause, found[0]["name"]) > max((_score(clause, c["name"]) for c in up), default=0):
+                return found[0]
+    return None
+
+
 def _target(clause: str, verb: str, candidates: list[dict[str, Any]], speaker_id: str,
             held: set[str]) -> dict[str, Any] | None:
     another = bool(_ANOTHER.search(clause))
-    found = [c for c in candidates if _names(clause, _words(c["name"]))]
+    found = _best(clause, candidates)
     if not found and not another:
-        found = [c for c in candidates if _names(clause, _words(c.get("role", "")))]
+        found = _best(clause, candidates, "role")
     if not found and not another and re.search(_PRONOUN + rf"(?:{verb})", clause, re.I):
         found = candidates
     if not found:
