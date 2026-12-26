@@ -21,6 +21,7 @@
 
 - `data/tele/cartes/<lieu>.jpg` sert de fond à la carte de combat (télé, PC, téléphones). Un décor « <lieu> (nuit) » remplace celui du jour. Sans image, les dessins restent.
 - [build_images.py](../backend/build_images.py) peint portraits, décors et fonds de carte avec le ComfyUI et le Z-Image Turbo du PC, seulement si la carte graphique est libre.
+- Celui qui parle se tient dans le décor du lieu (`silhouettes/`) et les pions de combat portent son visage (`jetons/`). Le détourage repeint le personnage sur un fond vert avec la même graine : aucun modèle de plus.
 - Les meubles peints sur un fond ne bloquent pas les déplacements : seuls les obstacles dessinés comptent.
 
 ### 26 décembre 2026 — Corrections après l'essai avec le vrai Qwen

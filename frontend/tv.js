@@ -69,6 +69,7 @@
     if (hide) { faceId = ""; return; }
     if (faceId === speaker.id) return;
     faceId = speaker.id;
+    standIn(speaker);
     const key = speaker.image || `${speaker.id}|${speaker.name}|${JSON.stringify(speaker.look)}`;
     if (!faces.has(key)) faces.set(key, speaker.image || svgUrl(window.TvArt.portrait(speaker.look, speaker.color)));
     const img = $("faceImg");
@@ -82,6 +83,65 @@
     box.style.animation = "none";
     void box.offsetWidth;
     box.style.animation = "";
+  }
+
+  // Personnage détouré : il se tient dans le décor du moment, teinté par la lumière du lieu.
+  // Il est peint une fois dans un canvas, sans filtre permanent, pour ménager le Fire Stick.
+  let bodyKey = "";
+  function standIn(speaker) {
+    const wanted = !state.view?.combat || state.options.show === "decor" ? speaker.cutout : "";
+    const key = wanted ? `${wanted}|${sceneKey}` : "";
+    if (key && key === bodyKey) return;
+    bodyKey = key;
+    const stand = (on) => {
+      document.body.classList.toggle("standing", on);
+      show("faceBody", on);
+      show("faceImg", !on);
+    };
+    stand(false);
+    if (!wanted) return;
+    show("faceImg", false);
+    const img = new Image();
+    img.onerror = () => { if (bodyKey === key) { bodyKey = ""; stand(false); } };
+    img.onload = async () => {
+      const light = await placeLight();
+      if (bodyKey !== key) return;
+      const box = $("faceBody");
+      const g = box.getContext("2d");
+      const [w, h] = [(box.width = 672), (box.height = Math.round((672 * img.height) / img.width))];
+      g.drawImage(img, 0, 0, w, h);
+      g.globalCompositeOperation = "multiply";
+      g.fillStyle = light;
+      g.fillRect(0, 0, w, h);
+      const ground = g.createLinearGradient(0, h * 0.55, 0, h);
+      ground.addColorStop(0, "#fff");
+      ground.addColorStop(1, "#59565e");
+      g.fillStyle = ground;
+      g.fillRect(0, 0, w, h);
+      g.globalCompositeOperation = "destination-in";
+      g.drawImage(img, 0, 0, w, h);
+      g.globalCompositeOperation = "source-over";
+      stand(true);
+    };
+    img.src = wanted;
+  }
+
+  /** Couleur moyenne du décor affiché, éclaircie : elle teinte sans noircir le visage. */
+  let sceneImg = null;
+  async function placeLight() {
+    try {
+      await sceneImg.decode();
+      const c = document.createElement("canvas");
+      [c.width, c.height] = [16, 9];
+      const g = c.getContext("2d");
+      g.drawImage(sceneImg, 0, 0, 16, 9);
+      const px = g.getImageData(0, 0, 16, 9).data;
+      const sum = [0, 0, 0];
+      for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += px[i + k] / 144;
+      const top = Math.max(...sum, 1);
+      const bright = 0.72 + 0.28 * Math.min(1, top / 110);
+      return `rgb(${sum.map((v) => Math.round(255 * bright * (0.55 + 0.45 * (v / top)))).join(",")})`;
+    } catch { return "#ddd"; }
   }
 
   const svgUrl = (svg) => URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
@@ -105,6 +165,7 @@
     });
     img.onerror = () => { img.onerror = null; img.src = drawn(); };
     img.src = place.image || drawn();
+    sceneImg = img;
     $("backdrop").append(img);
   }
 

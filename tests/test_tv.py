@@ -189,6 +189,22 @@ class ScreenTests(unittest.TestCase):
         phone.get("/?key=cle-de-test-suffisante")
         self.assertEqual(phone.get(url).status_code, 200)
 
+    def test_cut_out_people_and_faces_on_tokens(self) -> None:
+        for kind, name in (("silhouettes", "Bram l'Aubergiste"), ("jetons", "Zombie")):
+            (self.media / kind).mkdir(parents=True)
+            (self.media / kind / f"{name}.webp").write_bytes(b"image")
+        bram = next(n for n in self.db.list_npcs(self.cid) if n["name"].startswith("Bram"))
+        speaker = tv.screens._speaker(bram["id"], "Bram l'Aubergiste")
+        self.assertTrue(speaker["cutout"].startswith("/tv/media/silhouettes/"))
+        self.assertEqual(tv.screens._speaker("x", "Inconnu")["cutout"], "")
+
+        self.engine.start_combat(self.cid, [{"name": "Zombie 2", "hp_max": 9, "ac": 10}, {"name": "Rat", "hp_max": 3, "ac": 10}])
+        snap = self.engine.get_snapshot(self.cid)
+        faces = {c["name"]: c["image"] for c in tv.view_of(snap)["combat"]["combatants"]}
+        self.assertTrue(faces["Zombie 2"].startswith("/tv/media/jetons/"))
+        self.assertEqual(faces["Rat"], "")
+        self.assertTrue(all("image" not in c for c in self.db.get_campaign(self.cid)["combat"]["combatants"]))
+
     # ---------- Direct ----------
     def listen(self) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=tv.QUEUE_SIZE)

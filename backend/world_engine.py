@@ -148,6 +148,8 @@ class WorldEngine:
             left = self._steps_left(combat, me) if me else 0
             combat["map"]["steps_left"] = left
             combat["map"]["image"] = tv.media_url("cartes", (current_loc or {}).get("name", ""))
+            for c in combat["combatants"]:
+                c["image"] = tv.media_url("jetons", c["name"]) or tv.media_url("jetons", re.sub(r"\s*#?\d+$", "", c["name"]))
             combat["map"]["reach"] = [list(cell) for cell, path in battle_map.explore(combat, me, left).items()
                                       if path] if me else []
 

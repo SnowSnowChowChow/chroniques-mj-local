@@ -46,6 +46,7 @@
         <path d="M${cx - 24} ${cy - 24} L${cx + 24} ${cy + 24} M${cx + 24} ${cy - 24} L${cx - 24} ${cy + 24}" stroke="#d8d2c4" stroke-width="10" stroke-linecap="round"/></g>`;
     }
     const hero = c.kind === "player";
+    const side = hero ? "#2f5f96" : "#8e302c";
     const pct = Math.max(0, Math.min(1, c.hp / Math.max(1, c.hp_max)));
     const ring = 2 * Math.PI * 41;
     const hpColor = pct <= 0.3 ? "#f0746d" : pct <= 0.6 ? "#f0c25b" : "#62d39b";
@@ -53,10 +54,14 @@
       <title>${esc(c.name)} — ${c.hp}/${c.hp_max} PV${c.held_by ? `, otage de ${esc(c.held_by)}` : ""}</title>
       ${target ? `<circle cx="${cx}" cy="${cy}" r="49" fill="none" stroke="#ff8a84" stroke-width="5" stroke-dasharray="14 9"/>` : ""}
       ${current ? `<circle cx="${cx}" cy="${cy}" r="49" fill="none" stroke="#f5cf80" stroke-width="7"/>` : ""}
-      <circle cx="${cx}" cy="${cy}" r="41" fill="${hero ? "#2f5f96" : "#8e302c"}" stroke="#0b0d13" stroke-width="9"/>
+      <circle cx="${cx}" cy="${cy}" r="41" fill="${side}" stroke="#0b0d13" stroke-width="9"/>
+      ${c.image ? `<image href="${esc(c.image)}" x="${cx - 40}" y="${cy - 40}" width="80" height="80"/>
+      <circle cx="${cx}" cy="${cy}" r="47" fill="none" stroke="${side}" stroke-width="5"/>` : ""}
       <circle cx="${cx}" cy="${cy}" r="41" fill="none" stroke="${hpColor}" stroke-width="8"
         stroke-dasharray="${ring * pct} ${ring}" transform="rotate(-90 ${cx} ${cy})"/>
-      <text x="${cx}" y="${cy + 13}" text-anchor="middle" font-size="38" font-weight="700" fill="#fff">${esc(mark)}</text>
+      ${c.image ? `<circle cx="${cx - 33}" cy="${cy - 31}" r="18" fill="${side}" stroke="#0b0d13" stroke-width="3"/>
+      <text x="${cx - 33}" y="${cy - 24}" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">${esc(mark)}</text>`
+      : `<text x="${cx}" y="${cy + 13}" text-anchor="middle" font-size="38" font-weight="700" fill="#fff">${esc(mark)}</text>`}
       ${c.held_by ? `<text x="${cx + 30}" y="${cy - 22}" text-anchor="middle" font-size="34">🔗</text>` : ""}
       ${big ? `<text x="${cx}" y="${cy + 70}" text-anchor="middle" class="bm-name">${esc(c.name.split(" ")[0])}</text>` : ""}
     </g>`;

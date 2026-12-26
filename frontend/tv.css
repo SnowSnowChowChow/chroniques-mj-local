@@ -35,6 +35,10 @@ h1, h2, .face strong { font-family: Cinzel, Georgia, "Noto Serif", serif; font-w
 .face figcaption { position: absolute; left: 37.5vw; bottom: 32vh; width: 50vw; text-shadow: 0 0.2vw 0.9vw #000, 0 0 0.4vw #000; }
 .face strong { display: block; font-size: 3.5vw; line-height: 1.1; color: #f8dca0; }
 .face span { font-size: 1.8vw; }
+/* Personnage détouré : debout dans le décor, sans médaillon. */
+.standing .face { left: 3vw; height: 86vh; }
+.face canvas { display: block; height: 100%; }
+.standing .face figcaption { left: 39vw; bottom: 32vh; }
 @keyframes enter { from { opacity: 0; transform: translateX(-3vw); } }
 
 .words {

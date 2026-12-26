@@ -33,6 +33,8 @@ MEDIA_KINDS = {
     "portraits": {".png", ".jpg", ".jpeg", ".webp"},
     "decors": {".png", ".jpg", ".jpeg", ".webp"},
     "cartes": {".png", ".jpg", ".jpeg", ".webp"},
+    "silhouettes": {".png", ".webp"},  # personnages détourés, posés dans le décor
+    "jetons": {".png", ".webp"},  # visages ronds des pions de combat
     "musiques": {".mp3", ".ogg", ".m4a", ".wav"},
 }
 PENDING_TTL = 600
@@ -169,7 +171,7 @@ def look_of(name: str, role: str = "", personality: str = "", voice: str = "") -
     }
 
 
-_FIGHTER = ("id", "name", "kind", "x", "y", "hp", "hp_max", "alive", "held_by", "fled", "fleeing", "yielded")
+_FIGHTER = ("id", "name", "kind", "x", "y", "hp", "hp_max", "alive", "held_by", "fled", "fleeing", "yielded", "image")
 
 
 def view_of(snap: dict[str, Any]) -> dict[str, Any]:
@@ -414,6 +416,7 @@ class Screens:
         return {
             "id": speaker_id or plain(name), "name": name, "role": npc.get("role", ""),
             "color": npc.get("avatar_color", "#d4a853"), "image": media_url("portraits", name),
+            "cutout": media_url("silhouettes", name),
             "look": look_of(name, npc.get("role", ""), npc.get("personality", ""), npc.get("voice_speaker", "")),
         }
 
