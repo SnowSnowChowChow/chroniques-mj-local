@@ -27,6 +27,9 @@ _FIGHTER = re.compile(r"\b(?:gardes?|milic\w+|soldats?|capitaine|sergent|chevali
                       r"paladin|chasseur|vétéran|agent de sécurité|brute)\b", re.I)
 _COWARD = re.compile(r"\b(?:lâche|peureu\w+|craintif|craintive|couard\w*|trouillard\w*|nerveu\w+|timide)\b", re.I)
 
+_VILLAIN = re.compile(r"\b(?:bandits?|brigands?|cultistes?|assassins?|tueu\w+|nécromancien\w*|pirates?|pillards?|esclavagistes?|"
+                      r"voleu\w+|contrebandi\w+|gangsters?|maraudeu\w+|tortionnaires?|antagoniste|traîtres?|sectes?)\b", re.I)
+
 _INSULT = re.compile(r"\b(?:connards?|connasse|salauds?|salope|enculés?|abrutie?s?|crétine?s?|imbéciles?|idiote?s?|bâtards?|"
                      r"ordures?|ta\s+gueule|ferme-la|va\s+te\s+faire|de\s+merde|fils\s+de\s+pute|minable|je\s+l['’]insulte)\b", re.I)
 _THEFT = re.compile(r"\b(?:vol(?:e|er|ons)(?!\s+(?:au|à|vers|en)\b)|dérob\w+|cambriol\w+|détrouss\w+|chaparde\w*|"
@@ -60,6 +63,11 @@ def is_monster(npc: dict[str, Any]) -> bool:
 
 def is_notable(npc: dict[str, Any]) -> bool:
     return bool(_NOTABLE.search(_about(npc))) and not is_monster(npc)
+
+
+def is_innocent(npc: dict[str, Any]) -> bool:
+    """L'abattre n'a rien d'une victoire : ni expérience, ni or."""
+    return not is_monster(npc) and not _VILLAIN.search(_about(npc)) and int(npc.get("relation", 0)) > -25
 
 
 def read_words(text: str) -> tuple[int, str]:
@@ -155,7 +163,7 @@ def _guards(camp: dict[str, Any], count: int) -> list[dict[str, Any]]:
     modern = re.search(r"cyber|futur|spatial|science|2\d{3}", f"{camp.get('genre', '')} {camp.get('title', '')}", re.I)
     noun = "agent de sécurité" if modern else "garde"
     return [{"name": f"{rank} {noun}", "role": "Garde", "hp_max": 16, "ac": 14, "attack_bonus": 4, "damage_dice": "1d8+1",
-             "gold_reward": 0} for rank in ("Premier", "Deuxième", "Troisième", "Quatrième")[:count]]
+             "gold_reward": 0, "innocent": True} for rank in ("Premier", "Deuxième", "Troisième", "Quatrième")[:count]]
 
 
 def _run_away(engine: Any, campaign_id: str, npc: dict[str, Any]) -> str:
@@ -251,7 +259,8 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
             db.update_campaign(campaign_id, {"director_meta": meta})
 
     foes = [{"name": n["name"], "npc_id": n["id"], "ac": n["ac"], "attack_bonus": n["attack_bonus"],
-             "damage_dice": n["damage_dice"], "role": n["role"]} for n in fighters]
+             "damage_dice": n["damage_dice"], "role": n["role"],
+             "innocent": not is_monster(n)} for n in fighters]
     if level == 5 and dead and not is_monster(dead):
         guards = _guards(camp, min(4, len(db.list_players(campaign_id)) + 1))
         foes += guards
@@ -301,7 +310,7 @@ def spread(engine: Any, campaign_id: str) -> list[str]:
     for deed in meta.get("deeds") or []:
         age = _now(camp) - int(deed["at"])
         if deed.get("guards") and age >= GUARDS_AFTER and not fighting:
-            deed["guards"], changed = False, True
+            deed["guards"], deed["arrest"], changed = False, True, True
             spec = ", ".join(f"{g['name']}:16:14:4:1d8+1" for g in _guards(camp, 2))
             meta["pending_events"] = (list(meta.get("pending_events") or []) + [
                 f"[GARDES] Deux gardes, prévenus par un témoin, viennent arrêter {deed['actor']} pour ceci : {deed['what']}. Ils "

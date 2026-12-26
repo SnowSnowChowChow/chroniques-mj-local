@@ -8,6 +8,15 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 26 décembre 2026 — Corrections après l'essai avec le vrai Qwen
+
+- « Je me rends » (un héros) et « Nous nous rendons » (le groupe) comptent vraiment : l'ennemi cesse de frapper, le combat s'arrête quand plus aucun héros ne se bat, et les héros portent l'état « Prisonnier » jusqu'à une évasion réussie, une libération racontée ou un nouveau combat. Les morts-vivants ne font pas de quartier.
+- Tuer quelqu'un qui ne menaçait pas le groupe, ou les gardes venus l'arrêter, ne rapporte ni XP ni or. Les monstres, bandits et autres malfaiteurs rapportent toujours.
+- Chaque réplique porte le nom exact de son personnage. Un adversaire mort ou parti ne parle plus. « J'attaque le gobelin gris » vise bien le gris.
+- Frapper un adversaire déjà mort ne coûte pas le tour et ne déclenche aucun jet. Le MJ est averti quand personne n'a frappé les héros.
+- Deux mots ne se collent plus quand une espace finit le morceau reçu avec une balise.
+- Limite connue : le MJ raconte encore parfois un coup réussi comme un coup manqué. Les PV affichés font foi.
+
 ### Poids des actes — 26 décembre 2026
 
 - [x] **Gravité de 0 à 5** ([consequences.py](../backend/consequences.py)) : le moteur pèse l'acte, applique relations, réactions des témoins, gardes, rumeur et réputation, puis impose le résultat au MJ.

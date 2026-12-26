@@ -273,6 +273,101 @@ class UnderstandingTests(FightScene):
         self.assertEqual(combat_intent.moves("Je me rends à la tour."), "move")
 
 
+class CorrectionTests(FightScene):
+    """Défauts vus en jouant avec le vrai Qwen."""
+
+    def conds(self, player) -> list[str]:
+        return self.db.get_player(player["id"])["conditions"]
+
+    async def test_surrender_ends_the_fight_and_has_a_price(self) -> None:
+        self.fight({"name": "Garde", "hp_max": 20})
+        self.dice(15)
+        first = await self.says("Je me rends.")
+        self.assertTrue(self.combat()["active"])  # Lyana se bat encore
+        self.assertFalse(any(f.startswith("🩸 Garde frappe " + self.hero["name"]) for f in first["facts"]))
+        self.db.update_player(self.friend["id"], {"hp": 20})
+        self.hero, self.friend = self.friend, self.hero
+        result = await self.says("Je me rends aussi.")
+        self.assertFalse(self.combat()["active"])
+        self.assertTrue(any("prisonnier de Garde" in f for f in result["facts"]), result["facts"])
+        self.assertIn("Prisonnier", self.conds(self.hero))
+        self.assertFalse(any("VICTOIRE" in f for f in result["facts"]))
+        await self.says("Je regarde mes gardiens.")
+        self.assertIn("[REDDITION]", self.prompts[-1])
+        self.assertIn("PRISONNIER :", self.prompts[-1])
+        self.assertTrue(self.engine.release(self.cid, self.hero["id"]))
+        self.assertNotIn("Prisonnier", self.conds(self.hero))
+
+    async def test_whole_group_yields_and_escape_needs_a_success(self) -> None:
+        self.fight({"name": "Garde", "hp_max": 20})
+        await self.says("Nous nous rendons.")
+        self.assertFalse(self.combat()["active"])
+        self.assertIn("Prisonnier", self.conds(self.friend))
+        for value, free in ((2, False), (18, True)):
+            self.dice(value)
+            answers = iter(("[ROLL: stat=DEX skill=Discrétion dc=12 reason=Évasion]", "[NARRATEUR] Les liens bougent."))
+
+            async def stream(**_):
+                yield next(answers)
+
+            with patch.object(llama_service, "stream_chat", stream):
+                await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Je me détache de mes liens.")
+            self.assertEqual("Prisonnier" not in self.conds(self.hero), free)
+
+    async def test_the_undead_take_no_prisoners(self) -> None:
+        self.fight({"name": "Squelette", "hp_max": 20})
+        result = await self.says("Je me rends.")
+        self.assertTrue(any("pas de quartier" in f for f in result["facts"]))
+        self.assertTrue(self.combat()["active"])
+
+    def test_yield_words(self) -> None:
+        for text, wanted in (("Je me rends.", "one"), ("On se rend !", "all"), ("Je dépose les armes.", "one"),
+                             ("Je me rends à la forge.", ""), ("Je me rends compte du danger.", ""), ("Je ne me rends pas.", ""),
+                             ("Je me rends aux gardes.", "one"), ("Je jette mon arme sur le garde.", "")):
+            self.assertEqual(combat_intent.yields(text), wanted, text)
+
+    async def test_murder_pays_nothing_but_monsters_do(self) -> None:
+        for name, role, paid in (("Aldric", "Roi", False), ("Vrik", "Chaman gobelin", True), ("Rufus", "Bandit", True)):
+            self.alone()
+            self.db.update_campaign(self.cid, {"combat": {"active": False}, "director_meta": {}})
+            self.npc(name, role=role, hp=1, ac=5)
+            before = self.db.get_player(self.hero["id"])
+            self.dice(15)
+            result = await self.says(f"J'attaque {name}.")
+            after = self.db.get_player(self.hero["id"])
+            self.assertEqual((after["xp"], after["gold"]) != (before["xp"], before["gold"]), paid, result["facts"])
+
+    async def test_each_goblin_speaks_under_its_own_name(self) -> None:
+        self.fight({"name": "Gobelin gris", "hp_max": 20}, {"name": "Gobelin roux", "hp_max": 20}, {"name": "Chef Groz", "hp_max": 9})
+        self.kill("Chef Groz")
+        result = await self.says("Je dis bonjour.", "[PNJ:Gobelin roux|rage] Je vais te tuer !\n[PNJ:Chef Groz|rage] Je suis vivant !\n"
+                                                    "[PNJ:Gobelin borgne|rage] Et moi, je te mords !")
+        self.assertEqual([m["speaker_name"] for m in result["messages"]], ["Gobelin roux", "Gobelin borgne"])
+
+    async def test_the_named_goblin_is_the_one_hit(self) -> None:
+        self.fight({"name": "Gobelin gris", "hp_max": 20}, {"name": "Gobelin roux", "hp_max": 20})
+        result = await self.says("J'attaque le gobelin roux.")
+        self.assertTrue(any("→ Gobelin roux" in r["label"] for r in result["rolls"]), result["facts"])
+
+    async def test_striking_a_corpse_invents_nothing(self) -> None:
+        self.fight({"name": "Gobelin gris", "hp_max": 20}, {"name": "Chef Groz", "hp_max": 9})
+        self.kill("Chef Groz")
+        result = await self.says("J'attaque le chef Groz.")
+        self.assertEqual(result["rolls"], [])
+        self.assertTrue(any("est déjà mort" in f for f in result["facts"]))
+        self.assertEqual(self.engine.current_fighter(self.cid)["id"], self.hero["id"])
+        self.assertIn("PERSONNE N'A FRAPPÉ LES HÉROS", self.prompts[-1])
+
+    async def test_words_never_stick_together(self) -> None:
+        async def stream(**_):
+            for token in ("[NARRATEUR] Les gardes se lèvent ", "et la porte claque."):
+                yield token
+
+        with patch.object(llama_service, "stream_chat", stream):
+            result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Je regarde la salle.")
+        self.assertIn("se lèvent et la porte", result["messages"][0]["text"])
+
+
 class RepetitionTests(unittest.TestCase):
     def test_same_idea_in_other_words(self) -> None:
         said = [_ideas("Quarante-deux rangées de choux piétinées cette nuit, et mon père m'accuse.")]

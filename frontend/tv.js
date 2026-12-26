@@ -165,7 +165,7 @@
       const name = document.createElement("span");
       name.textContent = `${c.kind === "player" ? "🛡️" : "⚔️"} ${c.name}`;
       const hp = document.createElement("span");
-      hp.textContent = c.fled ? "En fuite" : `${c.fleeing ? "Fuit · " : ""}${Math.max(0, c.hp)}/${c.hp_max}`;
+      hp.textContent = c.fled ? "En fuite" : `${c.yielded ? "Se rend · " : c.fleeing ? "Fuit · " : ""}${Math.max(0, c.hp)}/${c.hp_max}`;
       line.append(name, hp);
       const bar = document.createElement("div");
       bar.className = `bar ${pct <= 0.3 ? "low" : pct <= 0.6 ? "mid" : ""}`;
@@ -185,7 +185,9 @@
       const total = document.createElement("b");
       total.textContent = r.total;
       const verdict = r.is_critical_success ? "Critique !" : r.is_critical_failure ? "Échec critique" : good ? "Réussite" : bad ? "Échec" : "";
-      box.append(`${[r.label || r.expression, verdict].filter(Boolean).join(" · ")}`, total);
+      const label = document.createElement("span");
+      label.textContent = [verdict, r.label || r.expression].filter(Boolean).join(" · ");
+      box.append(label, total);
       $("dice").append(box);
       setTimeout(() => box.remove(), 7000);
     }

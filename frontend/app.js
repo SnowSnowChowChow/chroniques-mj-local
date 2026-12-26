@@ -1107,7 +1107,7 @@
             <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
             <div class="pj-meta-row">
               <span>❤️ ${c.hp}/${c.hp_max} PV ${c.defending ? "· 🛡️ Défense (+2 CA)" : ""}</span>
-              <span>${c.fled ? "🏃 En fuite" : !c.alive || c.hp <= 0 ? "Vaincu" : c.fleeing ? "😱 Fuit" : c.held_by ? `🔗 Otage de ${escapeHtml(c.held_by)}` : "Actif"}</span>
+              <span>${c.fled ? "🏃 En fuite" : !c.alive || c.hp <= 0 ? "Vaincu" : c.yielded ? "🏳️ S'est rendu" : c.fleeing ? "😱 Fuit" : c.held_by ? `🔗 Otage de ${escapeHtml(c.held_by)}` : "Actif"}</span>
             </div>
           </div>
         `;
