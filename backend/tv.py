@@ -32,6 +32,7 @@ MEDIA_DIR = DATA_DIR / "tele"
 MEDIA_KINDS = {
     "portraits": {".png", ".jpg", ".jpeg", ".webp"},
     "decors": {".png", ".jpg", ".jpeg", ".webp"},
+    "cartes": {".png", ".jpg", ".jpeg", ".webp"},
     "musiques": {".mp3", ".ogg", ".m4a", ".wav"},
 }
 PENDING_TTL = 600
@@ -178,12 +179,13 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
     combat = snap.get("combat") or {}
     genre = f"{camp.get('genre', '')} {camp.get('title', '')}"
     scene = scene_of(here, genre)
+    light = light_of(camp.get("time_of_day", ""))
     view: dict[str, Any] = {
         "campaign": {"id": camp["id"], "title": camp["title"]},
         "place": {"id": here.get("id", ""), "name": here.get("name", ""), "scene": scene,
-                  "image": media_url("decors", here.get("name", ""))},
+                  "image": media_url("decors", here.get("name", ""), light)},
         "clock": f"Jour {camp.get('day', 1)} · {camp.get('time_formatted') or camp.get('time_of_day', '')}",
-        "light": light_of(camp.get("time_of_day", "")),
+        "light": light,
         "weather": weather_of(camp.get("weather", "")),
         "music": "combat" if combat.get("active") else zone_of(here, scene),
         "combat": None,
@@ -191,7 +193,7 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
     if combat.get("active") and combat.get("map"):
         grid = combat["map"]
         view["combat"] = {
-            "map": {k: grid.get(k) for k in ("w", "h", "theme", "blocked")},
+            "map": {k: grid.get(k) for k in ("w", "h", "theme", "blocked", "image")},
             "round": combat.get("round", 1),
             "turn_index": combat.get("turn_index", 0),
             "combatants": [{k: c[k] for k in _FIGHTER if k in c} for c in combat.get("combatants") or []],
@@ -215,10 +217,17 @@ def _url(kind: str, path: Path) -> str:
     return f"/tv/media/{kind}/{quote(path.name)}?v={int(path.stat().st_mtime)}"
 
 
-def media_url(kind: str, name: str) -> str:
-    """Image déposée dans data/tele, reconnue à son nom de fichier (« Bram l'Aubergiste.png »)."""
+def media_url(kind: str, name: str, light: str = "") -> str:
+    """Image déposée dans data/tele, reconnue à son nom de fichier (« Bram l'Aubergiste.png »).
+
+    « Le Vieux Moulin (nuit).jpg » remplace « Le Vieux Moulin.jpg » quand la partie en est à ce moment du jour.
+    """
     wanted = plain(name)
-    match = next((p for p in _media_files(kind) if wanted and plain(p.stem) == wanted), None)
+    if not wanted:
+        return ""
+    files = {plain(p.stem): p for p in reversed(_media_files(kind))}
+    match = files.get(f"{wanted} {light}") if light else None
+    match = match or files.get(wanted)
     return _url(kind, match) if match else ""
 
 
@@ -503,7 +512,8 @@ async def tv_status(request: Request) -> dict[str, Any]:
 
 @router.get("/tv/media/{kind}/{name}")
 async def tv_media(request: Request, kind: str, name: str) -> FileResponse:
-    if not _allowed(request):
+    # Un téléphone de la table affiche aussi le fond de la carte de combat.
+    if not (_allowed(request) or getattr(request.state, "has_key", False)):
         raise HTTPException(status_code=401, detail="Télé non autorisée.")
     # On cherche le nom dans la liste du dossier : un chemin fabriqué ne correspond à rien.
     match = next((p for p in _media_files(kind) if p.name == name), None) if kind in MEDIA_KINDS else None

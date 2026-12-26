@@ -67,7 +67,8 @@
     const theme = THEMES[map.theme] || THEMES.plaine;
     const [w, h] = [map.w * CELL, map.h * CELL];
     let spots = "";
-    for (let x = 0; x < map.w; x++) {
+    // Fond peint du lieu s'il existe ; sinon, ou s'il ne se charge pas, le terrain dessiné.
+    for (let x = 0; x < map.w && !map.image; x++) {
       for (let y = 0; y < map.h; y++) {
         const n = noise(x, y);
         if (n > 0.45) spots += `<circle cx="${(x + noise(x, y, 1)) * CELL}" cy="${(y + noise(x, y, 2)) * CELL}" r="${18 + n * 40}" fill="${theme.spot}"/>`;
@@ -88,7 +89,8 @@
       .map((c) => token(c, mark[c.id], { current: c.id === current, target: c.id === targetId, big })).join("");
     return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Carte de combat"><svg width="${w}" height="${h}">
       <rect width="${w}" height="${h}" fill="${theme.ground}"/>${spots}
-      <path d="${lines}" stroke="#ffffff1c" stroke-width="2" fill="none"/>${reach}${walls}${tokens}</svg></svg>`;
+      ${map.image ? `<image href="${esc(map.image)}" width="${w}" height="${h}" preserveAspectRatio="xMidYMid slice"/>` : ""}
+      <path d="${lines}" stroke="${map.image ? "#ffffff40" : "#ffffff1c"}" stroke-width="2" fill="none"/>${reach}${walls}${tokens}</svg></svg>`;
   }
 
   window.BattleMap = {

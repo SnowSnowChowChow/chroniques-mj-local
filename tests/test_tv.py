@@ -165,6 +165,30 @@ class ScreenTests(unittest.TestCase):
             if tracks[0].startswith("/static/"):
                 self.assertEqual(tele.get(tracks[0]).status_code, 200)
 
+    def test_painted_map_and_night_scenery(self) -> None:
+        snap = self.engine.get_snapshot(self.cid)
+        here = snap["current_location"]["name"]
+        for kind, name in (("decors", here), ("decors", f"{here} (nuit)"), ("cartes", here)):
+            (self.media / kind).mkdir(parents=True, exist_ok=True)
+            (self.media / kind / f"{name}.jpg").write_bytes(b"image")
+        self.db.update_campaign(self.cid, {"time_of_day": "Midi"})
+        self.assertNotIn("nuit", tv.view_of(self.engine.get_snapshot(self.cid))["place"]["image"])
+        self.db.update_campaign(self.cid, {"time_of_day": "Nuit"})
+        self.assertIn("nuit", tv.view_of(self.engine.get_snapshot(self.cid))["place"]["image"])
+
+        self.engine.start_combat(self.cid, [{"name": "Bandit", "hp_max": 9, "ac": 10}])
+        snap = self.engine.get_snapshot(self.cid)
+        url = snap["combat"]["map"]["image"]
+        self.assertTrue(url.startswith("/tv/media/cartes/"))
+        self.assertEqual(tv.view_of(snap)["combat"]["map"]["image"], url)
+        self.assertNotIn("image", self.db.get_campaign(self.cid)["combat"]["map"])
+        # Le PC et un téléphone de la table la voient, un inconnu non.
+        self.assertEqual(self.pc.get(url).status_code, 200)
+        phone = TestClient(main.app, base_url="https://192.168.1.10:8443", client=("192.168.1.50", 5000))
+        self.assertEqual(phone.get(url).status_code, 401)
+        phone.get("/?key=cle-de-test-suffisante")
+        self.assertEqual(phone.get(url).status_code, 200)
+
     # ---------- Direct ----------
     def listen(self) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=tv.QUEUE_SIZE)

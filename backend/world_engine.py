@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any
 
-from . import battle_map, consequences
+from . import battle_map, consequences, tv
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -147,6 +147,7 @@ class WorldEngine:
             me = next((c for c in combat["combatants"] if fighter and c["id"] == fighter["id"]), None)
             left = self._steps_left(combat, me) if me else 0
             combat["map"]["steps_left"] = left
+            combat["map"]["image"] = tv.media_url("cartes", (current_loc or {}).get("name", ""))
             combat["map"]["reach"] = [list(cell) for cell, path in battle_map.explore(combat, me, left).items()
                                       if path] if me else []
 

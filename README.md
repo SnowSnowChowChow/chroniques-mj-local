@@ -76,8 +76,11 @@ Si la télé se met en veille : Paramètres du Fire Stick, **Affichage et sons**
 
 **Vos propres images et musiques** remplacent les dessins et morceaux fournis. Déposez-les dans `data/tele/` :
 - `portraits/Bram l'Aubergiste.png` : le nom du fichier est celui du PNJ.
-- `decors/La Forge des Pierres-Rouges.jpg` : le nom du fichier est celui du lieu (16:9 conseillé).
+- `decors/La Forge des Pierres-Rouges.jpg` : le nom du fichier est celui du lieu (16:9 conseillé). `La Forge des Pierres-Rouges (nuit).jpg` prend sa place la nuit (aussi `(aube)`, `(jour)` et `(crepuscule)`).
+- `cartes/La Forge des Pierres-Rouges.jpg` : le sol de la carte de combat dans ce lieu, vu de dessus (4:3). Il s'affiche sur la télé, le PC et les téléphones.
 - `musiques/combat 1.mp3`, `musiques/combat 2.mp3` : le premier mot est la zone (`taverne`, `forge`, `foret`, `plaine`, `lac`, `ville`, `chateau`, `maison`, `temple`, `donjon`, `grotte`, `ruines`, `vaisseau`, `cyber`, `combat`) ou une ambiance de repli (`taverne`, `nature`, `ville`, `mystere`, `machine`). Pour plusieurs zones, séparez-les du titre par un tiret : `foret lac - Sirènes.ogg`. Plusieurs morceaux d'une même zone alternent.
+
+Pour peindre toutes les images d'un scénario avec ComfyUI et Z-Image Turbo, s'ils sont installés sur le PC : `python -m backend.build_images data/scenarios/images/<scénario>.json`, hors partie. Le format du fichier est décrit en tête de [build_images.py](backend/build_images.py).
 
 Cet écran n'utilise ni la carte graphique ni le modèle. Son port (`MJ_TV_PORT`, 8001 par défaut) ne sert que cette page : aucune fiche, aucune action et aucun secret du scénario n'y passent.
 

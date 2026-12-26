@@ -16,6 +16,12 @@
 - Les caractères chinois, russes, etc. sont retirés du récit. Les mots anglais isolés restent possibles.
 - À vérifier avec le vrai Qwen.
 
+### 26 décembre 2026 — Images peintes par scénario
+
+- `data/tele/cartes/<lieu>.jpg` sert de fond à la carte de combat (télé, PC, téléphones). Un décor « <lieu> (nuit) » remplace celui du jour. Sans image, les dessins restent.
+- [build_images.py](../backend/build_images.py) peint portraits, décors et fonds de carte avec le ComfyUI et le Z-Image Turbo du PC, seulement si la carte graphique est libre.
+- Les meubles peints sur un fond ne bloquent pas les déplacements : seuls les obstacles dessinés comptent.
+
 ### 26 décembre 2026 — Corrections après l'essai avec le vrai Qwen
 
 - « Je me rends » (un héros) et « Nous nous rendons » (le groupe) comptent vraiment : l'ennemi cesse de frapper, le combat s'arrête quand plus aucun héros ne se bat, et les héros portent l'état « Prisonnier » jusqu'à une évasion réussie, une libération racontée ou un nouveau combat. Les morts-vivants ne font pas de quartier.
@@ -111,7 +117,6 @@ Les points BUG-5 et BUG-7 étaient annoncés comme corrigés, mais ne l'étaient
 | Sauvegardes | Copie SQLite au premier démarrage du jour. Export ZIP complet restauré dans un dossier de test. Les modèles et exécutables restent sur la machine. |
 
 [Résultats détaillés et restauration](VALIDATION_50.md) · [Audit initial](AUDIT_PROJET.md)
-
 
 | Brique | État | Implémentation actuelle | Performances mesurées (RTX 5070) |
 |---|---|---|---|

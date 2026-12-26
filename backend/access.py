@@ -122,6 +122,7 @@ class AccessMiddleware:
         if table or (method in ("GET", "HEAD") and (path == "/" or path.startswith("/static/"))):
             return 0, ""
         if tv.is_open(method, path):  # la télé présente son propre jeton, contrôlé par ces routes
+            scope["state"]["has_key"] = _has_key(scope)
             return 0, ""
         if not _has_key(scope):
             return 401, "Accès refusé : scannez le QR code affiché sur le PC de la table."
