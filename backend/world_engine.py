@@ -726,6 +726,12 @@ class WorldEngine:
         self.db.update_campaign(campaign_id, {"director_meta": meta})
         return [f"⛓️ {', '.join(names)} : prisonnier de {captors}, désarmé et surveillé."]
 
+    def break_free(self, campaign_id: str, player: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+        roll, summary = self.execute_skill_check(campaign_id, player["id"], stat="DEX", skill="Discrétion", dc=14, reason="S'évader")
+        if roll["success"]:
+            return [roll], [summary, *self.release(campaign_id, player["id"])]
+        return [roll], [summary, f"⛓️ {player['name']} reste prisonnier : ses liens tiennent, ses gardiens le retiennent, il n'a pas bougé."]
+
     def release(self, campaign_id: str, player_id: str = "") -> list[str]:
         notes = []
         for p in self.db.list_players(campaign_id):

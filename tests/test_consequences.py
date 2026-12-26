@@ -10,7 +10,7 @@ from unittest.mock import patch
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from test_revision_v35 import Table  # noqa: E402
 
-from backend import battle_map, combat_intent, consequences  # noqa: E402
+from backend import battle_map, blows, combat_intent, consequences  # noqa: E402
 from backend.gm_orchestrator import _ideas, _same_idea, _worn_topics, llama_service  # noqa: E402
 
 
@@ -366,6 +366,58 @@ class CorrectionTests(FightScene):
         with patch.object(llama_service, "stream_chat", stream):
             result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Je regarde la salle.")
         self.assertIn("se lèvent et la porte", result["messages"][0]["text"])
+
+
+class FaithfulTests(FightScene):
+    HIT = "⚔️ Lyana touche Gobelin roux avec Dagues (jet 11 vs CA 11) et inflige 9 dégâts (3/12 PV restants)."
+    MISS = "🛡️ Lyana attaque Gobelin roux avec Dagues (jet 5 vs CA 11) mais le coup est paré ou esquivé."
+    HURT = "🩸 Gobelin gris frappe Thorin (jet 25 vs CA 16) et inflige 6 dégâts (22/28 PV)."
+
+    def watch(self, *facts):
+        return blows.Watch(list(facts), ["Thorin", "Lyana"], ["Gobelin gris", "Gobelin roux"], True)
+
+    def test_a_hit_is_never_told_as_a_miss(self) -> None:
+        told = "Lyana se jette vers le gobelin roux — mais son arme fend l'air vide."
+        self.assertEqual(self.watch(self.HIT, self.HURT).fix(told), "Le coup de Lyana porte et blesse Gobelin roux.")
+        self.assertEqual(self.watch(self.MISS).fix(told), told)
+        true = "La hache fend l'air et s'enfonce dans la poitrine du gobelin roux."
+        self.assertEqual(self.watch(self.HIT).fix(true), true)
+
+    def test_a_miss_is_never_told_as_a_wound(self) -> None:
+        told = "La dague de Lyana entaille le bras du gobelin roux."
+        self.assertEqual(self.watch(self.MISS).fix(told), "Le coup de Lyana manque Gobelin roux.")
+        self.assertEqual(self.watch(self.HIT).fix(told), told)
+
+    def test_no_invented_blow_on_a_hero(self) -> None:
+        told = "La massue du roux percute l'épaule de Thorin."
+        self.assertEqual(self.watch(self.HIT).fix(told), "")
+        self.assertEqual(self.watch(self.HURT).fix(told), told)
+        for kept in ("Le gobelin roux va frapper Thorin.", "Thorin frappe le gobelin roux.", "Le roux recule d'un pas.",
+                     "Le gobelin gris lève sa massue vers Thorin."):
+            self.assertEqual(self.watch(self.HIT).fix(kept), kept)
+
+    def test_mixed_blows_are_not_confused(self) -> None:
+        missed = "💨 Gobelin gris attaque Thorin (jet 8 vs CA 16) mais manque son coup !"
+        told = "Thorin esquive la massue du gris."
+        self.assertEqual(self.watch(self.HIT, missed).fix(told), told)
+
+    async def test_the_table_hears_the_truth(self) -> None:
+        self.fight({"name": "Brute", "hp_max": 60, "ac": 5})
+        self.dice(15)
+        result = await self.says("J'attaque la brute.", f"[NARRATEUR] L'arme de {self.hero['name']} fend le vide. La salle retient son 声明souffle.")
+        text = " ".join(m["text"] for m in result["messages"])
+        self.assertIn("porte et blesse Brute", text)
+        self.assertNotIn("vide", text)
+        self.assertIn("retient son souffle", text)
+        self.assertIn("COUPS DE CE TOUR", self.prompts[-1])
+
+    async def test_a_prisoner_does_not_walk_away(self) -> None:
+        self.engine.imprison(self.cid, [self.hero["id"]], "la garde")
+        for text, value, free in (("Je regarde mes liens.", 18, False), ("Je suis les gardes.", 18, False),
+                                  ("Je pars à la forge.", 2, False), ("Je romps mes liens.", 18, True)):
+            self.dice(value)
+            result = await self.says(text)
+            self.assertEqual("Prisonnier" not in self.db.get_player(self.hero["id"])["conditions"], free, (text, result["facts"]))
 
 
 class RepetitionTests(unittest.TestCase):

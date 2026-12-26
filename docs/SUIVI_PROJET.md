@@ -8,6 +8,14 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 26 décembre 2026 — Récit fidèle aux coups
+
+- `backend/blows.py` relit chaque phrase du MJ avant affichage et lecture à voix haute : un coup qui porte raconté comme manqué (ou l'inverse) est remplacé par une phrase juste, un coup inventé sur un héros est tu. Dans le doute, la phrase est gardée.
+- Le MJ reçoit en dernier la liste des coups du tour, sans chiffre.
+- Un prisonnier qui veut partir ou se détacher fait un jet d'évasion. S'il échoue, il reste prisonnier.
+- Les caractères chinois, russes, etc. sont retirés du récit. Les mots anglais isolés restent possibles.
+- À vérifier avec le vrai Qwen.
+
 ### 26 décembre 2026 — Corrections après l'essai avec le vrai Qwen
 
 - « Je me rends » (un héros) et « Nous nous rendons » (le groupe) comptent vraiment : l'ennemi cesse de frapper, le combat s'arrête quand plus aucun héros ne se bat, et les héros portent l'état « Prisonnier » jusqu'à une évasion réussie, une libération racontée ou un nouveau combat. Les morts-vivants ne font pas de quartier.

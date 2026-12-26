@@ -26,7 +26,7 @@ from .database import Database, new_id
 from .llama_service import llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
-from . import battle_map, combat_intent, consequences, npc_dialogue, off_game, social_memory
+from . import battle_map, blows, combat_intent, consequences, npc_dialogue, off_game, social_memory
 from .story_director import affirmed_clauses
 from .voice_bank import voice_bank
 from .world_engine import WorldEngine, _to_int
@@ -388,7 +388,9 @@ _COMMON_FIRST = re.compile(
     r"^(?:gobelins?|gardes?|dame|sire|ma[iî]tre|ma[iî]tresse|chef|capitaine|sergent|fr[èe]re|s[œo]e?ur|p[èe]re|m[èe]re|vieux|vieille|"
     r"jeune|grande?|petite?|premi\w+|deuxi[èe]me|troisi[èe]me|quatri[èe]me|le|la|les|un|une|agent|soldat|bandit|villageoise?|"
     r"docteur|roi|reine|prince\w*|seigneur|lord|lady|messire|loup|orc|orque|squelette|voleur|marchande?)$", re.I)
-_RE_ESCAPE = re.compile(r"\b(?:évad|échapp|enfui|libèr|libér|détach|crochet|liens?|menottes?|barreaux|cellule|fauss\w+ compagnie)", re.I)
+_RE_ESCAPE = re.compile(r"\b(?:m['’]évad|m['’]échapp|m['’]enfui|me\s+(?:libèr|libér|détach|sauv)|crochet|fauss\w+\s+compagnie|"
+                        r"(?:romp|coup|sci|tranch|bris|défai|forc)\w*\s+(?:mes|les|ma|la)\s+(?:liens?|cordes?|chaînes?|menottes?|barreaux|serrure|porte))", re.I)
+_RE_OBEY = re.compile(r"\bsui(?:s|vre|vons)\b|\baccompagn\w*|\bobéi\w*", re.I)
 
 
 def _same_person(asked: str, names: list[str]) -> int:
@@ -650,6 +652,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                 "un vêtement effleuré ; s'il reste des PV, la cible est blessée mais vivante, debout, ni mourante ni à terre, tête non tranchée ; "
                 "« enfui » = il est parti vivant, on ne le voit pas mourir ; "
                 "« VAINCU » = elle meurt maintenant et ne parle plus ; « paré ou esquivé » = aucune blessure."
+                + blows.orders(facts)
             )
         captives = self.engine.captives(camp["id"])
         captives_line = "".join(
@@ -886,6 +889,7 @@ MÉCANIQUE : {facts_block}"""
         emit: EmitFn,
         t_turn_start: float,
         interlocutor: dict | None = None,
+        facts: list[str] | None = None,
     ) -> dict[str, Any]:
         """Exécute une passe LLM streamée couplée en parallèle au worker FasterQwen3TTS sub-seconde."""
         loc_id = snapshot["campaign"].get("current_location_id", "")
@@ -900,6 +904,9 @@ MÉCANIQUE : {facts_block}"""
             "model": llama_service.active_model_label(),
         }
 
+        fight = snapshot.get("combat") or {}
+        watch = blows.Watch(facts or [], [p["name"] for p in snapshot["players"]],
+                            [c["name"] for c in fight.get("combatants") or [] if c["kind"] == "enemy"], bool(fight.get("active")))
         saved_messages: list[dict[str, Any]] = []
         urls_by_msg: dict[str, list[str]] = {}
 
@@ -1191,6 +1198,10 @@ MÉCANIQUE : {facts_block}"""
             if not use_narrator and npc_quote_open is None:
                 if _is_npc_stage_narration(txt, declared_speaker["speaker_name"]):
                     use_narrator = True
+            if use_narrator:
+                txt = watch.fix(txt)
+                if not txt:
+                    return
 
             if use_narrator:
                 await _activate_voice("narrator", "narrator", "Maître du Jeu", "grave et immersif")
@@ -1432,7 +1443,7 @@ MÉCANIQUE : {facts_block}"""
             if interlocutor:
                 answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
                                                   max_tokens=128, temperature=0.55)
-                line = npc_dialogue.spoken_line(answer, json.loads(user_prompt)["paroles"])
+                line = npc_dialogue.spoken_line(blows.latin_only(answer), json.loads(user_prompt)["paroles"])
                 if not line or npc_dialogue.overrides_player(line, snapshot["players"]):
                     line = "Je préfère ne pas me prononcer."
                 await _set_declared_speaker("npc", interlocutor["id"], interlocutor["name"], interlocutor["mood"])
@@ -1446,7 +1457,7 @@ MÉCANIQUE : {facts_block}"""
                 # Assez long pour que [STATE], [MEMORY] et [SUGGESTIONS] ne soient pas coupés.
                 max_tokens=700,
             ):
-                yield token
+                yield blows.latin_only(token)
 
         try:
             async for combined in _tags_on_own_line(tokens()):
@@ -1614,6 +1625,8 @@ MÉCANIQUE : {facts_block}"""
             return [], self.engine.imprison(
                 campaign_id, [p["id"] for p in self.db.list_players(campaign_id)
                               if p["id"] == player["id"] or combat_intent.yields(text) == "all"], "la garde")
+        if gesture == "escape":
+            return self.engine.break_free(campaign_id, player)
         if gesture == "release":
             return [], self.engine.free_captives(campaign_id, target_id=target["id"])
         if ((self.db.get_campaign(campaign_id) or {}).get("combat") or {}).get("active"):
@@ -1739,6 +1752,10 @@ MÉCANIQUE : {facts_block}"""
             elif not gesture and combat_intent.yields(player_text) and (started_in_combat or any(
                     d.get("arrest") for d in (camp.get("director_meta") or {}).get("deeds") or [])):
                 gesture = "yield"
+            elif (not gesture and not started_in_combat and "Prisonnier" in (player.get("conditions") or [])
+                    and any(_RE_ESCAPE.search(c) or combat_intent.moves(c) for c in affirmed_clauses(player_text))
+                    and not _RE_OBEY.search(player_text)):
+                gesture = "escape"  # « je pars à la forge » : un prisonnier ne sort pas sans jet
             if started_in_combat and not gesture and not gone:
                 gesture = {"flee": "flee", "cross": "act", "move": "act"}.get(combat_intent.moves(player_text), "")
                 if gesture in ("", "act") and (_drunk_potion(player, player_text) or _healed_friend(snapshot, player, player_text)):
@@ -1907,6 +1924,7 @@ MÉCANIQUE : {facts_block}"""
             allow_roll=allow_roll,
             emit=_emit,
             t_turn_start=t_turn_start,
+            facts=facts,
         )
 
         # Si le LLM a demandé un [ROLL:] / [COMBAT_START:] en ligne 1 (~0,35 s) :
@@ -1971,6 +1989,7 @@ MÉCANIQUE : {facts_block}"""
                 allow_roll=False,
                 emit=_emit,
                 t_turn_start=t_turn_start,
+                facts=facts,
             )
 
         saved_messages = pass_res["messages"]
