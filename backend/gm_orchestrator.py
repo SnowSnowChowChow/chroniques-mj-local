@@ -26,7 +26,7 @@ from .database import Database, new_id
 from .llama_service import llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
-from . import battle_map, blows, combat_intent, consequences, npc_dialogue, off_game, social_memory
+from . import battle_map, blows, combat_intent, consequences, npc_dialogue, off_game, social_memory, topics
 from .story_director import affirmed_clauses
 from .voice_bank import voice_bank
 from .world_engine import WorldEngine, _to_int
@@ -668,6 +668,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             if director_events
             else ""
         )
+        events_line += topics.prompt(self.engine, snapshot, facts)
         events_line += (f"\n⚖️ {weight}" if weight else "") + consequences.reputation_line(camp)
         clock_str = camp.get("time_formatted") or ""
         clock_label = f"J{camp['day']} {clock_str} ({camp['time_of_day']})" if clock_str else f"J{camp['day']} {camp['time_of_day']}"
@@ -1883,6 +1884,9 @@ MÉCANIQUE : {facts_block}"""
                 snapshot = self.engine.get_snapshot(campaign_id)
                 await _emit({"type": "mechanics", "rolls": c_rolls, "facts": c_facts})
 
+        # Qui a encore quelque chose à apprendre au joueur, et qui doit conclure ?
+        talks = {} if quotes else {n["id"]: topics.plan(self.engine, snapshot, n, facts) for n in snapshot["present_npcs"]}
+
         # 4. Passe principale streamée (1 passe si pas de jet ; 2e passe ultra-rapide sur KV-cache si [ROLL:])
         if interlocutor:
             allow_roll = False
@@ -1890,6 +1894,9 @@ MÉCANIQUE : {facts_block}"""
                 self.db, interlocutor, actual_pname, speech,
                 race=(player or {}).get("race", ""),
                 place=(snapshot.get("current_location") or {}).get("name", ""),
+                told=talks[interlocutor["id"]]["told"] if interlocutor["id"] in talks else (),
+                left=talks[interlocutor["id"]]["left"] if interlocutor["id"] in talks else (),
+                ending=topics.order(talks[interlocutor["id"]]) if interlocutor["id"] in talks else "",
             )
         elif quotes:
             allow_roll = False
@@ -2198,6 +2205,13 @@ MÉCANIQUE : {facts_block}"""
         )
         end_facts.extend(stag_facts)
         end_facts.extend(consequences.spread(self.engine, campaign_id))
+
+        if not quotes:
+            talks = {k: p for k, p in talks.items() if not (p["end"] and any("RÉUSSITE" in f for f in facts))}
+            parted = topics.record(self.engine, scene_before, saved_messages, facts + end_facts, rolls + end_rolls,
+                                   {k: p["end"] for k, p in talks.items()})
+            pass_res["suggested_actions"] = topics.suggestions(
+                pass_res.get("suggested_actions") or [], [talks[k]["npc"] for k in parted], [talks[k]["step"] for k in parted])
 
         if end_rolls or end_facts:
             rolls.extend(end_rolls)

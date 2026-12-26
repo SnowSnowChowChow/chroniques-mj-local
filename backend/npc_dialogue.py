@@ -49,7 +49,7 @@ def addressed(snapshot, text):
     return matches[0] if len(matches) == 1 else (None, text)
 
 
-def dialogue_context(db, npc, player, line, *, race="", place=""):
+def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=(), ending=""):
     with db.transaction() as conn:
         rows = conn.execute(
             """SELECT player_name, utterance, reply FROM npc_dialogues
@@ -96,6 +96,12 @@ def dialogue_context(db, npc, player, line, *, race="", place=""):
         payload["rumeurs_reçues"] = social["rumors"]
     if social["broken"]:
         payload["promesses_rompues"] = social["broken"]
+    if told:
+        payload["déjà dit, à ne pas redire sauf si on te le redemande"] = list(told)
+    if told and left:
+        payload["pas encore dit, à livrer si la question s'y prête"] = list(left)
+    if ending:
+        system += f" FIN DE CONVERSATION : ton personnage {ending} Fais-le en deux phrases au plus, uniquement en paroles."
     return system, json.dumps(payload, ensure_ascii=False)
 
 

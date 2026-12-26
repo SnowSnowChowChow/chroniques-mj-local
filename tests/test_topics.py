@@ -1,0 +1,95 @@
+"""Un dialogue se termine quand le PNJ n'a plus rien à apprendre, et se rouvre quand il y a du neuf."""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
+from test_consequences import Scene  # noqa: E402
+
+from backend import topics  # noqa: E402
+
+FIRST, SECOND = "Le vieux moulin brûle chaque dimanche.", "Un marchand borgne achète des cloches."
+
+
+class TalkTests(Scene):
+    def setUp(self) -> None:
+        super().setUp()
+        self.alone()
+        self.odo = self.npc("Odo", role="Docker", knows=f"{FIRST} {SECOND}")
+
+    def talk(self):
+        return (self.db.get_campaign(self.cid)["director_meta"].get("talk") or {}).get(self.odo["id"]) or {}
+
+    async def asks(self, text: str, reply: str):
+        return await self.says(text, f"[PNJ:Odo|calme] {reply}\n[SUGGESTIONS] Interroger Odo encore | Regarder la mer")
+
+    async def finish(self):
+        await self.asks("Que sais-tu du moulin ?", "Le vieux moulin brûle chaque dimanche, je vous dis.")
+        await self.asks("Et les cloches ?", "Un marchand borgne achète des cloches, voilà tout.")
+        return await self.asks("Autre chose ?", "Non, j'ai des caisses à porter.")
+
+    async def test_it_tracks_what_was_said(self) -> None:
+        await self.asks("Que sais-tu du moulin ?", "Le vieux moulin brûle chaque dimanche, je vous dis.")
+        self.assertEqual(self.talk()["told"], [0])
+        await self.asks("Et ensuite ?", "Hum.")
+        self.assertIn("DÉJÀ DIT : " + FIRST, self.prompts[-1])
+        self.assertIn("reste à dire, si on l'y amène : " + SECOND, self.prompts[-1])
+        self.assertNotIn("met LUI-MÊME fin", self.prompts[-1])
+
+    async def test_it_ends_then_stays_brief(self) -> None:
+        self.npc("Mira", knows="La barque du passeur fuit la nuit.")
+        result = await self.finish()
+        self.assertIn("Odo n'a plus rien de neuf", self.prompts[-1])
+        self.assertIn("Mira, ici même", self.prompts[-1])
+        self.assertEqual(result["suggested_actions"], ["Parler à Mira", "Regarder la mer"])
+        await self.asks("Allez, dis-moi tout.", "Je ne sais rien de plus.")
+        self.assertIn("Odo a déjà pris congé", self.prompts[-1])
+
+    async def test_going_in_circles_ends_too(self) -> None:
+        for _ in range(topics.SPIN):
+            await self.asks("Alors ?", "Bof.")
+        await self.asks("Alors ?", "Bof bof.")
+        self.assertIn("met LUI-MÊME fin", self.prompts[-1])
+
+    async def test_the_author_chooses_the_farewell(self) -> None:
+        self.db.update_npc(self.odo["id"], {"personality": "Bourru. Prend congé : crache dans ses mains et reprend sa caisse."})
+        await self.finish()
+        self.assertIn("de cette façon : crache dans ses mains et reprend sa caisse.", self.prompts[-1])
+
+    async def test_news_reopens_the_talk(self) -> None:
+        await self.finish()
+        self.assertTrue(self.talk()["closed"])
+        self.db.add_social_fact(self.cid, {"kind": "act", "actor_name": "Lyana", "target_npc_id": self.odo["id"], "summary": "Lyana a sauvé son frère.",
+                                           "status": "active", "location_id": self.here, "witness_npc_ids": []})
+        await self.asks("Ton frère est sauvé.", "Merci mille fois !")
+        self.assertNotIn("pris congé", self.prompts[-1])
+
+    async def test_direct_dialogue_gets_the_same_order(self) -> None:
+        await self.finish()
+        asked = []
+
+        async def chat(**k):
+            asked.append(k)
+            return "Je n'en sais pas plus, bonne route."
+
+        from unittest.mock import patch
+        from backend.gm_orchestrator import llama_service
+        with patch.object(llama_service, "chat", chat):
+            result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Odo, rien d'autre ?")
+        self.assertIn("FIN DE CONVERSATION", asked[0]["system_prompt"])
+        self.assertIn(FIRST, asked[0]["user_prompt"])
+        self.assertEqual(result["messages"][0]["speaker_name"], "Odo")
+
+    async def test_success_and_undo(self) -> None:
+        await self.finish()
+        snap = self.engine.get_snapshot(self.cid)
+        npc = snap["present_npcs"][0]
+        self.assertEqual(topics.plan(self.engine, snap, npc, ["Jet de Persuasion : RÉUSSITE."])["end"], "")
+        self.db.pop_undo(self.cid)
+        self.assertFalse(self.talk()["closed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -8,6 +8,13 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 26 décembre 2026 — Fin naturelle des dialogues
+
+- `backend/topics.py` retient, pour chaque PNJ, les informations de `knows` déjà données (une par phrase). Le MJ voit ce qui est déjà dit et ce qui reste à dire.
+- Quand tout est dit, ou après trois échanges sans rien de neuf, le PNJ répond puis prend congé. La phrase « Prend congé : … » à la fin de `personality` fixe sa manière ; sans elle, le MJ suit son caractère.
+- En partant, il oriente vers une personne ou un lieu accessible où il reste à apprendre. Les actions proposées suivent.
+- Si on insiste, il reste bref. Un indice, un fait nouveau, un jet réussi ou un nouveau jour rouvre la conversation.
+
 ### 26 décembre 2026 — Récit fidèle aux coups
 
 - `backend/blows.py` relit chaque phrase du MJ avant affichage et lecture à voix haute : un coup qui porte raconté comme manqué (ou l'inverse) est remplacé par une phrase juste, un coup inventé sur un héros est tu. Dans le doute, la phrase est gardée.
