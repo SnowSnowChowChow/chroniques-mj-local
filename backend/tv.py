@@ -34,7 +34,6 @@ MEDIA_KINDS = {
     "decors": {".png", ".jpg", ".jpeg", ".webp"},
     "musiques": {".mp3", ".ogg", ".m4a", ".wav"},
 }
-AMBIANCES = ("taverne", "nature", "mystere", "ville", "machine", "combat")
 PENDING_TTL = 600
 MAX_PENDING = 8
 QUEUE_SIZE = 200
@@ -64,10 +63,17 @@ _SCENES = (
     ("lac", r"lac\b|mer\b|rivage|plage|ile\b|riviere|fleuve"),
     ("plaine", r"fermes?|champs?|plaine|route|collines?|campement|chemin"),
 )
-_SCENE_MUSIC = {
-    "forge": "taverne", "taverne": "taverne", "vaisseau": "machine", "cyber": "machine", "grotte": "mystere",
-    "foret": "nature", "salle": "mystere", "ville": "ville", "ruines": "mystere", "lac": "nature", "plaine": "nature",
+# Zone musicale → ambiance de repli, tant qu'aucun morceau ne porte le nom de la zone.
+ZONES = {
+    "taverne": "taverne", "forge": "taverne", "foret": "nature", "plaine": "nature", "lac": "nature",
+    "ville": "ville", "chateau": "ville", "maison": "ville", "temple": "mystere", "donjon": "mystere",
+    "grotte": "mystere", "ruines": "mystere", "vaisseau": "machine", "cyber": "machine", "combat": "combat",
 }
+_ROOMS = (
+    ("temple", r"temple|chapelle|autel"), ("donjon", r"donjon|geoles?|prison|cachots?"),
+    ("chateau", r"chateau|manoir|palais|trone"),
+    ("maison", r"maison|boutique|echoppe|bric a brac|biblioth\w*|mairie|bureau|etude"),
+)
 _FUTURE = r"cyber\w*|futur\w*|spatial\w*|space|science fiction"
 
 
@@ -79,6 +85,18 @@ def scene_of(place: dict[str, Any], genre: str = "") -> str:
         if found:
             return "cyber" if future and found in ("ville", "ruines", "plaine") else found
     return "cyber" if future else "plaine"
+
+
+def zone_of(place: dict[str, Any], scene: str) -> str:
+    """Zone musicale : le décor « salle » sert autant au palais qu'au cachot, la musique les distingue."""
+    if scene != "salle":
+        return scene
+    for text in (place.get("name"), place.get("description")):
+        flat = plain(text)
+        found = next((name for name, words in _ROOMS if re.search(rf"\b(?:{words})\b", flat)), "")
+        if found:
+            return found
+    return "donjon"
 
 
 def weather_of(text: str) -> str:
@@ -167,7 +185,7 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
         "clock": f"Jour {camp.get('day', 1)} · {camp.get('time_formatted') or camp.get('time_of_day', '')}",
         "light": light_of(camp.get("time_of_day", "")),
         "weather": weather_of(camp.get("weather", "")),
-        "music": "combat" if combat.get("active") else _SCENE_MUSIC[scene],
+        "music": "combat" if combat.get("active") else zone_of(here, scene),
         "combat": None,
     }
     if combat.get("active") and combat.get("map"):
@@ -205,12 +223,19 @@ def media_url(kind: str, name: str) -> str:
 
 
 def music_library() -> dict[str, list[str]]:
-    """Morceaux de chaque ambiance : ceux du MJ s'il en a mis, sinon celui fourni avec le jeu."""
-    own = _media_files("musiques")
+    """Morceaux de chaque zone : ceux du MJ pour la zone, sinon pour son ambiance, sinon celui fourni.
+
+    « foret lac - Titre.ogg » sert aux deux zones ; sans tiret, seul le premier mot compte (« combat 2.mp3 »).
+    """
+    own: dict[str, list[str]] = {}
+    for path in _media_files("musiques"):
+        tags, dash, _ = path.stem.partition(" - ")
+        words = plain(tags).split()
+        for tag in dict.fromkeys(words if dash else words[:1]):
+            own.setdefault(tag, []).append(_url("musiques", path))
     return {
-        mood: [_url("musiques", p) for p in own if plain(p.stem).split(" ")[0] == mood]
-        or [f"/static/ambiances/{mood}.ogg"]
-        for mood in AMBIANCES
+        zone: own.get(zone) or own.get(mood) or [f"/static/ambiances/{mood}.ogg"]
+        for zone, mood in ZONES.items()
     }
 
 

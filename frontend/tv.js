@@ -208,7 +208,7 @@
       this.last = url;
       const el = new Audio(url);
       el.volume = 0;
-      const voice = { el, gain: 0, mood, ending: false, dead: false };
+      const voice = { el, url, gain: 0, mood, ending: false, dead: false };
       el.onerror = () => { voice.dead = true; };
       el.play().catch(() => { voice.dead = true; });
       return voice;
@@ -218,6 +218,8 @@
     step() {
       const want = this.wanted();
       const lead = this.voices[this.voices.length - 1];
+      // Deux zones voisines peuvent partager un morceau : il continue sans coupure.
+      if (lead && !lead.ending && (state.tracks[want] || []).includes(lead.url)) lead.mood = want;
       if (lead && (lead.mood !== want || lead.dead)) lead.ending = true;
       if (lead && !lead.ending && lead.el.duration && lead.el.duration - lead.el.currentTime < 3) lead.ending = true;
       const retry = lead?.dead ? performance.now() > (this.retryAt || 0) : true;
