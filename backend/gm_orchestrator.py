@@ -267,7 +267,10 @@ def _healed_friend(snapshot: dict[str, Any], player: dict[str, Any] | None, text
                  if p["id"] != player["id"] and any(p["name"].split()[0].lower() in c for c in clauses)), "")
 
 
-def _is_npc_stage_narration(sentence: str, npc_name: str) -> bool:
+_RE_TRADE = re.compile(r"^(?:l['’]|la\s+|le\s+)(aubergiste|fermier|marchande?|ogre|pr[êe]tre|gobelin)\b", re.IGNORECASE)
+
+
+def _is_npc_stage_narration(sentence: str, npc_name: str, role: str = "") -> bool:
     """Détecte une phrase de description/action à la 3e personne glissée à tort dans une réplique PNJ."""
     s = (sentence or "").strip().strip("—–- ")
     if not s or s.endswith("?"):
@@ -279,9 +282,10 @@ def _is_npc_stage_narration(sentence: str, npc_name: str) -> bool:
     for name_tok in ([npc_name.strip()] + parts):
         if name_tok and re.match(rf"^{re.escape(name_tok)}\b(?!\s*[,?!])", s, re.IGNORECASE):
             return True
-    if _RE_STAGE_SUBJECT.match(s):
-        return True
-    return False
+    trade = _RE_TRADE.match(s)
+    if trade and role and trade[1].lower() not in f"{npc_name} {role}".lower():
+        return False  # « L'aubergiste exagère » : il parle de quelqu'un d'autre
+    return bool(_RE_STAGE_SUBJECT.match(s))
 
 
 _RE_REST = re.compile(
@@ -1197,7 +1201,8 @@ MÉCANIQUE : {facts_block}"""
 
             use_narrator = force_narrator or declared_speaker["role"] == "narrator"
             if not use_narrator and npc_quote_open is None:
-                if _is_npc_stage_narration(txt, declared_speaker["speaker_name"]) or (
+                role = next((n["role"] for n in snapshot["present_npcs"] if n["id"] == declared_speaker["speaker_id"]), "")
+                if _is_npc_stage_narration(txt, declared_speaker["speaker_name"], role) or (
                         not _RE_SPEECH.search(txt) and blows.names_itself(txt, declared_speaker["speaker_name"])):
                     use_narrator = True
             if use_narrator:
@@ -1445,7 +1450,8 @@ MÉCANIQUE : {facts_block}"""
             if interlocutor:
                 answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
                                                   max_tokens=128, temperature=0.55)
-                line = npc_dialogue.spoken_line(blows.latin_only(answer), json.loads(user_prompt)["paroles"])
+                line = npc_dialogue.spoken_line(blows.latin_only(answer), json.loads(user_prompt)["paroles"],
+                                                keep=3 if "FIN DE CONVERSATION" in user_prompt else 2)
                 if not line or npc_dialogue.overrides_player(line, snapshot["players"]):
                     line = "Je préfère ne pas me prononcer."
                 await _set_declared_speaker("npc", interlocutor["id"], interlocutor["name"], interlocutor["mood"])

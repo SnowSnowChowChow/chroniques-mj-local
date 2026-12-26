@@ -9,7 +9,7 @@ class DialogueError(ValueError):
     """Le joueur doit choisir un interlocuteur présent."""
 
 
-def spoken_line(answer, question=""):
+def spoken_line(answer, question="", keep=2):
     line = re.sub(r"^\[PNJ:[^]]+\]\s*", "", answer.strip(), flags=re.I)
     line = line.split("[", 1)[0].strip()
     if not line:
@@ -21,7 +21,7 @@ def spoken_line(answer, question=""):
     if quoted:
         line = " ".join(quoted)
     sentences = re.findall(r"[^.!?…]+[.!?…]+", line)
-    result = "".join(sentences[:2]).strip() if sentences else line
+    result = "".join(sentences[:keep]).strip() if sentences else line
     if question and result.casefold() == question.strip().casefold():
         return "Je ne sais pas quoi vous répondre."
     return result
@@ -101,7 +101,7 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
     if told and left:
         payload["pas encore dit, à livrer si la question s'y prête"] = list(left)
     if ending:
-        system += f" FIN DE CONVERSATION : ton personnage {ending} Fais-le en deux phrases au plus, uniquement en paroles."
+        payload["FIN DE CONVERSATION"] = f"Ton personnage {ending} Fais-le uniquement en paroles, en trois phrases courtes au plus."
     return system, json.dumps(payload, ensure_ascii=False)
 
 

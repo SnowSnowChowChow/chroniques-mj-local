@@ -78,9 +78,13 @@ class TalkTests(Scene):
         from backend.gm_orchestrator import llama_service
         with patch.object(llama_service, "chat", chat):
             result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Odo, rien d'autre ?")
-        self.assertIn("FIN DE CONVERSATION", asked[0]["system_prompt"])
+        self.assertIn("FIN DE CONVERSATION", asked[0]["user_prompt"])
         self.assertIn(FIRST, asked[0]["user_prompt"])
         self.assertEqual(result["messages"][0]["speaker_name"], "Odo")
+
+    async def test_speaking_of_someone_else_stays_his_line(self) -> None:
+        result = await self.asks("Et l'auberge ?", "L'aubergiste exagère peut-être.")
+        self.assertEqual([(m["role"], m["text"]) for m in result["messages"]], [("npc", "L'aubergiste exagère peut-être.")])
 
     async def test_success_and_undo(self) -> None:
         await self.finish()
