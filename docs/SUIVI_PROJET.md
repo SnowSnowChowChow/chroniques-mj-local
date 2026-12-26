@@ -8,6 +8,12 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 26 décembre 2026 — Fiches des personnages : armes, combat et fouille
+
+- Dans un scénario, chaque PNJ accepte `equipment` (noms simples ou fiches `name`, `kind`, `damage`, `stat`, `heal`, `description`) et `gold`. Son arme est nommée quand il frappe.
+- « Je fouille le corps » ou « je ramasse la masse du sergent » : le moteur donne ce qui est écrit, une seule fois. Marche sur un mort ou un captif, jamais sur un vivant libre. Griffes et poings (`kind: natural`) ne se ramassent pas. Un captif privé de son arme se bat à mains nues.
+- L'or d'un PNJ équipé n'est plus versé à la victoire : il se trouve en le fouillant. Les joueurs ne voient pas à l'avance ce qu'il porte.
+
 ### 26 décembre 2026 — Fin naturelle des dialogues
 
 - `backend/topics.py` retient, pour chaque PNJ, les informations de `knows` déjà données (une par phrase). Le MJ voit ce qui est déjà dit et ce qui reste à dire.

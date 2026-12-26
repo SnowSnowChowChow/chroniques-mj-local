@@ -26,7 +26,7 @@ from .database import Database, new_id
 from .llama_service import llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
-from . import battle_map, blows, combat_intent, consequences, npc_dialogue, off_game, social_memory, topics
+from . import battle_map, belongings, blows, combat_intent, consequences, npc_dialogue, off_game, social_memory, topics
 from .story_director import affirmed_clauses
 from .voice_bank import voice_bank
 from .world_engine import WorldEngine, _to_int
@@ -521,7 +521,11 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             npcs_lines.append(
                 f"- {n['name']} ({n['role']}, rel {n['relation']}, {n['mood']}{hurt}) : {n['personality']}. "
                 f"Veut: {n['motivations']}.{knows_part}{secret_part}{soc_part}"
+                + (f" Porte: {belongings.listing(n)}." if belongings.listing(n) else "")
             )
+        for n in snapshot.get("npcs") or []:
+            if not n["is_alive"] and n["location_id"] == loc.get("id") and belongings.has_sheet(n):
+                npcs_lines.append(f"- {n['name']} : MORT, son corps est ici. Sur lui : {belongings.listing(n) or 'plus rien'}.")
 
         quests_lines = [
             f"- {q['title']}: {q['description']}"
@@ -1779,6 +1783,13 @@ MÉCANIQUE : {facts_block}"""
                     target = next((c for c in (snapshot.get("combat") or {}).get("combatants") or []
                                    if c["kind"] == "enemy" and c.get("alive", True) and int(c["hp"]) > 0), None)
                     gesture = "attack" if target else ""
+        looting: list[tuple[dict[str, Any], list[str] | None]] = []
+        if action_type == "narrative" and player and int(player["hp"]) > 0 and not (
+                gesture or interlocutor or quotes or started_in_combat):
+            held = self.engine.captives(campaign_id)
+            looting = belongings.wanted(player_text, [
+                n for n in snapshot["npcs"] if n["location_id"] == loc_id and belongings.has_sheet(n)
+                and (not n["is_alive"] or n["id"] in held)])
         scene_before, weight, weighed, victim = snapshot, "", False, None
         # 3. Si action de combat explicite via bouton UI → exécution déterministe immédiate (0 ms LLM)
         if action_type in ("combat_attack", "combat_item", "combat_defend", "combat_flee") and (snapshot.get("combat") or {}).get("active"):
@@ -1841,6 +1852,14 @@ MÉCANIQUE : {facts_block}"""
                 c_rolls, c_facts, weight = consequences.apply(
                     self.engine, campaign_id, scene_before, player, player_text, gesture=gesture, target=target, rolls=rolls)
                 rolls, facts, weighed = rolls + c_rolls, facts + c_facts, True
+            snapshot = self.engine.get_snapshot(campaign_id)
+            await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
+            await _emit({"type": "state_update", "state": snapshot})
+
+        elif looting:
+            # Ce qu'un mort ou un captif portait est écrit d'avance : ni jet, ni trésor inventé.
+            facts = belongings.rob(self.db, player, looting)
+            allow_roll = False
             snapshot = self.engine.get_snapshot(campaign_id)
             await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
             await _emit({"type": "state_update", "state": snapshot})
@@ -2102,6 +2121,9 @@ MÉCANIQUE : {facts_block}"""
             for update in state_patch.get("player_updates") or []:
                 if not isinstance(update, dict):
                     continue
+                if looting:  # Le moteur a déjà rangé le butin : pas de double.
+                    update.pop("gold_delta", None)
+                    update.pop("add_item", None)
                 if not money_shown:
                     update.pop("gold_delta", None)  # De l'or que personne n'a vu passer.
                 item = update.get("add_item")
@@ -2119,7 +2141,7 @@ MÉCANIQUE : {facts_block}"""
                     update.pop("remove_item", None)
             # Le modèle raconte souvent « il prend la clé » sans l'écrire dans [STATE] : le moteur l'inscrit.
             updates = [u for u in state_patch.get("player_updates") or [] if isinstance(u, dict)]
-            taken = "" if had_failed or any(u.get("add_item") for u in updates) else _picked_up(
+            taken = "" if had_failed or looting or any(u.get("add_item") for u in updates) else _picked_up(
                 player, player_text, narrated_turn_text, sources)
             if taken:
                 state_patch["player_updates"] = [

@@ -116,7 +116,9 @@ CREATE TABLE IF NOT EXISTS npcs (
     voice_style TEXT NOT NULL DEFAULT '',
     voice_fx TEXT NOT NULL DEFAULT 'none',
     voice_ref_audio TEXT NOT NULL DEFAULT '',
-    avatar_color TEXT NOT NULL DEFAULT '#7b9acc'
+    avatar_color TEXT NOT NULL DEFAULT '#7b9acc',
+    inventory_json TEXT NOT NULL DEFAULT '[]',
+    gold INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS npc_dialogues (
@@ -340,6 +342,8 @@ class Database:
                 ("knows", "TEXT NOT NULL DEFAULT ''"),
                 ("crack_condition", "TEXT NOT NULL DEFAULT ''"),
                 ("secret_revealed", "INTEGER NOT NULL DEFAULT 0"),
+                ("inventory_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("gold", "INTEGER NOT NULL DEFAULT 0"),
             ],
             "messages": [
                 ("audio_urls_json", "TEXT NOT NULL DEFAULT '[]'"),
@@ -662,8 +666,8 @@ class Database:
                     id, campaign_id, name, role, location_id, personality, motivations, knows, secrets,
                     crack_condition, secret_revealed,
                     relation, mood, hp, hp_max, ac, attack_bonus, damage_dice, is_alive, met_by_party,
-                    voice_speaker, voice_style, voice_fx, voice_ref_audio, avatar_color
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    voice_speaker, voice_style, voice_fx, voice_ref_audio, avatar_color, inventory_json, gold
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     role=excluded.role,
@@ -687,7 +691,9 @@ class Database:
                     voice_style=excluded.voice_style,
                     voice_fx=excluded.voice_fx,
                     voice_ref_audio=excluded.voice_ref_audio,
-                    avatar_color=excluded.avatar_color
+                    avatar_color=excluded.avatar_color,
+                    inventory_json=excluded.inventory_json,
+                    gold=excluded.gold
                 """,
                 (
                     nid,
@@ -715,6 +721,8 @@ class Database:
                     data.get("voice_fx", "none"),
                     data.get("voice_ref_audio", ""),
                     data.get("avatar_color", "#7b9acc"),
+                    _jdump(data.get("inventory") or []),
+                    max(0, int(data.get("gold") or 0)),
                 ),
             )
         return self.get_npc(nid)  # type: ignore[return-value]
@@ -744,6 +752,8 @@ class Database:
             "voice_fx",
             "voice_ref_audio",
             "avatar_color",
+            "inventory",
+            "gold",
         }
         sets: list[str] = []
         vals: list[Any] = []
@@ -753,6 +763,8 @@ class Database:
                     v = max(-100, min(100, int(v)))
                 elif k in ("is_alive", "met_by_party", "secret_revealed"):
                     v = 1 if v else 0
+                elif k == "inventory":
+                    k, v = "inventory_json", _jdump(v)
                 sets.append(f"{k} = ?")
                 vals.append(v)
         if not sets:
@@ -767,6 +779,7 @@ class Database:
         d["is_alive"] = bool(d["is_alive"])
         d["met_by_party"] = bool(d["met_by_party"])
         d["secret_revealed"] = bool(d.get("secret_revealed", 0))
+        d["inventory"] = _jload(d.pop("inventory_json", "[]"), [])
         return d
 
     # ---------- Quêtes ----------
@@ -1601,8 +1614,8 @@ class Database:
                         id, campaign_id, name, role, location_id, personality, motivations, knows,
                         secrets, crack_condition, secret_revealed, relation, mood, hp, hp_max, ac,
                         attack_bonus, damage_dice, is_alive, met_by_party, voice_speaker, voice_style,
-                        voice_fx, voice_ref_audio, avatar_color
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        voice_fx, voice_ref_audio, avatar_color, inventory_json, gold
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         npc_map[r["id"]],
@@ -1630,6 +1643,8 @@ class Database:
                         r["voice_fx"],
                         r["voice_ref_audio"],
                         r["avatar_color"],
+                        r["inventory_json"],
+                        r["gold"],
                     ),
                 )
 

@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any
 
-from . import battle_map, consequences, tv
+from . import battle_map, belongings, consequences, tv
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -190,6 +190,7 @@ class WorldEngine:
             n["knows"] = ""
             n["motivations"] = ""
             n["voice_ref_audio"] = ""
+            n["inventory"], n["gold"] = [], 0
             if not n.get("secret_revealed"):
                 n["secrets"] = ""
             return n
@@ -383,6 +384,9 @@ class WorldEngine:
                 enemy = {**enemy, "name": npc["name"], "npc_id": npc["id"], "voice_speaker": npc["voice_speaker"],
                          "innocent": enemy.get("innocent") or bool(first and consequences.is_innocent(npc)),
                          "hp_max": npc["hp_max"], "hp": npc["hp"]}
+                if belongings.has_sheet(npc):  # sa fiche fait foi, et son or se trouve en le fouillant
+                    enemy.update(ac=npc["ac"], attack_bonus=npc["attack_bonus"], damage_dice=npc["damage_dice"],
+                                 weapon=belongings.weapon(npc), gold_reward=0)
             elif enemy.get("npc_id"):
                 continue
             valid.append(enemy)
@@ -445,6 +449,7 @@ class WorldEngine:
                     "ac": ac,
                     "attack_bonus": atk,
                     "damage_dice": dmg,
+                    "weapon": e.get("weapon", ""),
                     "xp_reward": max(15, min(400, _to_int(e.get("xp_reward"), 40))),
                     "gold_reward": max(0, min(100, _to_int(e.get("gold_reward"), 10))),
                     "innocent": bool(e.get("innocent")),
@@ -1031,6 +1036,7 @@ class WorldEngine:
             status = " — TOMBE INCONSCIENT !" if new_hp == 0 else f" ({new_hp}/{target_player['hp_max']} PV)"
             notes.append(
                 f"🩸 {actor['name']} frappe {target_player['name']} "
+                f"{'avec : ' + actor['weapon'].lower() + ' ' if actor.get('weapon') else ''}"
                 f"(jet {atk_roll.total} vs CA {eff_ac}) et inflige {dmg} dégâts{status}."
             )
             notes.extend(freed)
@@ -1129,7 +1135,9 @@ class WorldEngine:
                 "id": foe.get("npc_id") or new_id("enemy"), "kind": "enemy", "name": foe["name"], "role": foe.get("role", "Ennemi"),
                 "initiative": 0, "hp": int(npc.get("hp") or hp_max), "hp_max": hp_max, "ac": int(foe.get("ac", 12)),
                 "attack_bonus": int(foe.get("attack_bonus", 3)), "damage_dice": foe.get("damage_dice", "1d6+1"),
-                "xp_reward": 40, "gold_reward": int(foe.get("gold_reward", 10)), "loot": [], "voice_speaker": speaker,
+                "weapon": belongings.weapon(npc),
+                "xp_reward": 40, "gold_reward": 0 if belongings.has_sheet(npc) else int(foe.get("gold_reward", 10)),
+                "loot": [], "voice_speaker": speaker,
                 "innocent": bool(foe.get("innocent")),
                 "voice_fx": fx, "defending": False, "alive": True, "location_id": camp.get("current_location_id", "")})
             notes.append(f"⚔️ {foe['name']} entre dans le combat (PV {hp_max}, CA {foe.get('ac', 12)}).")
@@ -1270,6 +1278,10 @@ class WorldEngine:
             players = self.db.list_players(campaign_id)
             notes = [f"🏆 VICTOIRE ! Tous les ennemis sont vaincus, en fuite ou maîtrisés (+{total_xp} XP et +{total_gold} pièces d'or partagés)."
                      if worthy else "🩶 Plus personne ne résiste. S'en prendre à qui ne menaçait pas le groupe ne rapporte rien."]
+            bodies = [n["name"] for c in combatants if c["kind"] == "enemy" and not c.get("fled")
+                      and (n := self.db.get_npc(c["id"])) and not n["is_alive"] and belongings.listing(n)]
+            if bodies:
+                notes.append(f"🎒 À terre avec ses affaires : {', '.join(bodies)}. Pour les prendre : « je fouille le corps ».")
             if players:
                 xp_each = max(10, total_xp // len(players)) if worthy else 0
                 gold_each = total_gold // len(players)

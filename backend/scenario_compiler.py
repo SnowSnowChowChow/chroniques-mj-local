@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 from typing import Any, Callable
 
+from . import belongings
 from .config import DATA_DIR, SCENARIOS_DIR, settings
 from .database import Database, new_id
 from .default_campaign import PLAYER_TEMPLATES
@@ -965,6 +966,8 @@ def normalize_scenario_pack(
                 "ac": max(9, min(20, _to_int(n.get("ac"), 12))),
                 "attack_bonus": max(0, min(10, _to_int(n.get("attack_bonus"), 3))),
                 "damage_dice": str(n.get("damage_dice") or "1d6+1").strip(),
+                "equipment": belongings.clean(n.get("equipment")),
+                "gold": max(0, min(500, _to_int(n.get("gold")))),
                 "voice_hint": str(n.get("voice_hint") or "").strip(),
                 "voice_speaker": str(n.get("voice_speaker") or "").strip(),
                 "voice_fx": str(n.get("voice_fx") or "").strip(),
@@ -1336,6 +1339,8 @@ def instantiate_scenario_pack(
                 "ac": npc["ac"],
                 "attack_bonus": npc["attack_bonus"],
                 "damage_dice": npc["damage_dice"],
+                "inventory": npc["equipment"],
+                "gold": npc["gold"],
                 "met_by_party": lid == first_loc_id,
                 "voice_speaker": sp,
                 "voice_style": style,

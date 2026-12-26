@@ -1458,6 +1458,8 @@
         const secretBadge = n.secret_revealed ? ' <span class="pill ok">🗝️ Secret percé</span>' : "";
         const gmNpcBox = state.showGmSpoilers
           ? `<div class="gm-secret-box">
+               <div><strong>Combat :</strong> ${Number(n.hp)}/${Number(n.hp_max)} PV, CA ${Number(n.ac)}, attaque +${Number(n.attack_bonus)}, dégâts ${escapeHtml(n.damage_dice)}</div>
+               ${(n.inventory || []).length || n.gold ? `<div><strong>Porte :</strong> ${escapeHtml([...(n.inventory || []).map((i) => i.name), ...(n.gold ? [`${n.gold} or`] : [])].join(", "))}</div>` : ""}
                ${n.motivations ? `<div><strong>Veut :</strong> ${escapeHtml(n.motivations)}</div>` : ""}
                ${n.knows ? `<div><strong>Sait :</strong> ${escapeHtml(n.knows)}</div>` : ""}
                ${n.secrets ? `<div><strong>Cache :</strong> ${escapeHtml(n.secrets)}</div>` : ""}
