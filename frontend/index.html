@@ -84,6 +84,7 @@
             <div class="scene-location-name" id="locName">Chargement...</div>
             <div class="scene-location-atmo" id="locAtmo"></div>
           </div>
+          <button type="button" class="btn btn-sm btn-outline scene-more" id="sceneMoreBtn" aria-expanded="false" aria-controls="sceneBanner">Options ▾</button>
           <div class="scene-banner-actions">
             <span class="danger-badge" id="locDanger">Danger 1/5</span>
             <button class="btn btn-sm btn-outline" id="gmRecapBtn" title="Résumé par le MJ : explique le scénario, les personnages en jeu et ce qui a été dit et fait">📖 Résumé MJ</button>
@@ -107,7 +108,7 @@
             <span id="nowSpeakingName"></span>
           </span>
           <button class="btn btn-sm btn-outline gm-only" id="undoTurnBtn" disabled>↩️ Annuler le tour</button>
-          <button class="btn btn-sm btn-outline" id="stopVoiceBtn" title="Faire taire le MJ jusqu'au prochain tour, sur tous les appareils">🤫 Couper le MJ</button>
+          <button class="btn btn-sm btn-outline" id="stopVoiceBtn" title="Faire taire le MJ jusqu'au prochain tour, sur tous les appareils">🤫 <span class="wide">Couper le MJ</span></button>
           <button class="btn-icon" id="toggleAudioBtn" title="Activer/Couper le son sur cet appareil">🔊</button>
           <button class="btn-icon" id="skipAudioBtn" title="Passer la réplique en cours">⏭️</button>
         </div>
@@ -150,8 +151,8 @@
               placeholder="Ou écrivez votre action, ou votre question..."
               autocomplete="off"
             />
-            <button type="submit" class="btn btn-gold" id="sendActionBtn" title="Votre héros le fait ou le dit dans l'histoire (Entrée)">🎭 Agir</button>
-            <button type="button" class="btn btn-off-game" id="sendQuestionBtn" title="Le MJ répond hors jeu, l'histoire n'avance pas (Maj + Entrée)">💬 Question</button>
+            <button type="submit" class="btn btn-gold" id="sendActionBtn" title="Votre héros le fait ou le dit dans l'histoire (Entrée)">🎭 <span class="wide">Agir</span></button>
+            <button type="button" class="btn btn-off-game" id="sendQuestionBtn" title="Le MJ répond hors jeu, l'histoire n'avance pas (Maj + Entrée)">💬 <span class="wide">Question</span></button>
           </form>
         </div>
       </div>

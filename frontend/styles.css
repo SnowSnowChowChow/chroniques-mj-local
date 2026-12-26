@@ -1307,3 +1307,33 @@ input[type="color"] { width: 100%; height: 34px; padding: 2px; border-radius: 8p
   .btn-sm { min-height: 34px; }
   .party-list { flex-shrink: 0; }
 }
+
+/* Téléphone : le récit d'abord. Le reste tient sur peu de lignes ou se déplie avec « Options ». */
+.scene-more { display: none; }
+@media (max-width: 640px) {
+  .scene-more { display: inline-flex; flex-shrink: 0; }
+  .scene-banner { padding: 6px 12px; }
+  .scene-banner-top { flex-flow: row wrap; align-items: center; justify-content: space-between; }
+  .scene-banner-top > div:first-child { flex: 1; min-width: 0; }
+  .scene-banner-actions { flex: 1 1 100%; }
+  .panel-center:not(.scene-open) :is(.scene-banner-actions, .scene-exits, .scene-location-atmo) { display: none; }
+  .panel-center:not(.scene-open) .scene-location-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .panel-center:not(.scene-open) .active-speaker-row:not(:has(#handsFreeToggle:checked)) { display: none; }
+  .audio-bar { padding: 5px 12px; flex-wrap: nowrap; }
+  .gm-live-status { flex: 1; min-width: 0; }
+  .gm-live-status .dot { flex-shrink: 0; }
+  #gmStatusText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .audio-controls { flex-shrink: 0; }
+  .now-speaking { display: none; }
+  .audio-bar .wide, .text-form .wide { display: none; }
+  .story-feed { padding: 12px; }
+  .suggestions-bar { flex-wrap: nowrap; overflow-x: auto; padding: 6px 12px; scrollbar-width: none; }
+  .suggestions-bar:empty { display: none; }
+  .suggestion-chip { flex-shrink: 0; }
+  .input-dock { padding: 8px 12px; }
+  .mic-pair .mic-btn { padding: 13px 4px; gap: 5px; font-size: 13px; white-space: nowrap; }
+  .text-form { flex-wrap: nowrap; }
+  @media (max-width: 350px) { .mic-pair .mic-btn { white-space: normal; padding-block: 7px; } }
+  .text-form input { flex: 1 1 0; }
+  .text-form .btn { flex: 0 0 46px; justify-content: center; padding-inline: 0; }
+}

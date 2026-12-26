@@ -2308,6 +2308,28 @@
     };
     $("skipAudioBtn").onclick = skipCurrentVoice;
     $("stopVoiceBtn").onclick = stopGmVoice;
+    // Téléphone : le haut de la scène reste replié pour laisser la place au récit.
+    const foldScene = (open) => {
+      $("sceneBanner").parentElement.classList.toggle("scene-open", open);
+      $("sceneMoreBtn").setAttribute("aria-expanded", open);
+      $("sceneMoreBtn").textContent = open ? "Fermer ▴" : "Options ▾";
+    };
+    $("sceneMoreBtn").onclick = () => foldScene($("sceneMoreBtn").getAttribute("aria-expanded") !== "true");
+    $("sceneBanner").addEventListener("click", (e) => {
+      if (e.target.closest(".scene-banner-actions button, .scene-exits button")) foldScene(false);
+    });
+    // Quand les idées d'action apparaissent, la dernière réplique reste visible.
+    const feed = $("storyFeed");
+    let atEnd = true;
+    let height = 0;
+    feed.addEventListener("scroll", () => {
+      // Un défilement dû au changement de hauteur ne vient pas du joueur.
+      if (feed.clientHeight === height) atEnd = feed.scrollHeight - feed.scrollTop - height < 40;
+    });
+    new ResizeObserver(() => {
+      height = feed.clientHeight;
+      if (atEnd) feed.scrollTop = feed.scrollHeight;
+    }).observe(feed);
 
     $("undoTurnBtn").onclick = async () => {
       const label = state.snapshot?.undo_label;
