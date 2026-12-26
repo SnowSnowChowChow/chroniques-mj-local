@@ -92,6 +92,18 @@ _YIELD = re.compile(
     re.I)
 
 
+_TRUCE = re.compile(
+    r"\b(?:range|rengaine|rentre|baisse|abaisse)\w*\s+(?:mon|ma|mes|nos|notre|les)\s+(?:armes?|épées?|arcs?|arbalètes?|dagues?|haches?|"
+    r"masses?|lames?)\b|\b(?:arr[êe]t|cess)\w*\s+(?:le\s+combat|de\s+(?:me|nous|se)\s+battre|de\s+(?:le|la|les)\s+frapper|"
+    r"de\s+l['’]attaquer)|\bfai[st]\w*\s+la\s+paix\b", re.I)
+
+
+def truce(text: str) -> bool:
+    """Il cesse de frapper. « Je range mon épée et je sors mon arc » n'en est pas une."""
+    return any(_TRUCE.search(c) for c in affirmed_clauses(text)) and not re.search(
+        r"\b(?:sors|prends|dégaine|saisis|empoigne|encoche)\b", text or "", re.I)
+
+
 def yields(text: str) -> str:
     """'one' : ce héros se rend. 'all' : tout le groupe. '' : personne."""
     said = [c for c in affirmed_clauses(text) if _ACTS.search(c) and _YIELD.search(c)]

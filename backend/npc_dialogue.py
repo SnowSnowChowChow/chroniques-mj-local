@@ -9,7 +9,7 @@ class DialogueError(ValueError):
     """Le joueur doit choisir un interlocuteur présent."""
 
 
-def spoken_line(answer, question="", keep=2):
+def spoken_line(answer, question="", keep=3):
     line = re.sub(r"^\[PNJ:[^]]+\]\s*", "", answer.strip(), flags=re.I)
     line = line.split("[", 1)[0].strip()
     if not line:
@@ -100,6 +100,8 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
         payload["déjà dit, à ne pas redire sauf si on te le redemande"] = list(told)
     if told and left:
         payload["pas encore dit, à livrer si la question s'y prête"] = list(left)
+    elif told and not ending:
+        payload["plus rien d'autre à apprendre"] = "Tu peux préciser ou donner ton avis, jamais inventer un événement ou un témoignage."
     if ending:
         payload["FIN DE CONVERSATION"] = f"Ton personnage {ending} Fais-le uniquement en paroles, en trois phrases courtes au plus."
     return system, json.dumps(payload, ensure_ascii=False)

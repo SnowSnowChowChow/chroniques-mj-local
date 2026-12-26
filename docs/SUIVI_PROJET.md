@@ -14,6 +14,12 @@
 - « Je fouille le corps » ou « je ramasse la masse du sergent » : le moteur donne ce qui est écrit, une seule fois. Marche sur un mort ou un captif, jamais sur un vivant libre. Griffes et poings (`kind: natural`) ne se ramassent pas. Un captif privé de son arme se bat à mains nues.
 - L'or d'un PNJ équipé n'est plus versé à la victoire : il se trouve en le fouillant. Les joueurs ne voient pas à l'avance ce qu'il porte.
 
+### 26 décembre 2026 — Essai du scénario complet
+
+- Le texte d'un secret n'est donné au MJ que si le joueur a fait de quoi l'obtenir (jet réussi, confiance, ou un mot de `crack_condition`). Avant, une simple question suffisait.
+- Ranger son arme arrête le combat contre un innocent, jamais contre un monstre ou un garde. La victime d'une agression change d'humeur.
+- Dialogue direct : jusqu'à trois phrases, pour ne plus couper une information.
+
 ### 26 décembre 2026 — Fin naturelle des dialogues
 
 - `backend/topics.py` retient, pour chaque PNJ, les informations de `knows` déjà données (une par phrase). Le MJ voit ce qui est déjà dit et ce qui reste à dire.

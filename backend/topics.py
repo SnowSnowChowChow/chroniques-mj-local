@@ -13,12 +13,32 @@ SPIN = 3  # échanges de suite sans rien de neuf avant de conclure, même s'il r
 _EMPTY = {"vous", "vraiment", "alors", "encore", "quand", "comme", "chose", "quelque", "toujours", "jamais", "peut", "être", "faire",
           "autre", "autres", "chaque", "votre", "cette", "aussi", "même", "avant", "après", "dans", "avec", "pour", "sans", "plus",
           "mais", "leur", "leurs", "elle", "elles", "sont", "dont", "tout", "tous", "très", "depuis", "ceux", "celui", "était", "avait"}
+NOTHING_MORE = "Il n'a pas d'autre information : il peut préciser ou donner son avis, jamais inventer un événement ou un témoignage."
 _NEWS = ("🔎", "🗝️", "🗣️", "🤝", "🏷️")
 _ASKING = re.compile(r"\b(?:interrog|demand|parl|question|discut|insist)\w*", re.I)
 
 
 def _ideas(text: str) -> set[str]:
     return {w[:6] for w in re.findall(r"[a-zàâçéèêëîïôûùüÿñæœ]{4,}", (text or "").lower()) if w not in _EMPTY}
+
+
+_CHECK_WORDS = {w[:6] for w in (
+    "persuasion intuition intimidation représentation investigation perception relation réussir jet condition lui parler demander "
+    "dire pourquoi montrer prouver offrir gagner confiance concret concrète service bien donner promettre").split()}
+
+
+def may_crack(npc: dict[str, Any], text: str, facts: list[str] | None = None) -> bool:
+    """Le joueur a-t-il fait de quoi obtenir ce secret : un jet réussi, une vraie confiance, ou ce que la condition demande ?"""
+    condition = npc.get("crack_condition") or ""
+    if npc.get("secret_revealed") or not condition or any("RÉUSSITE" in f for f in facts or []):
+        return True
+    level = re.search(r"relation\s*(?:>=?|≥)\s*(\d+)", condition, re.I)
+    if int(npc.get("relation", 0)) >= (int(level[1]) if level else 30):
+        return True
+    wanted = _ideas(condition) - _ideas(npc["name"])
+    gestures = {"offrir": r"\b(?:offr|pai|donn)\w*", "promet": r"\b(?:prome|jure)\w*"}
+    return bool((wanted - _CHECK_WORDS) & _ideas(text)) or any(
+        k in wanted and re.search(p, text or "", re.I) for k, p in gestures.items())
 
 
 def items(npc: dict[str, Any]) -> list[str]:
@@ -128,7 +148,7 @@ def prompt(engine: Any, snapshot: dict[str, Any], facts: list[str]) -> str:
             lines.append(f"{npc['name']} {order(p)}")
         elif p["told"]:
             lines.append(f"{npc['name']} a DÉJÀ DIT : {' '.join(p['told'])}"
-                         + (f" Il lui reste à dire, si on l'y amène : {' '.join(p['left'])}" if p["left"] else ""))
+                         + (f" Il lui reste à dire, si on l'y amène : {' '.join(p['left'])}" if p["left"] else f" {NOTHING_MORE}"))
     return "\n💬 CONVERSATIONS : " + "\n".join(lines) if lines else ""
 
 

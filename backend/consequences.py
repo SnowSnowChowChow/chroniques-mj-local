@@ -39,7 +39,7 @@ _RUDE = re.compile(r"\bgifl\w+|\bcrach\w+\s+(?:sur|au|à)|\bbouscul\w+|\b(?:le|l
 _POISON = re.compile(r"\bempoisonn\w+|\bpoison\s+dans\b", re.I)
 _ARSON = re.compile(r"\bincendi\w+|\b(?:mets|met|boute)\s+le\s+feu\b", re.I)
 _KIND = re.compile(r"\b(?:donn|offr|tend)\w*\s+(?!un\s+coup|une\s+(?:gifle|claque)|des\s+coups)(?:\w+\s+){0,2}"
-                   r"(?:pièces?|or|repas|potion|couverture|pain|cadeau|soins?)\b|\b(?:soign|sauv|secour)\w*\b", re.I)
+                   r"(?:pièces?|or|repas|verre|chope|bière|potion|couverture|pain|cadeau|soins?)\b|\b(?:soign|sauv|secour)\w*\b", re.I)
 _TRIVIAL = re.compile(
     r"\b(?:bois|commande|sirote|mange|goûte|m['’]assois|m['’]assieds|salue|souris|bâille|remercie|hoche|me\s+sers|"
     r"(?:prends|prendre)\s+(?:un|une|mon|le)\s+(?:café|thé|verre|chope|bière|repas|chaise|siège))\b", re.I)
@@ -225,7 +225,9 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     fighters: list[dict[str, Any]] = []
     callers: list[dict[str, Any]] = []
     if victim and not dead and vid in now:
-        db.update_npc(vid, {"relation": int(now[vid]["relation"]) - _VICTIM_LOSS[level]})
+        db.update_npc(vid, {"relation": int(now[vid]["relation"]) - _VICTIM_LOSS[level],
+                            **({"mood": "Furieux" if _FIGHTER.search(_about(victim)) else "Choqué et blessé"
+                                if int(now[vid]["hp"]) < int(now[vid]["hp_max"]) else "Choqué"} if level >= 3 else {})})
     for n in witnesses:
         act = reaction(n, victim, level)
         if act != "watch":
@@ -276,7 +278,8 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
         f_rolls, f_notes = engine.enlist(campaign_id, foes, f"Riposte après : {title}", opened_by=hero["id"])
         new_rolls, facts = f_rolls, facts + f_notes
     briefing = (f"POIDS DE L'ACTION : {level}/5, {title}. "
-                + (f"RÉACTIONS DÉJÀ DÉCIDÉES, montre-les toutes : {' ; '.join(told)}. " if told else "Aucun témoin n'est là pour réagir. ")
+                + (f"RÉACTIONS DÉJÀ DÉCIDÉES, montre-les toutes : {' ; '.join(told)}. "
+                   "Sauf mention contraire, ils restent tous dans la pièce : personne d'autre ne sort. " if told else "Aucun témoin n'est là pour réagir. ")
                 + ("La victime est morte : elle ne parle plus. " if dead or gesture == "execute" else
                    f"{vname} réagit selon son caractère. " if vname else "")
                 + ("Rien ne sera plus comme avant : fais sentir le basculement. " if level >= 4 else ""))

@@ -504,7 +504,10 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                 secret_part = f" [SECRET DÉVOILÉ]: {n['secrets']}"
             else:
                 crack = f" [CRAQUAGE]: {n['crack_condition']}" if n.get("crack_condition") else ""
-                secret_part = f" [CACHE]: {n['secrets']}{crack}" if n.get("secrets") else ""
+                # Le texte du secret n'est donné au modèle que si le joueur a fait de quoi l'obtenir : sinon il le raconte.
+                hidden = (n.get("secrets") if topics.may_crack(n, player_text, facts)
+                          else "il tait quelque chose. Si on insiste, il se dérobe ou se trouble, sans rien livrer")
+                secret_part = f" [CACHE]: {hidden}{crack}" if n.get("secrets") else ""
             soc = social_memory.format_npc_social_knowledge(self.db, camp["id"], n)
             soc_bits = []
             if soc["direct"]:
@@ -1455,7 +1458,7 @@ MÉCANIQUE : {facts_block}"""
                 answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
                                                   max_tokens=128, temperature=0.55)
                 line = npc_dialogue.spoken_line(blows.latin_only(answer), json.loads(user_prompt)["paroles"],
-                                                keep=3 if "FIN DE CONVERSATION" in user_prompt else 2)
+                                                keep=3)
                 if not line or npc_dialogue.overrides_player(line, snapshot["players"]):
                     line = "Je préfère ne pas me prononcer."
                 await _set_declared_speaker("npc", interlocutor["id"], interlocutor["name"], interlocutor["mood"])
@@ -1768,7 +1771,12 @@ MÉCANIQUE : {facts_block}"""
                     and any(_RE_ESCAPE.search(c) or combat_intent.moves(c) for c in affirmed_clauses(player_text))
                     and not _RE_OBEY.search(player_text)):
                 gesture = "escape"  # « je pars à la forge » : un prisonnier ne sort pas sans jet
-            if started_in_combat and not gesture and not gone:
+            if started_in_combat and not gesture and not gone and combat_intent.truce(player_text):
+                facts.extend(self.engine.stop_assault(campaign_id))
+                if facts:
+                    allow_roll = False
+                    snapshot = self.engine.get_snapshot(campaign_id)
+            if started_in_combat and not gesture and not gone and not facts:
                 gesture = {"flee": "flee", "cross": "act", "move": "act"}.get(combat_intent.moves(player_text), "")
                 if gesture in ("", "act") and (_drunk_potion(player, player_text) or _healed_friend(snapshot, player, player_text)):
                     gesture = "item"
@@ -2092,6 +2100,12 @@ MÉCANIQUE : {facts_block}"""
                 end_rolls.extend(c_rolls)
                 end_facts.extend(c_facts)
                 weighed = True
+            if state_patch.get("secrets_cracked"):
+                closed = [n["name"].lower() for n in scene_before["present_npcs"] if not topics.may_crack(n, player_text, facts)]
+                state_patch["secrets_cracked"] = [
+                    ref for ref in state_patch["secrets_cracked"]
+                    if not any(low and (low in name or name in low) for name in closed
+                               for low in [str((ref.get("name") if isinstance(ref, dict) else ref) or "").strip().lower()])]
             self.engine.director.drop_unproven_claims(
                 campaign_id, state_patch, player_text, had_failed_roll=had_failed)
             # Une destination proposée par le modèle doit être joignable, et on ne voyage pas en plein combat.

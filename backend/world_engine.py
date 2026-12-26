@@ -703,6 +703,18 @@ class WorldEngine:
             self.db.update_npc(npc["id"], {"hp": 0, "is_alive": False})
         return [f"☠️ {player['name']} exécute {target['name']}, maîtrisé et sans défense — VAINCU !"]
 
+    def stop_assault(self, campaign_id: str) -> list[str]:
+        """Les héros cessent de frapper un innocent : il n'a aucune raison de continuer. Un ennemi ou un garde, si."""
+        combat = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("combat") or {})
+        foes = [c for c in combat.get("combatants") or [] if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
+        if not combat.get("active") or not combat.get("opened_by") or not foes or any(
+                not c.get("innocent") or consequences._FIGHTER.search(consequences._about(c)) for c in foes):
+            return []
+        combat["active"] = False
+        self.db.update_campaign(campaign_id, {"combat": combat})
+        names = ", ".join(c["name"] for c in foes)
+        return [f"🕊️ Les armes se baissent : le combat cesse. {names} n'oublie pas pour autant.", *self.revive_downed(campaign_id)]
+
     # ---------- Reddition des héros ----------
     def _give_up(self, campaign_id: str, combat: dict[str, Any], player: dict[str, Any], everyone: bool) -> list[str]:
         foes = [c for c in combat["combatants"] if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]

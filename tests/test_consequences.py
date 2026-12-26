@@ -438,6 +438,26 @@ class RealTrialTests(FightScene):
         self.assertNotIn("[REDDITION]", self.prompts[-1])
 
 
+class TruceTests(Scene):
+    """Un groupe qui baisse les armes devant un innocent met fin au combat."""
+
+    async def test_lowering_weapons_ends_an_assault(self) -> None:
+        self.alone()
+        bard = self.npc("Lubin", role="Barde", hp=60, hp_max=60)
+        await self.says("J'attaque Lubin.")
+        self.assertTrue(self.db.get_campaign(self.cid)["combat"]["active"])
+        self.assertIn("Choqué", self.db.get_npc(bard["id"])["mood"])
+        result = await self.says("Je range mon arme.")
+        self.assertFalse(self.db.get_campaign(self.cid)["combat"]["active"])
+        self.assertTrue(any("le combat cesse" in f for f in result["facts"]))
+
+    async def test_monsters_do_not_stop(self) -> None:
+        self.alone()
+        self.engine.start_combat(self.cid, [{"name": "Gobelin", "hp_max": 60}], first=self.hero["id"])
+        await self.says("Je range mon arme.")
+        self.assertTrue(self.db.get_campaign(self.cid)["combat"]["active"])
+
+
 class RepetitionTests(unittest.TestCase):
     def test_same_idea_in_other_words(self) -> None:
         said = [_ideas("Quarante-deux rangées de choux piétinées cette nuit, et mon père m'accuse.")]

@@ -86,6 +86,21 @@ class TalkTests(Scene):
         result = await self.asks("Et l'auberge ?", "L'aubergiste exagère peut-être.")
         self.assertEqual([(m["role"], m["text"]) for m in result["messages"]], [("npc", "L'aubergiste exagère peut-être.")])
 
+    async def test_nothing_is_made_up_once_all_is_said(self) -> None:
+        await self.asks("Que sais-tu du moulin et des cloches ?", "Le vieux moulin brûle chaque dimanche. Un marchand borgne achète des cloches.")
+        await self.asks("Autre chose ?", "Non.")
+        self.assertIn(topics.NOTHING_MORE, self.prompts[-1])
+
+    async def test_a_secret_needs_more_than_a_question(self) -> None:
+        self.db.update_npc(self.odo["id"], {"secrets": "Il a caché la clé sous le quai.", "crack_condition": "Lui offrir un verre, ou Persuasion DD 12."})
+        crack = '\n[STATE] {"secrets_cracked": ["Odo"]}'
+        await self.says("Je demande à Odo s'il sait autre chose.", "[PNJ:Odo|gêné] Non, rien." + crack)
+        self.assertNotIn("sous le quai", self.prompts[-1])
+        self.assertFalse(self.db.get_npc(self.odo["id"])["secret_revealed"])
+        await self.says("J'offre un verre à Odo.", "[PNJ:Odo|ému] Bon. La clé est cachée." + crack)
+        self.assertIn("sous le quai", self.prompts[-1])
+        self.assertTrue(self.db.get_npc(self.odo["id"])["secret_revealed"])
+
     async def test_success_and_undo(self) -> None:
         await self.finish()
         snap = self.engine.get_snapshot(self.cid)
