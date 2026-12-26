@@ -124,7 +124,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ollama_url": os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434"),
     "llm_model": os.environ.get("MJ_LLM_MODEL", "qwen3.5:9b"),
     "embed_model": os.environ.get("MJ_EMBED_MODEL", "embeddinggemma-2:270m"),
-    "llm_temperature": 0.78,
+    "llm_temperature": 0.65,
     "llm_num_ctx": int(os.environ.get("MJ_LLM_NUM_CTX", "16384")),
     # TTS Multi-Voix Cinéma (GPU RTX 5070)
     # Modes: "qwen3_bank" (Banque de 18+ voix FR verrouillées .npz sur 0.6B-Base, ~2.3 Go VRAM),

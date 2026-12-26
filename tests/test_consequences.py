@@ -420,6 +420,24 @@ class FaithfulTests(FightScene):
             self.assertEqual("Prisonnier" not in self.db.get_player(self.hero["id"])["conditions"], free, (text, result["facts"]))
 
 
+class RealTrialTests(FightScene):
+    """Deuxième essai avec le vrai Qwen."""
+
+    async def test_a_story_told_by_a_goblin_goes_to_the_narrator(self) -> None:
+        self.fight({"name": "Gobelin gris", "hp_max": 20})
+        result = await self.says("Je dis bonjour.", "[PNJ:Gobelin gris|rage] Le bras du gris tremble de colère.\n"
+                                                    "[PNJ:Gobelin gris|rage] Je vais te manger, sale goblin !")
+        self.assertEqual([(m["role"], m["text"]) for m in result["messages"]],
+                         [("narrator", "Le bras du gris tremble de colère."), ("npc", "Je vais te manger, sale gobelin !")])
+
+    async def test_an_escape_cancels_the_dungeon(self) -> None:
+        self.engine.imprison(self.cid, [self.hero["id"]], "la garde")
+        self.dice(18)
+        result = await self.says("Je romps mes liens.")
+        self.assertTrue(any("il est libre" in f for f in result["facts"]))
+        self.assertNotIn("[REDDITION]", self.prompts[-1])
+
+
 class RepetitionTests(unittest.TestCase):
     def test_same_idea_in_other_words(self) -> None:
         said = [_ideas("Quarante-deux rangées de choux piétinées cette nuit, et mon père m'accuse.")]

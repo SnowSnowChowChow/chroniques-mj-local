@@ -730,7 +730,8 @@ class WorldEngine:
     def break_free(self, campaign_id: str, player: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
         roll, summary = self.execute_skill_check(campaign_id, player["id"], stat="DEX", skill="Discrétion", dc=14, reason="S'évader")
         if roll["success"]:
-            return [roll], [summary, *self.release(campaign_id, player["id"])]
+            return [roll], [summary, *self.release(campaign_id, player["id"]),
+                            f"🏃 {player['name']} fausse compagnie à ses gardiens : il est libre, personne ne le rattrape ce tour."]
         return [roll], [summary, f"⛓️ {player['name']} reste prisonnier : ses liens tiennent, ses gardiens le retiennent, il n'a pas bougé."]
 
     def release(self, campaign_id: str, player_id: str = "") -> list[str]:
@@ -739,6 +740,10 @@ class WorldEngine:
             if "Prisonnier" in (p.get("conditions") or []) and player_id in ("", p["id"]):
                 self.db.update_player(p["id"], {"conditions": [c for c in p["conditions"] if c != "Prisonnier"]})
                 notes.append(f"🔓 {p['name']} n'est plus prisonnier.")
+        if notes:
+            meta = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("director_meta") or {})
+            meta["pending_events"] = [e for e in meta.get("pending_events") or [] if "[REDDITION]" not in str(e)]
+            self.db.update_campaign(campaign_id, {"director_meta": meta})
         return notes
 
     def let_act(self, campaign_id: str, player_id: str) -> None:

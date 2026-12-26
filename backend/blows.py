@@ -45,6 +45,17 @@ def latin_only(text: str) -> str:
     return _FOREIGN.sub("", text)
 
 
+def french(text: str) -> str:
+    """Le mot étranger que Qwen écrit le plus souvent."""
+    return re.sub(r"\b([Gg])oblin(s?)\b", r"\1obelin\2", text)
+
+
+def names_itself(sentence: str, speaker: str) -> bool:
+    """« Le poing du gris s'écrase » dans la bouche de Gobelin gris : c'est le récit, pas sa réplique."""
+    words = re.findall(r"\w+", _plain(speaker))
+    return len(words) == 2 and bool(re.search(rf"\b(?:le|la|du|au|l)\s+(?:{words[0]}\s+)?{words[1]}\b", _plain(sentence).replace("'", " ")))
+
+
 def read(facts: list[str]) -> list[dict[str, Any]]:
     """Coups du tour, dans l'ordre du moteur."""
     found = []

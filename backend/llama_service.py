@@ -302,8 +302,11 @@ class LlamaServerManager:
                     "stream": True,
                     "temperature": temperature,
                     "top_p": 0.9,
-                    "repeat_penalty": 1.12,
-                    "presence_penalty": 0.30,
+                    # Mesuré sur les mêmes scènes : une pénalité de répétition pousse ce modèle très compressé vers des mots
+                    # anglais ou inventés. Les redites d'un tour à l'autre sont traitées par gm_orchestrator.
+                    "min_p": 0.08,
+                    "repeat_penalty": 1.0,
+                    "presence_penalty": 0.0,
                     "max_tokens": max_tokens,
                     "chat_template_kwargs": {"enable_thinking": False},
                     "messages": [
@@ -313,8 +316,6 @@ class LlamaServerManager:
                 }
                 if json_mode:
                     payload["response_format"] = {"type": "json_object"}
-                    # Du JSON répète forcément ses clés : le pénaliser le déforme.
-                    payload["repeat_penalty"], payload["presence_penalty"] = 1.0, 0.0
                 if stop:
                     payload["stop"] = stop
 

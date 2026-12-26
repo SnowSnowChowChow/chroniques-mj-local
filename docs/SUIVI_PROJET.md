@@ -14,7 +14,8 @@
 - Le MJ reçoit en dernier la liste des coups du tour, sans chiffre.
 - Un prisonnier qui veut partir ou se détacher fait un jet d'évasion. S'il échoue, il reste prisonnier.
 - Les caractères chinois, russes, etc. sont retirés du récit. Les mots anglais isolés restent possibles.
-- À vérifier avec le vrai Qwen.
+- Essai avec le vrai Qwen : coups fidèles au jeu. Trois réglages comparés sur neuf scènes identiques ; sans pénalité de répétition et à température 0,65, nettement moins de mots anglais ou inventés. Il en reste parfois un, le modèle étant très compressé (IQ2).
+- Un récit glissé dans la réplique d'un personnage revient au narrateur. Une évasion réussie annule la mise au cachot prévue.
 
 ### 26 décembre 2026 — Images peintes par scénario
 

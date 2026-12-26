@@ -1152,7 +1152,7 @@ MÉCANIQUE : {facts_block}"""
             # « Voleur : 6 PV/9 », « pas de dégâts » : une fiche de combat ne se récite pas.
             if re.search(r"\d\s*PV\b|\bPV\s*:?\s*\d|\bpas de dégâts\b", piece or ""):
                 return
-            txt = re.sub(r"\[?\bPNJ\s*:\s*\|\s*\]?", " ", piece or "").strip().strip('"«»')
+            txt = re.sub(r"\[?\bPNJ\s*:\s*\|\s*\]?", " ", blows.french(piece or "")).strip().strip('"«»')
             if "]" in txt and "[" not in txt:
                 txt = txt.replace("]", "")
             if not txt or not re.search(r"\w", txt):
@@ -1196,7 +1196,8 @@ MÉCANIQUE : {facts_block}"""
 
             use_narrator = force_narrator or declared_speaker["role"] == "narrator"
             if not use_narrator and npc_quote_open is None:
-                if _is_npc_stage_narration(txt, declared_speaker["speaker_name"]):
+                if _is_npc_stage_narration(txt, declared_speaker["speaker_name"]) or (
+                        not _RE_SPEECH.search(txt) and blows.names_itself(txt, declared_speaker["speaker_name"])):
                     use_narrator = True
             if use_narrator:
                 txt = watch.fix(txt)
@@ -1820,6 +1821,9 @@ MÉCANIQUE : {facts_block}"""
             old_round = int((snapshot.get("combat") or {}).get("round", 0))
             rolls, facts = self._resolve_gesture(campaign_id, player, gesture, target, player_text)
             allow_roll = False
+            if gesture == "escape" and rolls and rolls[0].get("success"):
+                # Il vient de filer : la mise au cachot prévue n'a plus lieu.
+                turn_director_events = [e for e in turn_director_events if "[REDDITION]" not in str(e)]
             new_round = int(((self.db.get_campaign(campaign_id) or {}).get("combat") or {}).get("round", old_round))
             d_facts, d_events = self.engine.director.process_turn_mechanics(
                 campaign_id, rolls=rolls, combat_round_advanced=(started_in_combat and new_round > old_round))
