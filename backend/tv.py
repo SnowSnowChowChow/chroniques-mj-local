@@ -150,7 +150,7 @@ def look_of(name: str, role: str = "", personality: str = "", voice: str = "") -
     }
 
 
-_FIGHTER = ("id", "name", "kind", "x", "y", "hp", "hp_max", "alive", "held_by")
+_FIGHTER = ("id", "name", "kind", "x", "y", "hp", "hp_max", "alive", "held_by", "fled", "fleeing")
 
 
 def view_of(snap: dict[str, Any]) -> dict[str, Any]:

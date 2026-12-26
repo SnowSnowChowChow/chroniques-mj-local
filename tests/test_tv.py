@@ -197,6 +197,19 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(self.dropped)
         self.assertEqual(tv.screens.queues, {})
 
+    def test_a_fugitive_is_not_shown_dead(self) -> None:
+        snap = self.engine.get_snapshot(self.cid)
+        foe = {"id": "e1", "name": "Bandit", "kind": "enemy", "x": 3, "y": 4, "hp": 9, "hp_max": 9, "alive": False, "fled": True}
+        snap["combat"] = {"active": True, "combatants": [foe], "map": {"w": 12, "h": 9, "theme": "foret", "blocked": []}}
+        self.assertTrue(tv.view_of(snap)["combat"]["combatants"][0]["fled"])
+
+    def test_restarting_refreshes_the_tv(self) -> None:
+        queue = self.listen()
+        self.db.update_campaign(self.cid, {"day": 9})
+        self.assertEqual(self.pc.post(f"/api/campaigns/{self.cid}/restart").status_code, 200)
+        self.assertEqual(queue.get_nowait(), {"type": "stop"})
+        self.assertTrue(queue.get_nowait()["view"]["clock"].startswith("Jour 1 "))
+
     def test_options_from_the_pc(self) -> None:
         before = tv.screens.options()
         try:

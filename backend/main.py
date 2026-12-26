@@ -635,6 +635,8 @@ async def restart_campaign(campaign_id: str) -> dict[str, Any]:
             db.delete_campaign(campaign_id)
             seed_default_fantasy_campaign(db, force=True)
             await hub.broadcast(campaign_id, {"type": "table_moved", "campaign_id": campaign_id, "restarted": True})
+            tv.screens.campaign_id = ""  # même identifiant : sans cela, la télé garderait l'ancienne scène
+            tv.screens.follow(campaign_id)
             return engine.get_snapshot(campaign_id)
         pack = load_scenario_pack_by_id((camp.get("director_meta") or {}).get("pack_id") or camp["title"])
         if not pack:

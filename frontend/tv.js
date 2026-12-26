@@ -165,7 +165,7 @@
       const name = document.createElement("span");
       name.textContent = `${c.kind === "player" ? "🛡️" : "⚔️"} ${c.name}`;
       const hp = document.createElement("span");
-      hp.textContent = `${Math.max(0, c.hp)}/${c.hp_max}`;
+      hp.textContent = c.fled ? "En fuite" : `${c.fleeing ? "Fuit · " : ""}${Math.max(0, c.hp)}/${c.hp_max}`;
       line.append(name, hp);
       const bar = document.createElement("div");
       bar.className = `bar ${pct <= 0.3 ? "low" : pct <= 0.6 ? "mid" : ""}`;
