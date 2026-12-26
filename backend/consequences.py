@@ -256,7 +256,8 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
             seen = [n for n in witnesses if reaction(n, victim, level) != "watch"]
             deeds.append({"victim": vid, "name": vname, "actor": hero["name"], "level": level, "what": title, "fact": fact_id,
                           "source": seen[0]["name"] if seen else "", "monster": bool(victim and is_monster(victim)),
-                          "at": _now(camp), "news": bool(seen), "guards": level >= 4 and bool(callers)})
+                          "at": _now(camp), "news": bool(seen),
+                          "guards": bool(callers) and (level >= 4 or kind == "agression")})
             meta["deeds"] = deeds[-12:]
             db.update_campaign(campaign_id, {"director_meta": meta})
 

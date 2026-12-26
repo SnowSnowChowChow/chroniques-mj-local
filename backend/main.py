@@ -399,6 +399,8 @@ async def get_system_info(request: Request) -> dict[str, Any]:
                             ("audio_broadcast_mode", "tts_engine", "tts_enabled", "stt_model", "llm_model", "llm_backend")}
         info["llm"] = {k: info["llm"].get(k) for k in ("backend", "state", "active_model")}
         info["voice_bank"] = []
+        if use_bank_list:
+            info["voice_speakers"] = []
         info["voice_samples"] = []
     return info
 

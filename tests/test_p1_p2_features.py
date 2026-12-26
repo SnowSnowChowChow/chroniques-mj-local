@@ -326,12 +326,17 @@ class P1P2FeatureTests(unittest.IsolatedAsyncioTestCase):
             cache_dir = root / "audio_cache"
             cache_dir.mkdir(exist_ok=True)
             (cache_dir / "temp_voice.wav").write_bytes(b"RIFF" + b"\x00" * 60000)
+            media = root / "tele" / "decors" / "salle.webp"
+            media.parent.mkdir(parents=True)
+            media.write_bytes(b"decor")
             archive = backup.export(root)
             import zipfile
             with zipfile.ZipFile(archive) as z:
                 names = z.namelist()
             self.assertIn("chroniques.db", names)
             self.assertFalse(any(n.startswith("audio_cache/") for n in names))
+            restored = backup.restore(archive, root / "restauration")
+            self.assertEqual((restored / media.relative_to(root)).read_bytes(), b"decor")
             self.assertEqual(len(backup.list_backups(root)), 1)
             pruned = backup.prune_audio_cache(root, max_mb=0)
             self.assertEqual(pruned["deleted"], 1)

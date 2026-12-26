@@ -12,6 +12,7 @@ from test_revision_v35 import Table  # noqa: E402
 
 from backend import battle_map, blows, combat_intent, consequences  # noqa: E402
 from backend.gm_orchestrator import _ideas, _same_idea, _worn_topics, llama_service  # noqa: E402
+from backend.npc_dialogue import DialogueError  # noqa: E402
 
 
 class Scene(Table):
@@ -47,6 +48,136 @@ class Scene(Table):
 
     def rel(self, npc) -> int:
         return int(self.db.get_npc(npc["id"])["relation"])
+
+
+class TargetTests(Scene):
+    async def test_absent_person_can_be_mentioned_without_acting_here(self):
+        self.npc("Gervais", location_id="ailleurs")
+        self.db.add_message(self.cid, {"role": "narrator", "location_id": "ailleurs", "text": "Gervais se retourne."})
+        res = await self.says("Je regarde autour de moi.",
+                              "[NARRATEUR] On parle de Gervais. Derrière lui, Gervais se fige. Gervais reste en retrait. "
+                              "Gervais, près de la table, a détourné les yeux. Gervais suit le groupe. "
+                              "Une porte claque.\n[MEMORY] Gervais se trouve ici.")
+        self.assertIn("ABSENTS cités dans le journal : Gervais", self.prompts[-1])
+        self.assertEqual(" ".join(m["text"] for m in res["messages"]), "On parle de Gervais. Une porte claque.")
+
+    def test_enemy_miss_does_not_count_as_player_failure(self):
+        self.dice(1)
+        rolls, _ = self.engine._enemy_attack(self.cid, {"name": "Brute"}, self.hero)
+        self.assertFalse(rolls[0]["success"])
+        director = self.engine.director
+        with patch.object(director, "_pick_active_clock_for_trigger", return_value=None) as clock:
+            director.process_turn_mechanics(self.cid, rolls=rolls)
+            clock.assert_not_called()
+            director.process_turn_mechanics(self.cid, rolls=[*rolls, {"success": False}])
+            clock.assert_called_once_with(self.cid, "failed_roll")
+
+    async def test_refused_purchase_never_gives_the_item(self):
+        await self.says("Je regarde les marchandises.", "[NARRATEUR] Une lettre rouge est à vendre.")
+        before = self.db.get_player(self.hero["id"])
+        res = await self.says("J'achète la lettre rouge pour 500 pièces.",
+                              '[NARRATEUR] Il prend la lettre rouge.\n[STATE] {"player_updates":'
+                              '[{"gold_delta":-500},{"add_item":{"name":"Lettre rouge"}}]}')
+        after = self.db.get_player(self.hero["id"])
+        self.assertEqual((before["gold"], before["inventory"]), (after["gold"], after["inventory"]))
+        self.assertTrue(any("Achat refusé" in f for f in res["facts"]))
+
+    async def test_button_opens_combat_and_uses_the_selected_target(self):
+        self.alone()
+        other = self.npc("Linette")
+        victim = self.npc("Aubin", hp_max=50, hp=50)
+        self.dice(16)
+        result = await self.says("J'attaque !", action_type="combat_attack", target_id=victim["id"])
+        self.assertTrue(self.combat()["active"])
+        self.assertLess(self.db.get_npc(victim["id"])["hp"], 50)
+        self.assertEqual(self.db.get_npc(other["id"])["hp"], 10)
+        self.assertEqual(len([r for r in result["rolls"] if "→ Aubin" in r["label"]]), 1)
+        self.assertTrue(any("agression" in f for f in result["facts"]))
+        self.engine.advance_world_minutes(self.cid, 11)
+        self.assertFalse(any("gardes arrivent" in f for f in consequences.spread(self.engine, self.cid)))
+        self.engine.stop_assault(self.cid)
+        self.assertTrue(any("gardes arrivent" in f for f in consequences.spread(self.engine, self.cid)))
+
+    async def test_button_with_only_text_does_not_make_a_skill_check(self):
+        self.alone()
+        self.npc("Mariette")
+        self.dice(1)
+        result = await self.says("Je tire un carreau sur Mariette.", action_type="combat_attack")
+        self.assertTrue(any("→ Mariette" in r["label"] for r in result["rolls"]))
+        self.assertFalse(any("skill" in r for r in result["rolls"]))
+
+    async def test_missing_target_never_redirects_or_costs_a_turn(self):
+        self.alone()
+        here = self.npc("Lucie")
+        away = self.npc("Gervais", location_id="ailleurs")
+        self.db.add_message(self.cid, {"role": "npc", "speaker_id": here["id"], "text": "Bonjour."})
+        before = self.db.count_messages(self.cid)
+        for text, args in (
+            ("J'attrape Gervais par le col et je lui mets un coup de poing.", {}),
+            ("Je regarde Gervais et je lui dis de partir. Je lui donne un coup d'épée.", {}),
+            ("Gervais, où es-tu ?", {}),
+            ("J'attaque.", {"action_type": "combat_attack", "target_id": away["id"]}),
+            ("Je pars tout seul au village.", {}),
+        ):
+            with self.subTest(text=text), self.assertRaises(DialogueError):
+                await self.says(text, **args)
+        self.assertEqual(before, self.db.count_messages(self.cid))
+        self.assertFalse(self.combat().get("active"))
+        self.assertEqual(self.rel(here), 0)
+        self.assertEqual(self.prompts, [])
+
+    async def test_valid_pronoun_beats_previous_speaker(self):
+        self.alone()
+        first = self.npc("Lucie")
+        self.npc("Gervais")
+        self.db.add_message(self.cid, {"role": "npc", "speaker_id": first["id"], "text": "Bonjour."})
+        result = await self.says("J'attrape Gervais par le col et je lui mets un coup de poing.")
+        self.assertTrue(any("→ Gervais" in r["label"] for r in result["rolls"]))
+
+    def test_expired_or_ambiguous_hint_keeps_initiative(self):
+        self.engine.start_combat(self.cid, [{"name": "Brigand gris"}, {"name": "Brigand roux"}], first=self.hero["id"])
+        before = self.combat()
+        for hint in ("ancien_id", "Brigand"):
+            rolls, facts = self.engine.execute_player_combat_action(self.cid, self.hero["id"], target_hint=hint)
+            self.assertFalse(rolls)
+            self.assertIn("Cible", facts[0])
+            self.assertEqual(self.combat(), before)
+
+    async def test_complete_local_encounter_with_npc_and_anonymous_foes(self):
+        self.alone()
+        chief = self.npc("Groz", hp_max=60, hp=60, role="Orque")
+        self.db.upsert_story_node(self.cid, {"node_key": "test_groupe", "status": "active", "location_id": self.here,
+            "encounter": {"enemies": ["Groz", {"name": "Orque pâle", "hp_max": 32}, "Orque gris", "Orque vert"]}})
+        self.db.upsert_story_node(self.cid, {"node_key": "test_lointain", "status": "available", "location_id": "ailleurs",
+            "encounter": {"enemies": ["Dragon rouge"]}})
+        self.dice(16)
+        result = await self.says("J'attaque Groz !")
+        enemies = [c for c in self.combat()["combatants"] if c["kind"] == "enemy"]
+        self.assertEqual({e["name"] for e in enemies}, {"Groz", "Orque pâle", "Orque gris", "Orque vert"})
+        self.assertEqual(next(e for e in enemies if e["name"] == "Orque pâle")["hp"], 32)
+        self.assertLess(self.db.get_npc(chief["id"])["hp"], 60)
+        self.assertTrue(any("→ Groz" in r["label"] for r in result["rolls"]))
+
+    async def test_creature_without_npc_sheet_can_be_targeted(self):
+        self.alone()
+        self.db.upsert_story_node(self.cid, {"node_key": "test_gardiens", "status": "active", "location_id": self.here,
+            "encounter": {"enemies": ["Automate blanc", "Automate noir"]}})
+        snapshot = self.engine.get_snapshot(self.cid)
+        plural = "Je lève mon bouclier et je les attaque avec mon épée."
+        self.assertEqual(self.gm._read_gesture(self.cid, snapshot, plural)[0], "attack")
+        for text in ("Je tire sur l'automate noir.", "Les automates nous attaquent ! Je me bats contre l'automate noir."):
+            gesture, target = self.gm._read_gesture(self.cid, snapshot, text)
+            self.assertEqual((gesture, target["name"]), ("attack", "Automate noir"))
+        result = await self.says("Je tire un carreau sur l'automate noir.")
+        self.assertEqual(len([r for r in result["rolls"] if "Initiative — Automate" in r["label"]]), 2)
+        self.assertTrue(self.combat()["active"])
+        self.assertEqual(self.gm._read_gesture(self.cid, result["state"], plural)[0], "attack")
+        combat = self.combat()
+        for c in combat["combatants"]:
+            if c["kind"] == "enemy":
+                c.update(hp=0, alive=False)
+        self.engine._end_turn(self.cid, combat, [])
+        self.assertFalse(self.gm._encounter_targets(self.engine.get_snapshot(self.cid)))
 
 
 class WeightTests(Scene):

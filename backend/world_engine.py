@@ -177,6 +177,8 @@ class WorldEngine:
         if isinstance(out.get("campaign"), dict):
             out["campaign"]["gm_secret_plot"] = ""
             out["campaign"]["director_meta"] = {}
+        for owner in (out, out.get("campaign") or {}):
+            (owner.get("combat") or {}).pop("encounter_key", None)
         # Un lieu jamais vu n'existe pas encore pour le joueur, sauf s'il s'agit d'une sortie visible.
         out["locations"] = [
             l for l in (out.get("locations") or [])
@@ -193,8 +195,7 @@ class WorldEngine:
             n["motivations"] = ""
             n["voice_ref_audio"] = ""
             n["inventory"], n["gold"] = [], 0
-            if not n.get("secret_revealed"):
-                n["secrets"] = ""
+            n["secrets"] = ""
             return n
 
         out["npcs"] = [_clean_npc(n) for n in (out.get("npcs") or [])]
@@ -352,6 +353,7 @@ class WorldEngine:
         reason: str = "Combat engagé",
         first: str = "",
         opened_by: str = "",
+        encounter_key: str = "",
     ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
         """`first` : le héros qui ouvre les hostilités. Il agit avant tout le monde, son coup n'est pas perdu.
 
@@ -472,6 +474,7 @@ class WorldEngine:
             "turn_index": 0,
             "reason": reason,
             "opened_by": opened_by or first,
+            "encounter_key": encounter_key,
             "combatants": combatants,
             "log": list(notes),
         }
@@ -801,10 +804,13 @@ class WorldEngine:
         if not living_enemies:
             return None
         if target_hint:
-            low = target_hint.lower().strip()
-            for e in living_enemies:
-                if e["id"].lower() == low or low in e["name"].lower():
-                    return e
+            low = target_hint.casefold().strip()
+            for key in ("id", "name"):
+                exact = [e for e in living_enemies if e[key].casefold() == low]
+                if exact:
+                    return exact[0] if len(exact) == 1 else None
+            matches = [e for e in living_enemies if low and re.search(rf"\b{re.escape(low)}\b", e["name"].casefold())]
+            return matches[0] if len(matches) == 1 else None
         return living_enemies[0]
 
     def execute_player_combat_action(
@@ -837,6 +843,8 @@ class WorldEngine:
             player = players[0] if players else None
         if not player:
             return [], ["Aucun personnage joueur trouvé."]
+        if target_hint and action in ("attack", "seize", "execute") and not self._find_combat_target(combat, target_hint):
+            return [], ["Cible absente ou ambiguë. Précisez qui vous visez."]
 
         rolls: list[dict[str, Any]] = []
         notes: list[str] = []
@@ -1035,7 +1043,7 @@ class WorldEngine:
             dc=eff_ac,
             rng=self.rng,
         )
-        rolls.append(atk_roll.to_dict())
+        rolls.append({**atk_roll.to_dict(), "side": "enemy"})
 
         if atk_roll.success and not atk_roll.is_critical_failure:
             dmg_roll = roll_expression(
@@ -1249,7 +1257,7 @@ class WorldEngine:
             if not living_players:
                 break
             m_rolls, m_notes, busy = self._morale(campaign_id, combat, actor, living_players)
-            rolls.extend(m_rolls)
+            rolls.extend({**r, "side": "enemy"} for r in m_rolls)
             notes.extend(m_notes)
             if busy:
                 ended, end_notes = self._check_combat_victory_or_defeat(campaign_id, combat)
@@ -1296,6 +1304,12 @@ class WorldEngine:
 
         if not living_enemies:
             combat["active"] = False
+            if combat.get("encounter_key"):
+                meta = (self.db.get_campaign(campaign_id) or {}).get("director_meta") or {}
+                done = meta.setdefault("encounters_won", [])
+                if combat["encounter_key"] not in done:
+                    done.append(combat["encounter_key"])
+                    self.db.update_campaign(campaign_id, {"director_meta": meta})
             worthy = [c for c in combatants if c["kind"] == "enemy" and not c.get("innocent")]
             total_xp = sum(int(c.get("xp_reward", 35)) for c in worthy)
             total_gold = sum(int(c.get("gold_reward", 8)) for c in worthy if not c.get("fled"))

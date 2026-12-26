@@ -12,8 +12,8 @@ from pathlib import Path
 
 from .config import DATA_DIR
 
-FOLDERS = {"scenarios", "voices", "voice_bank", "audio_cache"}
-EXPORT_FOLDERS = {"scenarios", "voices", "voice_bank"}
+EXPORT_FOLDERS = {"scenarios", "voices", "voice_bank", "tele"}
+FOLDERS = EXPORT_FOLDERS | {"audio_cache"}
 FILES = {"chroniques.db", "settings.json"}
 
 

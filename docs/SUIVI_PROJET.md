@@ -8,7 +8,16 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
-### 26 décembre 2026 — Passage de relais
+### 26 décembre 2026 — Reprise et contrôle à trois héros
+
+Voir le [bilan des neuf remarques et du nouvel essai de 50 tours](AUDIT_26_DECEMBRE.md). Le passage de relais ci-dessous décrit la version antérieure aux corrections.
+
+- Les attaques par bouton et en texte libre utilisent les cibles locales et les rencontres du scénario. Une cible absente est signalée au joueur. Les jets ennemis ratés ne pénalisent plus le groupe.
+- Le MJ dispose d'une relance de narration sans nouveau jet. Les appareils joueurs ne reçoivent plus la fiche secrète après une découverte ni les chemins de la banque de voix.
+- Les objets déjà décrits sur place peuvent être ramassés. Un départ explicitement solitaire est refusé tant que le groupe partage un lieu. Les médias télé entrent dans les nouveaux ZIP.
+- Prochaine priorité technique — vérifier les achats avant de les raconter et fiabiliser les déplacements et les personnages qui accompagnent le groupe. Garder la carte 2D.
+
+### 26 décembre 2026 — Passage de relais initial
 
 **État du code :** `main` contient tout le travail terminé. La carte de combat en relief est sur `claude/combat-3d` : essayée puis écartée, le jeu reste en 2D. Ne pas la fusionner.
 

@@ -96,6 +96,34 @@ class AccessTests(Table):
                 first = ws.receive_json()
             self.assertEqual(first["state"]["campaign"]["gm_secret_plot"], "")
 
+    def test_phone_receives_the_discovery_but_not_the_private_notes(self) -> None:
+        npc, facts = self.engine.director.crack_npc_secret(self.cid, "Bram")
+        self.assertTrue(npc["secrets"])
+        self.assertIn("Secret percé", facts[0])
+        self.assertNotIn(npc["secrets"], " ".join(facts))
+        public = self.phone().get(self.url).json()
+        for field in ("npcs", "present_npcs"):
+            visible = next(n for n in public[field] if n["id"] == npc["id"])
+            self.assertTrue(visible["secret_revealed"])
+            self.assertEqual(visible["secrets"], "")
+        self.assertEqual(self.db.get_npc(npc["id"])["secrets"], npc["secrets"])
+
+    def test_bank_paths_stay_on_pc_even_with_an_installed_voice(self) -> None:
+        sample = {"id": "test", "wav_path": "C:/Users/test/voix.wav", "npz_path": "privé.npz", "locked": True}
+        with patch.dict(settings._data, tts_engine="qwen3_bank"), patch.object(
+                main.voice_bank, "list_voices", return_value=[sample]), patch.object(
+                main.voice_bank, "has_ready_bank", return_value=True):
+            self.assertEqual(self.client().get("/api/system/info").json()["voice_speakers"], [sample])
+            self.assertNotIn("Users", self.phone().get("/api/system/info").text)
+
+    def test_invalid_text_does_not_create_a_turn(self) -> None:
+        before = self.db.count_messages(self.cid)
+        client = self.client()
+        for text in ("", " \t\n", "a" * 2001):
+            res = client.post(self.url + "/action", json={"player_id": self.hero["id"], "text": text})
+            self.assertEqual(res.status_code, 422)
+        self.assertEqual(self.db.count_messages(self.cid), before)
+
     def test_other_websites_cannot_drive_the_table(self) -> None:
         table = self.client()
         self.assertEqual(table.get(self.url).status_code, 200)
@@ -622,6 +650,43 @@ class OffGameTests(Table):
 
 class ModelOutputTests(Table):
     """Défauts vus en jouant avec le vrai Qwen."""
+
+    async def test_repeated_roll_recovers_the_story_without_replaying_mechanics(self):
+        prompts = []
+        async def stream(**kw):
+            prompts.append(kw["system_prompt"])
+            if len(prompts) <= 2:
+                yield "[ROLL: stat=DEX skill=Discrétion dc=25 reason=Passer]"
+            else:
+                yield '[NARRATEUR] Une planche grince sous vos bottes.\n[STATE] {"elapsed_minutes": 400}'
+        before = self.db.get_campaign(self.cid)["world_minutes"]
+        with patch.object(llama_service, "stream_chat", stream):
+            result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Je me faufile.")
+        self.assertEqual(len(prompts), 3)
+        self.assertNotIn("[ROLL:", prompts[1])
+        self.assertEqual(len(result["rolls"]), 1)
+        self.assertEqual([m["text"] for m in result["messages"]], ["Une planche grince sous vos bottes."])
+        self.assertLess(self.db.get_campaign(self.cid)["world_minutes"] - before, 400)
+
+    async def test_repeated_tag_alone_never_reads_the_dice_to_the_table(self):
+        result = await self.play("Je déchiffre le texte.", "[JET: stat=INT skill=Arcanes dc=22]")
+        self.assertEqual(len(result["rolls"]), 1)
+        self.assertTrue(result["timings"]["narration_retry"])
+        self.assertNotRegex(result["messages"][0]["text"], r"Jet de|DD|d20|scène reste ouverte|\[")
+
+    async def test_object_from_previous_scene_description_and_failed_pickup(self):
+        await self.play("Je regarde sous la table.", "[NARRATEUR] Un carnet brun repose sur le sol.")
+        await self.play("Je ramasse le carnet brun.", "[NARRATEUR] Le héros ramasse le carnet brun.")
+        self.assertIn("Carnet brun", [i["name"] for i in self.db.get_player(self.hero["id"])["inventory"]])
+        await self.play("Je regarde.", "[NARRATEUR] Une lettre rouge est posée là.")
+        responses = iter(["[ROLL: stat=DEX skill=Discrétion dc=25]",
+                          '[NARRATEUR] La lettre tombe.\n[STATE] {"player_updates":[{"add_item":{"name":"Lettre rouge"}}]}'])
+        async def stream(**kw):
+            yield next(responses)
+        with patch.object(llama_service, "stream_chat", stream):
+            r = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Je prends la lettre rouge.")
+        self.assertFalse(r["rolls"][0]["success"])
+        self.assertNotIn("Lettre rouge", [i["name"] for i in self.db.get_player(self.hero["id"])["inventory"]])
 
     async def test_glued_or_misspelled_tags_are_never_spoken(self) -> None:
         name = self.db.get_npc("npc_bram")["name"]

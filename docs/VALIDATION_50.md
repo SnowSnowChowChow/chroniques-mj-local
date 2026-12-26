@@ -25,7 +25,7 @@ Au premier démarrage de chaque journée, la base existante est copiée dans `da
 .\.venv\Scripts\python.exe -m backend.backup export
 ```
 
-Le ZIP comprend SQLite, les scénarios, les voix, le cache audio et les réglages présents. Conserver une copie privée sur un autre disque. Les modèles, exécutables et certificats restent hors archive. Le contrôle SHA-256 détecte les altérations accidentelles. Restaurer uniquement ses propres archives.
+Depuis le 26 décembre, le ZIP comprend SQLite, les scénarios, les voix, les médias de la télé et les réglages présents. L'export standard exclut le cache audio temporaire. Conserver une copie privée sur un autre disque. Les modèles, exécutables et certificats restent hors archive. Le contrôle SHA-256 détecte les altérations accidentelles. Restaurer uniquement ses propres archives. Les anciens ZIP ne contiennent pas le dossier `tele`.
 
 Pour restaurer dans un nouveau dossier et jouer sur cette copie, fermer d’abord le serveur habituel. Dans une nouvelle fenêtre PowerShell, adapter le nom du ZIP puis lancer les trois commandes. La destination doit être inexistante.
 

@@ -18,12 +18,12 @@ _KILL = (r"d[ée]capit\w*|[ée]gorg\w*|ach[eè]v\w*|ex[ée]cut\w*|tu(?:e|er|ons)
 _HIT = (r"(?:donn|met[st]?|mets|envoi|coll|ass[èe]n|port|flanqu)\w*\s+(?:\w+\s+){0,3}?coups?\b(?!\s+d(?:e\s+(?:main|pouce|fil|chance|balai)|['’]\s*(?:œil|oeil)))|"
         r"(?:lanc|balanc|jet)\w*\b(?!.{0,20}\b(?:regard|œil|oeil|sourire|mot|d[ée]s?)\b).{0,40}?\b(?:sur|dans|contre|au\s+visage|[àa]\s+la\s+(?:t[êe]te|figure))|"
         r"[ée]trangl\w*|taillad\w*|foudroi\w*|fracass\w*|charcut\w*|attaqu\w*|frapp\w*|poignard\w*|transperc\w*|embroch\w*|cogn\w*|bless\w*|assomm\w*|"
-        r"tir\w*\b.{0,40}?\b(?:sur|dans|dessus)|plant\w*\b.{0,40}?\bdans|jett\w*\s+sur")
+        r"tir\w*\b.{0,40}?\b(?:sur|dans|dessus)|plant\w*\b.{0,40}?\bdans|jett\w*\s+sur|me\s+bats?\b.{0,40}?\bcontre")
 _GRAB = (r"attrap\w*|empoign\w*|agripp\w*|saisi\w*|captur\w*|immobilis\w*|ma[iî]tris\w*|ceintur\w*|"
-         r"plaqu\w*|ligot\w*")
+         r"plaqu\w*|ligot\w*|coinc\w*\b(?=.{1,40}\bcontre\b)")
 _HOSTAGE = r"\b(?:en\s+otage|prisonni[eè]re?|captifs?|captive)\b"
 _FREE = r"rel[âa]ch\w*|lib[eè]r\w*|l[âa]ch\w*"
-_PRONOUN = r"\b(?:l[ea]\s+|l['’]|lui\s+|te\s+|t['’])(?:\w+\s+)?"
+_PRONOUN = r"\b(?:l[ea]s?\s+|l['’]|lui\s+|te\s+|t['’])(?:\w+\s+)?"
 _ACTS = re.compile(r"\b(?:je|on|nous)\b|\bj['’]|^(?:de|d['’]|le|la|l['’]|lui)\b", re.I)
 # « un autre gobelin », « un des deux » : ce n'est pas celui qui vient de parler.
 _ANOTHER = re.compile(r"\bl['’]autre\b|\bun\w*\s+(?:des|autre)\b|\bles\b", re.I)
@@ -61,6 +61,7 @@ _DEFEND = re.compile(r"\b(?:me\s+(?:d[ée]fends|prot[èe]ge|cache|mets\s+(?:à|e
 _SCARE = re.compile(r"\bintimid\w*|\b(?:leur|lui|les?)\s+(?:faire|fais)\s+peur\b|\bterroris\w*|\beffra(?:ie|yer)\b", re.I)
 _BARE_HIT = re.compile(r"\b(?:tir|attaqu|frapp|cogn|recommenc)\w*(?:\s+(?:de\s+nouveau|[àa]\s+nouveau|encore|une\s+fois|dessus|"
                        r"une\s+(?:autre\s+)?fl[èe]che))*\s*[.!]*$", re.I)
+_GROUP_HIT = re.compile(r"\b(?:je|on|nous)\s+les\s+(?:attaqu|frapp|cogn|charg)\w*\b", re.I)
 
 
 def spell(text: str) -> bool:
@@ -191,12 +192,15 @@ def fallen(text: str, combatants: list[dict[str, Any]]) -> dict[str, Any] | None
 
 
 def _target(clause: str, verb: str, candidates: list[dict[str, Any]], speaker_id: str,
-            held: set[str]) -> dict[str, Any] | None:
+            held: set[str], context: str = "") -> dict[str, Any] | None:
     another = bool(_ANOTHER.search(clause))
     found = _best(clause, candidates)
-    if not found and not another:
+    pronoun = re.search(_PRONOUN + rf"(?:{verb})", clause, re.I)
+    if not found and pronoun and context:
+        found = _best(context, candidates)
+    if not found:
         found = _best(clause, candidates, "role")
-    if not found and not another and re.search(_PRONOUN + rf"(?:{verb})", clause, re.I):
+    if not found and not another and pronoun:
         found = candidates
     if not found:
         return None
@@ -209,7 +213,8 @@ def read(text: str, candidates: list[dict[str, Any]], speaker_id: str = "",
          held: set[str] | None = None, *, fighting: bool = False) -> tuple[str, dict[str, Any] | None]:
     """Renvoie (geste, cible) : 'seize', 'execute', 'attack', 'release', ou ('', None) si rien n'est sûr."""
     held = held or set()
-    clauses = [c for c in affirmed_clauses(text) if _ACTS.search(c)]
+    clauses = [c for c in affirmed_clauses(text) if _ACTS.search(c)
+               and not re.search(r"\bnous\s+(?:attaqu|frapp|tir|charg)\w*ent\b", c, re.I)]
     hostage = any(re.search(_HOSTAGE, c, re.I) for c in clauses)
     if hostage:
         for clause in clauses:
@@ -217,20 +222,28 @@ def read(text: str, candidates: list[dict[str, Any]], speaker_id: str = "",
             if target and re.search(rf"\b(?:{_GRAB}|pren\w*|fai[st]\w*)", clause, re.I):
                 return "seize", target
     for action, verb in (("attack", _KILL), ("attack", _HIT), ("seize", _GRAB), ("release", _FREE)):
-        for clause in clauses:
+        for i, clause in enumerate(clauses):
             if not re.search(rf"\b(?:{verb})", clause, re.I):
                 continue
             pool = [c for c in candidates if c["id"] in held] if action == "release" else candidates
-            target = _target(clause, verb, pool, speaker_id, held if action != "seize" else set())
+            context = clauses[i - 1] if i else text[:text.find(clause)]
+            target = _target(clause, verb, pool, speaker_id, held if action != "seize" else set(), context)
             if target:
                 if verb == _KILL and target["id"] in held:
                     return "execute", target
                 return action, target
+    if any(_GROUP_HIT.search(c) for c in clauses):
+        # Une seule attaque par tour, dirigée vers un adversaire encore debout.
+        group = [c for c in candidates if c["id"] not in held and (
+            c.get("kind") == "enemy" if fighting else c.get("encounter_key"))]
+        if group and len({c.get("encounter_key") for c in group}) == 1:
+            return "attack", group[0]
     if fighting:
         # En plein combat, « je tire de nouveau » ou « je décapite un des gobelins » visent quelqu'un de libre.
         free = [c for c in candidates if c["id"] not in held]
         for clause in clauses:
-            another = _ANOTHER.search(clause) and re.search(rf"\b(?:{_KILL}|{_HIT})", clause, re.I)
+            another = _ANOTHER.search(clause) and re.search(rf"\b(?:{_KILL}|{_HIT})", clause, re.I) and re.search(
+                r"\b(?:un des deux|un autre|l['’]autre|les)\s*[.!]*$", clause, re.I)
             if free and (another or _BARE_HIT.search(clause)):
                 others = [c for c in free if c["id"] != speaker_id] if another else []
                 return "attack", (others or free)[0]

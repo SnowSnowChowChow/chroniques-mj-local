@@ -46,6 +46,13 @@ def addressed(snapshot, text):
             if match:
                 matches.append((npc, match[1]))
                 break
+    if not matches:
+        called = re.match(r"^([^,：:\n]+)\s*[,：:]", text.strip())
+        if called:
+            name = called[1].strip().casefold()
+            if any(name in (n["name"].casefold(), n["name"].split()[0].casefold())
+                   for n in snapshot.get("npcs", []) if n not in present):
+                raise DialogueError("Cette personne n'est pas présente dans la scène.")
     return matches[0] if len(matches) == 1 else (None, text)
 
 

@@ -95,6 +95,11 @@ def _truth(blow: dict[str, Any]) -> str:
     return f"Le coup {_of(blow['by'])} porte et blesse {blow['on']}."
 
 
+def describe(facts: list[str]) -> str:
+    """Récit de secours si le MJ n'a produit aucune phrase."""
+    return " ".join(_truth(b) for b in read(facts))
+
+
 class Watch:
     """Relit chaque phrase du récit d'un tour. Une phrase douteuse mais pas clairement fausse est gardée."""
 

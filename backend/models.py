@@ -61,7 +61,7 @@ class CreateCampaignRequest(BaseModel):
 class PlayerActionRequest(BaseModel):
     player_id: str | None = None
     player_name: str = "Joueur"
-    text: str = Field(..., min_length=1, max_length=2000)
+    text: str = Field(..., min_length=1, max_length=2000, pattern=r"\S")
     action_type: Literal["narrative", "combat_attack", "combat_item", "combat_defend", "combat_flee", "ooc"] = "narrative"
     target_id: str | None = None
     item_name: str | None = None

@@ -329,7 +329,8 @@ class StoryDirector:
             return target, []
 
         updated = self.db.update_npc(target["id"], {"secret_revealed": True, "met_by_party": True})
-        facts = [f"🗝️ Secret percé — {target['name']} : {target.get('secrets') or 'vérité révélée'}."]
+        # La fiche complète reste au MJ. Les joueurs entendent ce que le PNJ leur a confié.
+        facts = [f"🗝️ Secret percé — {target['name']}."]
         flag_key = slugify_key(f"secret_{target['name']}")
         _, f_facts = self.set_flag(
             campaign_id,
@@ -488,7 +489,7 @@ class StoryDirector:
         # 1. Échec sur jet de dé (capé à +2 par tour pour garder un rythme juste)
         fail_delta = 0
         for r in rolls or []:
-            if r.get("success") is False:
+            if r.get("side") != "enemy" and r.get("success") is False:
                 fail_delta += 2 if r.get("is_critical_failure") else 1
         if fail_delta > 0:
             fail_delta = min(2, fail_delta)
@@ -813,14 +814,16 @@ class StoryDirector:
                     clue_strs.append(f"[{c.get('id', '?')}] {c.get('text', '')}{dc_info}")
                 lines.append("  Indices à découvrir ici : " + " ; ".join(clue_strs))
             enc = n.get("encounter") or {}
-            if isinstance(enc, dict) and enc.get("enemies"):
+            if (isinstance(enc, dict) and enc.get("enemies") and n.get("location_id") == cur_loc_id
+                    and n["node_key"] not in (snapshot["campaign"].get("director_meta") or {}).get("encounters_won", [])
+                    and not (snapshot.get("combat") or {}).get("active")):
                 npcs_by_name = {
                     str(npc.get("name") or "").strip().lower(): npc
                     for npc in (snapshot.get("npcs") or [])
                     if isinstance(npc, dict)
                 }
                 en_specs = []
-                for e in enc["enemies"][:3]:
+                for e in enc["enemies"]:
                     if isinstance(e, str):
                         matched = npcs_by_name.get(e.strip().lower()) or {}
                         en_specs.append(
