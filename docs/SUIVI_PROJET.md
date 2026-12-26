@@ -8,6 +8,39 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 26 décembre 2026 — Passage de relais
+
+**État du code :** `main` contient tout le travail terminé. La carte de combat en relief est sur `claude/combat-3d` : essayée puis écartée, le jeu reste en 2D. Ne pas la fusionner.
+
+**Essai à trois héros avec le vrai Qwen (version `fbe571a`, voix coupée) :** arrêté à 85 tours sur 100. Rien n'a été corrigé. Défauts, du plus grave au moins grave, avec les tours du journal :
+
+1. Beaucoup d'attaques ne lancent pas de combat et n'enlèvent aucun PV, même sur un PNJ présent (t44-49, t79-80, t83-85).
+2. Le récit place un PNJ là où le moteur ne le voit pas ; le coup part alors sur quelqu'un d'autre (t18-22, t37-39).
+3. Le joueur reçoit « Jet de … DD … La scène reste ouverte » au lieu du récit (t44, 45, 47, 48, 51, 52, 63). Vu dans le journal : au second passage, le modèle réécrit une balise `[ROLL…]`, qui est retirée, et il ne reste rien. À reprendre dans `backend/gm_orchestrator.py`.
+4. La carte « Secret percé » montre le texte complet du secret sur les téléphones (t20).
+5. Un jet raté est parfois raconté comme réussi (t7, t38, t49).
+6. Des objets pris ou volés dans le récit n'arrivent pas dans le sac (t16, t26, t29, t39).
+7. Le lieu du moteur est parfois en retard sur le récit (t27-34), et un héros qui part seul emmène tout le groupe (t76-81).
+8. Agresser une passante baisse les relations, mais aucun garde n'est venu dans les trois tours suivants (t83-85).
+9. Le grand combat est trop facile : une partie des ennemis prévus n'y entre pas.
+
+Ce qui marche : combats réellement lancés par le moteur, actions impossibles refusées, deux joueurs en même temps, création d'un lieu improvisé. Réponse en 8 à 18 s le plus souvent.
+
+**Tests :** `.\.venv\Scripts\python.exe -m unittest discover -s tests` (178 tests, 75 s). Un échec connu, à corriger : `test_phone_plays_but_never_sees_secrets`. Quand la banque de voix locale est installée et choisie, `voice_speakers` dans `/api/system/info` envoie aux téléphones les chemins de fichiers du PC (`backend/main.py`, vers la ligne 396).
+
+**Pas encore testé :** héros à 0 PV, reddition, texte vide ou très long, question hors jeu, fin du scénario ; vrais téléphones ; vrai Fire Stick HD 2024 (1 Go de mémoire) ; voix avec trois joueurs.
+
+**Idées restantes :** équilibrer les combats par simulation, journal de partie sur téléphone.
+
+**Commencer par** les défauts 1 à 3.
+
+**Sur le PC seulement, jamais sur GitHub** (`data/` est ignoré par git ; certains scénarios n'autorisent qu'un usage privé) :
+- `data/scenarios` : scénarios et leurs plans d'images ;
+- `data/tele` : décors, cartes, silhouettes, jetons, musiques ;
+- `data/voices`, `data/voice_bank`, `data/chroniques.db` : voix et parties ;
+- `data/test-100-tours-SPOILERS` : journal de l'essai, captures, outils de pilotage (`outils/`) et notes de travail (`memoire/`). Ce dossier dévoile l'intrigue ; ne rien en citer au propriétaire du projet, qui joue peut-être un héros.
+
+**Règles de travail :** pousser dans `main` dès que les tests passent, sans redemander. Ne pas arrêter un programme qu'on n'a pas lancé. Répondre en français.
 ### 26 décembre 2026 — Fiches des personnages : armes, combat et fouille
 
 - Dans un scénario, chaque PNJ accepte `equipment` (noms simples ou fiches `name`, `kind`, `damage`, `stat`, `heal`, `description`) et `gold`. Son arme est nommée quand il frappe.
