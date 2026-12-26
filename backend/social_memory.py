@@ -132,8 +132,12 @@ def record_turn_social_events(
     action_type: str = "narrative",
     interlocutor: dict[str, Any] | None = None,
     proposals: Any = None,
+    weighed: bool = False,
 ) -> list[str]:
-    """Enregistre promesses, actes devant témoins, ruptures et transmissions de rumeurs."""
+    """Enregistre promesses, actes devant témoins, ruptures et transmissions de rumeurs.
+
+    `weighed` : l'acte a déjà été pesé par `consequences`, il ne doit pas compter deux fois.
+    """
     camp = snapshot["campaign"]
     campaign_id = camp["id"]
     loc_id = camp.get("current_location_id", "")
@@ -234,7 +238,7 @@ def record_turn_social_events(
     # 4. Acte hostile / vol / menace devant témoins présents (jamais propagé aux absents)
     acted = any(_RE_HOSTILE_ACT.search(c) for c in affirmed_clauses(txt, _RE_NOT_DONE)) or "hostile" in proposed
     fighting = action_type == "combat_attack" or bool((snapshot.get("combat") or {}).get("active"))
-    if (action_type == "combat_attack" or acted) and present_ids:
+    if not weighed and (action_type == "combat_attack" or acted) and present_ids:
         target_id = _target(present_npcs, txt, interlocutor) or proposed.get("hostile", "")
         # Se battre contre des monstres devant des villageois n'est pas une agression, et une même
         # bagarre ne compte qu'une fois : sinon chaque coup porté ferait chuter toutes les relations.

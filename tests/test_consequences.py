@@ -1,0 +1,290 @@
+"""Poids des actes, réactions des témoins, moral des ennemis et lecture des phrases du joueur."""
+from __future__ import annotations
+
+import random
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
+from test_revision_v35 import Table  # noqa: E402
+
+from backend import battle_map, combat_intent, consequences  # noqa: E402
+from backend.gm_orchestrator import _ideas, _same_idea, _worn_topics, llama_service  # noqa: E402
+
+
+class Scene(Table):
+    def setUp(self) -> None:
+        super().setUp()
+        self.prompts: list[str] = []
+        self.here = self.db.get_campaign(self.cid)["current_location_id"]
+
+    def dice(self, value: int) -> None:
+        self.engine.rng = type("De", (random.Random,), {"randint": lambda _, a, b: min(b, value)})()
+
+    async def says(self, text: str, answer: str = "[NARRATEUR] La scène continue.", **kwargs):
+        async def stream(**k):
+            self.prompts.append(k["user_prompt"])
+            yield answer
+
+        with patch.object(llama_service, "stream_chat", stream):
+            return await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], text, **kwargs)
+
+    def npc(self, name: str, **data):
+        made = self.db.upsert_npc(self.cid, {"name": name, "role": "Villageois", "location_id": self.here, "hp": 10, "hp_max": 10,
+                                             "personality": "Calme.", "relation": 0, **data})
+        return made
+
+    def alone(self) -> None:
+        """Vide la pièce : chaque essai choisit ses témoins."""
+        for n in self.db.list_npcs(self.cid):
+            if n["location_id"] == self.here:
+                self.db.update_npc(n["id"], {"location_id": "ailleurs"})
+
+    def combat(self):
+        return self.db.get_campaign(self.cid)["combat"]
+
+    def rel(self, npc) -> int:
+        return int(self.db.get_npc(npc["id"])["relation"])
+
+
+class WeightTests(Scene):
+    async def test_coffee_changes_nothing(self) -> None:
+        before = {n["id"]: n["relation"] for n in self.db.list_npcs(self.cid)}
+        result = await self.says("Je prends un café.")
+        self.assertIn("0/5, geste banal", self.prompts[0])
+        self.assertEqual(before, {n["id"]: n["relation"] for n in self.db.list_npcs(self.cid)})
+        self.assertFalse(self.combat().get("active"))
+        self.assertFalse([f for f in result["facts"] if "Gravité" in f])
+
+    async def test_beheading_the_king_changes_everything(self) -> None:
+        self.alone()
+        king = self.npc("Aldric", role="Roi de Val-d'Ombre", hp=4, ac=5)
+        page, knight = self.npc("Page Tomas"), self.npc("Dame Isaure", role="Chevalier de la garde")
+        self.dice(15)
+        result = await self.says("Je décapite le roi.")
+        self.assertFalse(self.db.get_npc(king["id"])["is_alive"])
+        self.assertTrue(any("Gravité 5/5 : meurtre" in f for f in result["facts"]), result["facts"])
+        names = [c["name"] for c in self.combat()["combatants"] if c["kind"] == "enemy"]
+        self.assertTrue(self.combat()["active"])
+        self.assertIn("Dame Isaure", names)
+        self.assertTrue(any("garde" in n for n in names))
+        self.assertNotEqual(self.db.get_npc(page["id"])["location_id"], self.here)
+        self.assertEqual(self.rel(page), -45)
+        self.assertEqual(self.rel(knight), -45)
+        self.assertIn("5/5", self.prompts[0])
+
+    async def test_scale_is_graded(self) -> None:
+        self.alone()
+        victim = self.npc("Odo")
+        losses = []
+        for text in ("Odo, tu es un imbécile.", "Je crache sur Odo.", "J'attaque Odo."):
+            self.db.update_npc(victim["id"], {"relation": 0})
+            self.db.update_campaign(self.cid, {"combat": {"active": False}})
+            self.dice(1)
+            await self.says(text)
+            losses.append(-self.rel(victim))
+        self.assertEqual(losses, [4, 10, 15])
+
+    async def test_murder_before_a_witness_is_known_later(self) -> None:
+        self.alone()
+        victim, seer, far = self.npc("Odo", hp=3, ac=5), self.npc("Mira"), self.npc("Lointain", location_id="ailleurs")
+        self.dice(15)
+        await self.says("J'attaque Odo.")
+        self.assertEqual((self.rel(seer), self.rel(far)), (-25, 0))
+        self.assertTrue(self.db.list_social_facts(self.cid, npc_id=seer["id"]))
+        self.engine.advance_world_minutes(self.cid, 15)
+        self.assertTrue(any("gardes arrivent" in f for f in consequences.spread(self.engine, self.cid)))
+        self.engine.advance_world_minutes(self.cid, 60)
+        self.assertTrue(any("se répand" in f for f in consequences.spread(self.engine, self.cid)))
+        self.assertEqual(self.rel(far), -12)
+        self.assertEqual(consequences.spread(self.engine, self.cid), [])
+        await self.says("Je regarde le ciel.")
+        self.assertIn("RÉPUTATION DU GROUPE : dangereux", self.prompts[-1])
+
+    async def test_hidden_theft_is_not_seen_but_a_failed_one_is(self) -> None:
+        for value, seen in ((18, False), (2, True)):
+            self.alone()
+            owner = self.npc(f"Marchand{value}")
+            self.dice(value)
+            answers = iter(("[ROLL: stat=DEX skill=Discrétion dc=12 reason=Vol]", "[NARRATEUR] La bourse bouge."))
+
+            async def stream(**_):
+                yield next(answers)
+
+            with patch.object(llama_service, "stream_chat", stream):
+                await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], f"Je vole la bourse de Marchand{value}.")
+            self.assertEqual(self.rel(owner) < 0, seen)
+
+    async def test_defending_oneself_is_no_crime(self) -> None:
+        self.alone()
+        bandit, seer = self.npc("Rufus", hp=2, ac=5), self.npc("Mira")
+        self.engine.start_combat(self.cid, [{"name": "Rufus"}])
+        combat = self.combat()
+        combat["combatants"].sort(key=lambda c: c["id"] != self.hero["id"])
+        combat["turn_index"] = 0
+        self.db.update_campaign(self.cid, {"combat": combat})
+        self.dice(15)
+        await self.says("J'attaque Rufus.")
+        self.assertFalse(self.db.get_npc(bandit["id"])["is_alive"])
+        self.assertEqual(self.rel(seer), 0)
+
+    async def test_accomplices_react_after_a_single_deadly_blow(self) -> None:
+        self.alone()
+        self.npc("Chef Groz", role="Chef gobelin", hp=2, ac=5)
+        self.dice(15)
+        await self.says("Je tue Groz.", '[NARRATEUR] Un gobelin borgne hurle.\n[STATE] {"enemies_join": ["Gobelin borgne", "Dragon"]}')
+        self.assertEqual([c["name"] for c in self.combat()["combatants"] if c["kind"] == "enemy"], ["Gobelin borgne"])
+
+    async def test_kindness_counts_once_a_day(self) -> None:
+        self.alone()
+        poor = self.npc("Odo")
+        for _ in range(2):
+            await self.says("Je donne une couverture à Odo.")
+        self.assertEqual(self.rel(poor), 5)
+
+    async def test_undo_erases_the_consequences(self) -> None:
+        self.alone()
+        self.npc("Odo", hp=3, ac=5)
+        seer = self.npc("Mira")
+        self.dice(15)
+        await self.says("J'attaque Odo.")
+        self.db.pop_undo(self.cid)
+        self.assertEqual(self.rel(seer), 0)
+        self.assertFalse((self.db.get_campaign(self.cid)["director_meta"] or {}).get("deeds"))
+
+
+class FightScene(Scene):
+    def fight(self, *foes) -> None:
+        self.engine.start_combat(self.cid, list(foes), first=self.hero["id"])
+        combat = self.combat()
+        combat["combatants"].sort(key=lambda c: (c["kind"] != "player", c["id"] != self.hero["id"]))
+        combat["turn_index"], combat["map"]["blocked"] = 0, []
+        self.db.update_campaign(self.cid, {"combat": combat})
+        for p in (self.hero, self.friend):
+            self.db.update_player(p["id"], {"hp": p["hp_max"]})
+
+    def foe(self, name: str):
+        return next(c for c in self.combat()["combatants"] if c["name"] == name)
+
+    def kill(self, name: str) -> None:
+        combat = self.combat()
+        next(c for c in combat["combatants"] if c["name"] == name).update(hp=0, alive=False)
+        self.db.update_campaign(self.cid, {"combat": combat})
+
+    def pass_round(self) -> list[str]:
+        notes = []
+        for p in (self.hero, self.friend):
+            notes += self.engine.execute_player_combat_action(self.cid, p["id"], "defend")[1]
+        return notes
+
+
+class MoraleTests(FightScene):
+    def gang(self) -> None:
+        self.fight({"name": "Chef Groz", "hp_max": 9}, {"name": "Gobelin roux", "hp_max": 20}, {"name": "Gobelin gris", "hp_max": 20})
+        self.kill("Chef Groz")
+
+    def test_leader_killed_they_run_then_vanish(self) -> None:
+        self.gang()
+        self.dice(3)
+        notes = self.pass_round()
+        self.assertTrue(any("Le meneur" in n for n in notes))
+        self.assertEqual(self.foe("Gobelin roux")["x"], battle_map.WIDTH - 1)
+        self.assertTrue(self.combat()["active"])  # on peut encore les arrêter
+        self.pass_round()
+        self.assertTrue(self.foe("Gobelin roux")["fled"])
+        self.assertFalse(self.combat()["active"])
+
+    def test_leader_killed_they_take_revenge(self) -> None:
+        self.gang()
+        self.dice(19)
+        self.assertTrue(any("venger" in n for n in self.pass_round()))
+        self.assertEqual(self.foe("Gobelin roux")["attack_bonus"], 5)
+
+    def test_cornered_foe_surrenders(self) -> None:
+        self.gang()
+        combat = self.combat()
+        hero = next(c for c in combat["combatants"] if c["id"] == self.hero["id"])
+        next(c for c in combat["combatants"] if c["name"] == "Gobelin roux").update(x=hero["x"] + 1, y=hero["y"])
+        self.db.update_campaign(self.cid, {"combat": combat})
+        self.dice(3)
+        self.assertTrue(any("se rend à" in n for n in self.pass_round()))
+        self.assertIn(self.foe("Gobelin roux")["id"], self.engine.captives(self.cid))
+
+    def test_undead_never_break(self) -> None:
+        self.fight({"name": "Chef Groz", "hp_max": 9}, {"name": "Squelette", "hp_max": 20})
+        self.kill("Chef Groz")
+        self.dice(1)
+        self.assertFalse(any("craque" in n for n in self.pass_round()))
+
+    async def test_words_can_scare(self) -> None:
+        self.fight({"name": "Gobelin roux", "hp_max": 20}, {"name": "Gobelin gris", "hp_max": 20})
+        self.dice(18)
+        result = await self.says("Je hurle pour les intimider.")
+        self.assertTrue(any("hésitent" in f for f in result["facts"]))
+
+
+class UnderstandingTests(FightScene):
+    async def test_spoken_distance(self) -> None:
+        for text, meters in (("J'avance de 5 mètres.", 4.5), ("J'avance de trois mètres.", 3), ("J'avance.", 7.5)):
+            self.db.update_campaign(self.cid, {"combat": {"active": False}})
+            self.fight({"name": "Brute", "hp_max": 60})
+            start = battle_map.pos(next(c for c in self.combat()["combatants"] if c["id"] == self.hero["id"]))
+            await self.says(text)
+            end = battle_map.pos(next(c for c in self.combat()["combatants"] if c["id"] == self.hero["id"]))
+            self.assertEqual(battle_map.distance(start, end) * 1.5, meters, text)
+
+    async def test_free_words_take_the_turn(self) -> None:
+        for text, sign in (("Je lui donne un coup d'épée.", "Attaque ("), ("Je lui mets un coup de poing.", "mains nues"),
+                           ("Je balance ma torche au visage de la brute.", "Objet lancé"), ("Je tire de nouveau.", "Attaque ("),
+                           ("Je bois ma potion.", "Soin"), ("Je soigne Lyana.", "Soin")):
+            self.db.update_campaign(self.cid, {"combat": {"active": False}})
+            self.fight({"name": "Brute", "hp_max": 60})
+            self.db.update_player(self.friend["id"], {"hp": 5})
+            result = await self.says(text)
+            self.assertTrue(any(sign in r["label"] for r in result["rolls"]), (text, result["facts"]))
+            self.assertEqual(self.engine.current_fighter(self.cid)["id"], self.friend["id"], text)
+
+    async def test_spells_need_a_caster(self) -> None:
+        self.fight({"name": "Brute", "hp_max": 60})
+        result = await self.says("Je lance une boule de feu sur la brute.")
+        self.assertTrue(any("n'est pas magicien" in f for f in result["facts"]))
+        self.assertEqual(self.engine.current_fighter(self.cid)["id"], self.hero["id"])
+        self.db.update_player(self.hero["id"], {"archetype": "Mage"})
+        result = await self.says("Je lance une boule de feu sur la brute.")
+        self.assertTrue(any("Attaque (Sort)" in r["label"] for r in result["rolls"]))
+
+    def test_dictation_without_commas(self) -> None:
+        jeremy = {"id": "j", "name": "Jeremy Wurst", "role": "Fils de fermier"}
+        gobs = [{"id": "a", "name": "Vrik", "role": "Chaman gobelin"}, {"id": "b", "name": "Voleur Ricalu", "role": ""}]
+        for text, foes, held, fight, wanted in (
+            ("Je l'égorge ses inepties ne m'interesse pas", [jeremy], {"j"}, False, "execute"),
+            ("Je ne l'égorge pas", [jeremy], {"j"}, False, ""),
+            ("Je veux qu'il ne parle plus", [jeremy], set(), False, ""),
+            ("Je charge avec ma H dégainée et je tente de décapiter un des deux goblins.", gobs, set(), True, "attack"),
+            ("je tire de nouveau", [jeremy], set(), True, "attack"),
+            ("Je tire sur la corde.", gobs, set(), True, ""), ("Je frappe à la porte.", gobs, set(), True, ""),
+            ("Je lui donne un coup de main.", [jeremy], set(), False, ""),
+            ("Je jette un coup d'œil sur Jeremy.", [jeremy], set(), False, ""),
+        ):
+            self.assertEqual(combat_intent.read(text, foes, foes[0]["id"], held, fighting=fight)[0], wanted, text)
+        self.assertEqual(combat_intent.moves("Je me rends."), "")
+        self.assertEqual(combat_intent.moves("Je me rends à la tour."), "move")
+
+
+class RepetitionTests(unittest.TestCase):
+    def test_same_idea_in_other_words(self) -> None:
+        said = [_ideas("Quarante-deux rangées de choux piétinées cette nuit, et mon père m'accuse.")]
+        self.assertTrue(_same_idea("Mon père m'accuse, la nuit, pour quarante-deux rangées de choux piétinés.", said))
+        self.assertFalse(_same_idea("J'ai vu Jessica marcher vers le ruisseau avec les mains tendues.", said))
+
+    def test_worn_topics_unless_asked(self) -> None:
+        npc = [{"id": "j", "name": "Jeremy"}]
+        messages = [{"role": "npc", "speaker_id": "j", "text": f"Encore des rangées piétinées, {i}."} for i in range(4)]
+        self.assertIn("rangées", _worn_topics(npc, messages, "Que fais-tu là ?", set()))
+        self.assertNotIn("rangées", _worn_topics(npc, messages, "Combien de rangées sont piétinées ?", set()))
+
+
+if __name__ == "__main__":
+    unittest.main()

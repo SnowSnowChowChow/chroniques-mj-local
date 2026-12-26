@@ -40,6 +40,7 @@
   function token(c, mark, { current, target, big }) {
     const cx = (c.x + 0.5) * CELL;
     const cy = (c.y + 0.5) * CELL;
+    if (c.fled) return "";
     if (!c.alive || c.hp <= 0) {
       return `<g opacity="0.55"><title>${esc(c.name)} (hors combat)</title>
         <path d="M${cx - 24} ${cy - 24} L${cx + 24} ${cy + 24} M${cx + 24} ${cy - 24} L${cx - 24} ${cy + 24}" stroke="#d8d2c4" stroke-width="10" stroke-linecap="round"/></g>`;

@@ -48,7 +48,7 @@ def standing(combat: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def weapon_range(weapon: dict[str, Any]) -> int:
-    return RANGED if _RANGED_WEAPON.search(str(weapon.get("name", ""))) else 1
+    return RANGED if weapon.get("thrown") or _RANGED_WEAPON.search(str(weapon.get("name", ""))) else 1
 
 
 def foe_range(foe: dict[str, Any]) -> int:
@@ -110,6 +110,13 @@ def covered(combat: dict[str, Any], a: Cell, b: Cell) -> bool:
     """Un obstacle se trouve-t-il sur la ligne de tir ?"""
     walls, n = _walls(combat), distance(a, b)
     return any((round(a[0] + (b[0] - a[0]) * i / n), round(a[1] + (b[1] - a[1]) * i / n)) in walls for i in range(1, n))
+
+
+def escape(combat: dict[str, Any], who: dict[str, Any]) -> list[Cell]:
+    """Trajet d'un fuyard ce tour-ci vers le bord de son camp (à droite de la carte)."""
+    paths = explore(combat, who, SPEED)
+    heroes = [pos(c) for c in standing(combat) if c["kind"] != who["kind"]]
+    return paths[max(paths, key=lambda c: (c[0], min((distance(c, h) for h in heroes), default=0), -len(paths[c])))]
 
 
 def left_behind(path: list[Cell], start: Cell, foes: list[dict[str, Any]]) -> list[tuple[int, dict[str, Any]]]:

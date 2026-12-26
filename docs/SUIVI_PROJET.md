@@ -8,6 +8,15 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### Poids des actes — 26 décembre 2026
+
+- [x] **Gravité de 0 à 5** ([consequences.py](../backend/consequences.py)) : le moteur pèse l'acte, applique relations, réactions des témoins, gardes, rumeur et réputation, puis impose le résultat au MJ.
+- [x] **Moral** ([world_engine.py](../backend/world_engine.py)) : chef tué, pertes ou blessure grave peuvent mener à la vengeance, à la fuite ou à la reddition.
+- [x] **Phrases libres** ([combat_intent.py](../backend/combat_intent.py)) : distances en mètres, coups, sorts, potions, défense, intimidation, dictée sans virgule.
+- [x] **Répétitions** : une idée déjà dite par un PNJ est filtrée et ses sujets épuisés sont signalés au MJ.
+- [ ] À jouer avec le vrai Qwen : tests faits avec un faux MJ ([test_consequences.py](../tests/test_consequences.py)).
+- [ ] `tests/test_story_director.py` échoue sur le choix des voix, déjà avant ce changement.
+
 ### V3.5 — 22 décembre 2026
 
 Audit de tout le code, puis environ 280 tours libres avec le vrai Qwen 4 (voix coupée). Détail des parties : [VALIDATION_100.md](VALIDATION_100.md).
