@@ -134,8 +134,6 @@ def cut_out(picture: Image.Image, key: str) -> Image.Image:
         sizes = ndimage.sum_labels(np.ones_like(alpha), parts, range(1, count + 1))
         body = ndimage.binary_dilation(parts == 1 + int(np.argmax(sizes)), iterations=6)
         alpha = alpha * body
-    side = np.clip(np.minimum(np.arange(alpha.shape[1]), np.arange(alpha.shape[1])[::-1]) / 28, 0, 1)
-    alpha = alpha * side
     # Couleur d'origine des bords : on enlève la part du fond, puis le reflet restant.
     solid = np.clip(alpha, 0.15, 1)[..., None]
     clean = np.clip((rgb - (1 - solid) * back) / solid, 0, 255)
@@ -147,6 +145,9 @@ def cut_out(picture: Image.Image, key: str) -> Image.Image:
         for channel in (0, 2):
             limit = clean[..., 1] + 18
             clean[..., channel] = np.where(near, np.minimum(clean[..., channel], limit), clean[..., channel])
+    # Bras coupé par le cadre : fondu ajouté après, sinon retirer le fond y laisserait un liseré rose.
+    side = np.clip(np.minimum(np.arange(alpha.shape[1]), np.arange(alpha.shape[1])[::-1]) / 28, 0, 1)
+    alpha = alpha * side
     return Image.fromarray(np.dstack([clean, alpha * 255]).round().astype(np.uint8), "RGBA")
 
 
