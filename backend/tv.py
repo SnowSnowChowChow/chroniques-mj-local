@@ -331,6 +331,7 @@ class Screens:
 
     def __init__(self) -> None:
         self.queues: dict[asyncio.Queue, Callable[[], None]] = {}
+        self.audio_ready: set[asyncio.Queue] = set()
         self.campaign_id = ""
         self.show: str = "auto"  # auto | decor | carte
         self.music = True
@@ -342,13 +343,20 @@ class Screens:
     def options(self) -> dict[str, Any]:
         return {"type": "options", "show": self.show, "music": self.music, "volume": self.volume}
 
-    def send(self, event: dict[str, Any]) -> None:
+    def send(self, event: dict[str, Any]) -> bool:
+        played_on_tv = False
         for queue, drop in list(self.queues.items()):
             try:
-                queue.put_nowait(event)
+                if event.get("pcm_b64") and queue not in self.audio_ready:
+                    queue.put_nowait({k: v for k, v in event.items() if k != "pcm_b64"})
+                else:
+                    queue.put_nowait(event)
+                    played_on_tv |= bool(event.get("pcm_b64"))
             except asyncio.QueueFull:
                 self.queues.pop(queue, None)
+                self.audio_ready.discard(queue)
                 drop()
+        return played_on_tv
 
     def current_view(self) -> dict[str, Any] | None:
         cid = self.campaign_id or self.latest()
@@ -368,17 +376,19 @@ class Screens:
             if view := self.current_view():
                 self.send({"type": "view", "view": view})
 
-    def publish(self, campaign_id: str, payload: dict[str, Any]) -> None:
+    def publish(self, campaign_id: str, payload: dict[str, Any]) -> bool:
         """Traduit un évènement de la partie en évènement télé. Ne lève jamais : la partie passe avant l'écran."""
         if not self.queues or campaign_id != (self.campaign_id or self.latest()):
-            return
+            return False
+        routed = False
         try:
             for event in self._translate(payload):
-                self.send(event)
+                routed |= self.send(event)
         except Exception:  # pragma: no cover - filet de sécurité
             import logging
 
             logging.getLogger("chroniques.tv").exception("Évènement ignoré par l'écran télé")
+        return routed
 
     def _translate(self, evt: dict[str, Any]) -> list[dict[str, Any]]:
         kind = evt.get("type")
@@ -392,7 +402,10 @@ class Screens:
             size = len(evt.get("pcm_b64") or "") * 3 // 4  # PCM 16 bits mono
             key = f"{evt.get('utterance_id') or evt.get('message_id')}"
             self._said.add(f"{evt.get('message_id')}:{evt.get('sentence_index', 0)}")
-            out.append(self._speech(evt, key, size / 2 / max(1, int(evt.get("sr") or 24000))))
+            sr = int(evt.get("sr") or 24000)
+            speech = self._speech(evt, key, size / 2 / max(1, sr))
+            speech.update(pcm_b64=evt.get("pcm_b64"), sr=sr, fx=evt.get("fx") or "none")
+            out.append(speech)
         elif kind == "voice_ready" and not evt.get("already_streamed"):
             line = f"{evt.get('message_id')}:{evt.get('chunk_index', 0)}"
             if evt.get("text") and line not in self._said:
@@ -556,6 +569,7 @@ async def tv_host(request: Request) -> dict[str, Any]:
         "pending": [p["code"] for p in pairing.pending.values()],
         "known": len(pairing.approved()),
         "connected": len(screens.queues),
+        "voice_ready": bool(screens.audio_ready),
         "media_dir": str(MEDIA_DIR),
         **{k: v for k, v in screens.options().items() if k != "type"},
     }
@@ -575,6 +589,7 @@ async def tv_forget(request: Request) -> dict[str, Any]:
     pairing.forget_all()
     for queue, drop in list(screens.queues.items()):
         screens.queues.pop(queue, None)
+        screens.audio_ready.discard(queue)
         drop()
     return {"known": 0}
 
@@ -608,7 +623,11 @@ async def tv_socket(ws: WebSocket) -> None:
 
     async def listen() -> None:
         while True:
-            await ws.receive_text()  # la télé n'envoie qu'un battement de cœur
+            signal = await ws.receive_text()
+            if signal == "voice_on":
+                screens.audio_ready.add(queue)
+            elif signal == "voice_off":
+                screens.audio_ready.discard(queue)
 
     async def talk() -> None:
         while True:
@@ -625,6 +644,7 @@ async def tv_socket(ws: WebSocket) -> None:
         await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
         screens.queues.pop(queue, None)
+        screens.audio_ready.discard(queue)
         for task in tasks:
             task.cancel()
     done, _ = await asyncio.wait(tasks)

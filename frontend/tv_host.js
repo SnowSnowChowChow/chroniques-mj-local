@@ -44,7 +44,8 @@
         <select id="tvMusic"><option value="tv">Sur la télé</option><option value="off">Coupée sur la télé</option></select>
       </label>
       <label>Volume de la musique sur la télé <input id="tvVolume" type="range" min="0" max="100" step="5"></label>
-      <p class="muted">Les voix restent sur le PC. Vos propres images et musiques : <code id="tvDir"></code></p>
+      <p id="tvVoice" class="muted"></p>
+      <p class="muted">Dossier des images et musiques <code id="tvDir"></code></p>
       <div class="modal-footer">
         <button class="btn btn-outline" id="tvForget" type="button">Oublier les télés</button>
         <a class="btn btn-outline" href="/tv" target="_blank" rel="noopener">Aperçu sur ce PC</a>
@@ -71,6 +72,8 @@
     $("tvOn").hidden = !info.enabled;
     $("tvAddress").textContent = info.address;
     $("tvDir").textContent = info.media_dir;
+    $("tvVoice").textContent = info.voice_ready ? "Voix du MJ et des PNJ sur la télé."
+      : "Voix sur le PC. Appuyez sur OK dans le navigateur de la télé pour les y écouter.";
     $("tvState").textContent = info.connected ? `✅ ${info.connected} écran${info.connected > 1 ? "s" : ""} connecté${info.connected > 1 ? "s" : ""}.`
       : info.known ? "Télé déjà autorisée, en attente de connexion." : "Aucune télé connectée.";
     const focus = document.activeElement?.id;

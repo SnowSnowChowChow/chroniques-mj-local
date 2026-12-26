@@ -74,12 +74,13 @@ Le serveur démarre deux accès simultanés :
 Le PC pilote tous les héros. **Libérer** rend un héros disponible si un joueur part ou change de téléphone.
 
 ### Écran télé (Fire Stick)
-La télé montre le décor du lieu, le personnage qui parle avec ses paroles, les jets de dés, la carte pendant les combats, et joue la musique d'ambiance. Les voix restent sur le PC.
+La télé montre le décor du lieu, les personnages et les sous-titres, les jets de dés et la carte de combat. Elle joue la musique d'ambiance et les voix de synthèse du MJ et des PNJ.
 
 1. Sur le PC, cliquez sur **📺 Télé** : la fenêtre donne l'adresse à taper, du type `192.168.1.16:8001`.
 2. Sur le Fire Stick, ouvrez le navigateur (**Internet**, aussi appelé Silk) et tapez cette adresse. Si une recherche s'ouvre à la place, ajoutez `http://` devant.
 3. La télé affiche un code à quatre chiffres. Autorisez-le sur le PC. Elle sera reconnue les fois suivantes.
-4. Appuyez sur **OK** de la télécommande pour lancer la musique et le plein écran (à chaque ouverture de la page : le navigateur l'exige).
+4. Appuyez sur **OK** de la télécommande pour activer les voix, la musique et le plein écran à chaque ouverture de la page.
+5. Sur le PC, **📺 Télé** indique où sortent les voix en direct. En mode audio par défaut, le PC prend le relais quand la télé est déconnectée ou en attente du premier appui. Le volume de la musique est indépendant des voix. Les préécoutes et les relectures de fichiers depuis le PC restent locales.
 
 Si la télé se met en veille : Paramètres du Fire Stick, **Affichage et sons**, **Écran de veille**, puis **Jamais**.
 

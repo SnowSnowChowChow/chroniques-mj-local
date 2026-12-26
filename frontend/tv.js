@@ -6,13 +6,48 @@
   const state = { view: null, options: { show: "auto", music: true, volume: 60 }, tracks: {}, ws: null, started: false };
 
   // ===================== PAROLES =====================
-  // Le PC joue la voix : la télé connaît la durée de chaque phrase et rejoue la même file, sans le son.
+  // Une télé n'assume les voix qu'après le premier OK et le déblocage de Web Audio.
+  let context = null, voice = null;
+  const preview = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
+  function syncVoice() {
+    const ready = context?.state === "running" && !document.hidden;
+    if (state.ws?.readyState === 1) state.ws.send(ready ? "voice_on" : "voice_off");
+    if (!ready) {
+      voice?.stop();
+      if (state.started && !preview && !document.hidden) {
+        $("start").textContent = "Voix sur le PC · Appuyez sur OK pour les activer ici";
+        show("start", true);
+      }
+    } else show("start", false);
+  }
+
+  function unlockVoice() {
+    if (preview || context?.state === "running") return;
+    try {
+      if (!context || context.state === "closed") {
+        context = new (window.AudioContext || window.webkitAudioContext)();
+        voice = window.ChroniquesVoice.stream(context);
+        context.onstatechange = syncVoice;
+      }
+      context.resume().then(syncVoice, syncVoice);
+    } catch { syncVoice(); }
+  }
+  document.addEventListener("visibilitychange", syncVoice);
   const CHARS_PER_SECOND = 14;
   const PAGE = 210;
   let lines = [];
   let shown = "";
 
   function hear(evt) {
+    if (evt.pcm_b64 && context?.state === "running" && !document.hidden) {
+      try { evt.seconds = voice.play(evt); }
+      catch {
+        voice?.stop();
+        context.close().catch(() => {});
+        syncVoice();
+      }
+    }
     const now = performance.now() / 1000;
     const known = lines.find((l) => l.key === evt.key);
     if (known) {
@@ -22,7 +57,7 @@
       return;
     }
     const start = Math.max(now, lines.length ? lines[lines.length - 1].end : 0);
-    lines.push({ ...evt, start, end: start + evt.seconds, pages: paginate(evt.text) });
+    lines.push({ key: evt.key, speaker: evt.speaker, start, end: start + evt.seconds, pages: paginate(evt.text) });
   }
 
   function paginate(text) {
@@ -303,6 +338,7 @@
   };
 
   function start() {
+    unlockVoice();
     if (state.started) return;
     state.started = true;
     show("start", false);
@@ -318,7 +354,7 @@
     const view = state.view;
     if (!view) return;
     show("cover", false);
-    show("start", !state.started);
+    show("start", !state.started || (!preview && context?.state !== "running"));
     $("placeName").textContent = view.place.name;
     $("clock").textContent = view.clock;
     drawScene(view);
@@ -334,16 +370,16 @@
     else if (evt.type === "options") { state.options = evt; apply(); }
     else if (evt.type === "view") { state.view = evt.view; apply(); }
     else if (evt.type === "speech") { hear(evt); tick(); }
-    else if (evt.type === "stop") { lines = []; tick(); }
+    else if (evt.type === "stop") { voice?.stop(); lines = []; tick(); }
     else if (evt.type === "rolls") rollDice(evt.rolls);
   }
 
   function connect() {
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws-tv`);
     state.ws = ws;
-    ws.onopen = () => show("lost", false);
+    ws.onopen = () => { show("lost", false); syncVoice(); };
     ws.onmessage = (ev) => receive(JSON.parse(ev.data));
-    ws.onclose = () => { show("lost", Boolean(state.view)); setTimeout(join, 2500); };
+    ws.onclose = () => { receive({type: "stop"}); show("lost", Boolean(state.view)); setTimeout(join, 2500); };
   }
 
   function cover(text, code = "", help = "") {

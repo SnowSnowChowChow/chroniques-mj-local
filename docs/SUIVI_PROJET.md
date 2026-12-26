@@ -8,6 +8,12 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 26 décembre 2026 — Voix du MJ et des PNJ sur la télé
+
+Une télé autorisée reçoit le flux vocal PCM quand son navigateur confirme le déblocage de Web Audio après un appui sur **OK**. Par défaut, la table évite de lire la voix en double. Elle reprend la diffusion des prochains paquets quand la télé quitte la page ou se déconnecte. La musique baisse pendant les répliques. Le bouton **Télé** sur le PC indique la sortie active. Après mise à jour, actualiser la page de la télé et appuyer sur **OK**.
+
+Vérifications effectuées sur 198 tests Python et avec `node tests/tv_voice.cjs` pour la file audio, les interruptions et la baisse du volume musical. La qualité acoustique reste à apprécier sur le téléviseur.
+
 ### 26 décembre 2026 — Remarques vocales par joueur
 
 Le PC active la collecte pour la partie ouverte dans **Session de test**. Chaque héros dispose alors du bouton **Remarque**. L’enregistrement est indépendant des commandes vocales du jeu. Le serveur fixe l’heure avec fuseau, le tour de campagne, le héros, le lieu, le round éventuel, la dernière action et les identifiants de messages dès le début de la prise. Une autre action pendant l’enregistrement ne décale donc pas la remarque.

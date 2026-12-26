@@ -238,7 +238,38 @@ class ScreenTests(unittest.TestCase):
         self.enterContext(patch.object(tv.screens, "queues", {queue: drop}))
         return queue
 
-    def test_speech_gives_face_words_and_length_but_no_sound(self) -> None:
+    def test_tv_waits_for_audio_unlock_and_releases_on_disconnect(self) -> None:
+        with self.paired().websocket_connect("ws://192.168.1.10:8001/ws-tv") as ws:
+            for _ in range(3):
+                ws.receive_json()
+            self.assertFalse(self.pc.get("/api/tv/host").json()["voice_ready"])
+            for signal, expected in [("voice_on", True), ("voice_off", False), ("voice_on", True)]:
+                ws.send_text(signal)
+                for _ in range(25):
+                    if self.pc.get("/api/tv/host").json()["voice_ready"] == expected:
+                        break
+                self.assertEqual(self.pc.get("/api/tv/host").json()["voice_ready"], expected)
+        self.assertFalse(self.pc.get("/api/tv/host").json()["voice_ready"])
+
+    def test_tv_audio_is_exclusive_with_pc_fallback(self) -> None:
+        queue = self.listen()
+        self.enterContext(patch.object(tv.screens, "audio_ready", {queue}))
+        hub = main.ConnectionHub()
+        pc = main.EventStream()
+        hub._rooms[self.cid][pc] = {"role": "host"}
+        packet = {"type": "voice_pcm_chunk", "pcm_b64": "AAEAAgAD", "sr": 16000, "fx": "deep",
+                  "message_id": "m2", "speaker_id": "narrator", "secret": "privé"}
+        asyncio.run(hub.broadcast(self.cid, packet))
+        evt = queue.get_nowait()
+        self.assertEqual((evt["pcm_b64"], evt["sr"], evt["fx"]), ("AAEAAgAD", 16000, "deep"))
+        self.assertNotIn("secret", evt)
+        self.assertEqual(pc.queue.get_nowait()["type"], "voice_tv")
+        tv.screens.audio_ready.clear()
+        asyncio.run(hub.broadcast(self.cid, packet))
+        self.assertEqual(pc.queue.get_nowait(), packet)
+        self.assertNotIn("pcm_b64", queue.get_nowait())
+
+    def test_locked_screen_shows_face_words_and_length_but_no_sound(self) -> None:
         queue = self.listen()
         bram = next(n for n in self.db.list_npcs(self.cid) if n["name"].startswith("Bram"))
         base = {"message_id": "m1", "sentence_index": 0, "speaker_id": bram["id"], "speaker_name": bram["name"]}

@@ -133,7 +133,12 @@ class ConnectionHub:
         await self.broadcast(campaign_id, {"type": "presence", "clients": self.presence_list(campaign_id)})
 
     async def broadcast(self, campaign_id: str, payload: dict[str, Any]) -> None:
-        tv.screens.publish(campaign_id, payload)
+        routed = tv.screens.publish(campaign_id, payload)
+        if routed and payload.get("type") == "voice_pcm_chunk" and settings.get("audio_broadcast_mode") != "all_clients":
+            # Les autres micros doivent encore connaître la durée pour éviter de réagir au MJ.
+            payload = {"type": "voice_tv", "seconds": len(payload["pcm_b64"]) * 0.375 / (payload.get("sr") or 24000)}
+        elif payload.get("type") == "voice_ready" and payload.get("already_streamed") and tv.screens.audio_ready and campaign_id == tv.screens.campaign_id:
+            payload = {**payload, "tv_audio": True}
         room = self._rooms.get(campaign_id)
         if not room:
             return

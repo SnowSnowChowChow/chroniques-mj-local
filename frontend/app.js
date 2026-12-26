@@ -225,83 +225,7 @@
     return state.pcmAudioCtx;
   }
 
-  function decodeBase64Pcm16(b64) {
-    const bin = atob(b64);
-    const len = bin.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
-    const int16 = new Int16Array(bytes.buffer);
-    const float32 = new Float32Array(int16.length);
-    for (let i = 0; i < int16.length; i++) float32[i] = int16[i] / 32768.0;
-    return float32;
-  }
-
-  function connectFxChain(ctx, src, fx) {
-    const key = fx || "none";
-    if (key === "narrator") {
-      const eq = ctx.createBiquadFilter();
-      eq.type = "lowshelf";
-      eq.frequency.value = 130;
-      eq.gain.value = 2.5;
-      src.connect(eq);
-      eq.connect(ctx.destination);
-      return 1.0;
-    }
-    if (key === "deep") {
-      src.playbackRate.value = 0.9;
-      const eq = ctx.createBiquadFilter();
-      eq.type = "lowshelf";
-      eq.frequency.value = 110;
-      eq.gain.value = 3.5;
-      src.connect(eq);
-      eq.connect(ctx.destination);
-      return 0.9;
-    }
-    if (key === "monster") {
-      src.playbackRate.value = 0.8;
-      const eq = ctx.createBiquadFilter();
-      eq.type = "lowshelf";
-      eq.frequency.value = 95;
-      eq.gain.value = 5.0;
-      src.connect(eq);
-      eq.connect(ctx.destination);
-      return 0.8;
-    }
-    if (key === "goblin") {
-      src.playbackRate.value = 1.16;
-      src.connect(ctx.destination);
-      return 1.16;
-    }
-    if (key === "radio") {
-      const hp = ctx.createBiquadFilter();
-      hp.type = "highpass";
-      hp.frequency.value = 450;
-      const lp = ctx.createBiquadFilter();
-      lp.type = "lowpass";
-      lp.frequency.value = 3200;
-      src.connect(hp);
-      hp.connect(lp);
-      lp.connect(ctx.destination);
-      return 1.0;
-    }
-    if (key === "ethereal") {
-      const hp = ctx.createBiquadFilter();
-      hp.type = "highpass";
-      hp.frequency.value = 220;
-      const delay = ctx.createDelay(0.3);
-      delay.delayTime.value = 0.075;
-      const wet = ctx.createGain();
-      wet.gain.value = 0.28;
-      src.connect(hp);
-      hp.connect(ctx.destination);
-      hp.connect(delay);
-      delay.connect(wet);
-      wet.connect(ctx.destination);
-      return 1.0;
-    }
-    src.connect(ctx.destination);
-    return 1.0;
-  }
+  const { decodeBase64Pcm16, connectFxChain } = window.ChroniquesVoice;
 
   function enqueuePcmChunk(evt) {
     if (!shouldPlayAudioHere() || !evt.pcm_b64) return;
@@ -529,6 +453,9 @@
         if (appendGmAssistantCard(evt) === $("storyFeed").firstElementChild) $("storyFeed").scrollTop = 0;
         else scrollFeedToBottom();
         break;
+      case "voice_tv":
+        state.tableVoiceUntil = Math.max(performance.now(), state.tableVoiceUntil) + evt.seconds * 1000;
+        break;
       case "voice_pcm_chunk":
         noteTableVoice((evt.pcm_b64 || "").length * 0.375 / (evt.sr || 24000));
         if (!state.voiceMuted) enqueuePcmChunk(evt);
@@ -546,7 +473,7 @@
         if (state.voiceMuted) break;
         if (!evt.already_streamed) {
           enqueueVoice(evt);
-        } else if (!state.userAudioUnlocked && evt.audio_url) {
+        } else if (!state.userAudioUnlocked && evt.audio_url && !evt.tv_audio) {
           // Si le stream PCM a eu lieu avant le 1er clic navigateur (Autoplay bloqué), conserver le WAV complet pour le 1er clic
           state.deferredVoiceItems.push(evt);
         }
