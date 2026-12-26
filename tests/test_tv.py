@@ -1,0 +1,211 @@
+"""Écran télé : association, cloisonnement, contenu envoyé et suivi de la partie. Ni modèle, ni voix."""
+from __future__ import annotations
+
+import asyncio
+import json
+import random
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from backend import access, main, tv
+from backend.config import settings
+from backend.database import Database
+from backend.default_campaign import seed_default_fantasy_campaign
+from backend.world_engine import WorldEngine
+
+TV_IP = "192.168.1.60"
+
+
+class ScreenTests(unittest.TestCase):
+    def setUp(self) -> None:
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.db = Database(root / "partie.db")
+        self.engine = WorldEngine(self.db, rng=random.Random(4))
+        self.cid = seed_default_fantasy_campaign(self.db)["id"]
+        for name, value in {"db": self.db, "engine": self.engine}.items():
+            self.enterContext(patch.object(main, name, value))
+        self.enterContext(patch.object(access, "table_key", lambda: "cle-de-test-suffisante"))
+        self.enterContext(patch.object(tv, "MEDIA_DIR", root / "tele"))
+        self.enterContext(patch.object(tv.pairing, "path", root / "teles.json"))
+        self.enterContext(patch.object(tv.pairing, "pending", {}))
+        self.enterContext(patch.object(tv.screens, "campaign_id", self.cid))
+        self.media = root / "tele"
+        self.pc = TestClient(main.app, base_url="http://localhost", client=("127.0.0.1", 5000))
+
+    def tele(self, ip: str = TV_IP) -> TestClient:
+        return TestClient(tv.tv_only(main.app), base_url="http://192.168.1.10:8001", client=(ip, 5000))
+
+    def paired(self) -> TestClient:
+        tele = self.tele()
+        code = tele.post("/api/tv/pair").json()["code"]
+        self.assertEqual(self.pc.post("/api/tv/approve", json={"code": code}).status_code, 200)
+        return tele
+
+    # ---------- Accès ----------
+    def test_a_tv_waits_for_the_gm(self) -> None:
+        tele = self.tele()
+        first = tele.post("/api/tv/pair").json()
+        self.assertFalse(first["approved"])
+        self.assertRegex(first["code"], r"^\d{4}$")
+        self.assertEqual(tele.post("/api/tv/pair").json()["code"], first["code"])
+        with self.assertRaises(WebSocketDisconnect), tele.websocket_connect("ws://192.168.1.10:8001/ws-tv") as ws:
+            ws.receive_json()
+        self.assertEqual(self.pc.get("/api/tv/host").json()["pending"], [first["code"]])
+        self.pc.post("/api/tv/approve", json={"code": first["code"]})
+        self.assertTrue(tele.post("/api/tv/pair").json()["approved"])
+        self.assertFalse(self.tele("192.168.1.61").post("/api/tv/pair").json()["approved"])
+
+    def test_a_tv_cannot_approve_itself_or_change_anything(self) -> None:
+        tele = self.tele()
+        code = tele.post("/api/tv/pair").json()["code"]
+        for client in (tele, self.paired()):
+            self.assertEqual(client.post("/api/tv/approve", json={"code": code}).status_code, 404)
+            self.assertEqual(client.get("/api/tv/host").status_code, 404)
+            self.assertEqual(client.get(f"/api/campaigns/{self.cid}").status_code, 404)
+        # Même par la porte HTTPS des téléphones, le jeton de la télé n'ouvre pas la partie.
+        lan = TestClient(main.app, base_url="https://192.168.1.10:8443", client=(TV_IP, 5000), cookies=tele.cookies)
+        self.assertEqual(lan.get(f"/api/campaigns/{self.cid}").status_code, 401)
+        self.assertEqual(lan.post("/api/tv/approve", json={"code": code}).status_code, 401)
+
+    def test_a_phone_cannot_approve_a_tv(self) -> None:
+        code = self.tele().post("/api/tv/pair").json()["code"]
+        phone = TestClient(main.app, base_url="https://192.168.1.10:8443", client=("192.168.1.50", 5000))
+        phone.get("/?key=cle-de-test-suffisante")
+        self.assertEqual(phone.post("/api/tv/approve", json={"code": code}).status_code, 403)
+
+    def test_forgetting_and_flooding(self) -> None:
+        tele = self.paired()
+        self.pc.post("/api/tv/forget")
+        self.assertFalse(tele.get("/api/tv/status").json()["approved"])
+        answers = [self.tele(f"10.0.0.{i}").post("/api/tv/pair").status_code for i in range(12)]
+        self.assertEqual(answers.count(200), tv.MAX_PENDING)
+        self.assertEqual(answers[-1], 429)
+
+    def test_the_tv_port_serves_only_the_screen(self) -> None:
+        tele = self.tele()
+        self.assertIn("Écran télé", tele.get("/").text)
+        self.assertEqual(tele.get("/static/tv.js").status_code, 200)
+        for path in ("/api/campaigns", "/api/system/info", "/audio/x.wav", "/docs", "/openapi.json"):
+            self.assertEqual(tele.get(path).status_code, 404, path)
+
+    # ---------- Contenu ----------
+    def test_no_secret_reaches_the_tv(self) -> None:
+        snap = self.engine.get_snapshot(self.cid)
+        with self.paired().websocket_connect("ws://192.168.1.10:8001/ws-tv") as ws:
+            self.assertEqual(ws.receive_json()["type"], "hello")
+            self.assertEqual(ws.receive_json()["type"], "options")
+            view = ws.receive_json()["view"]
+        sent = json.dumps(view, ensure_ascii=False)
+        self.assertNotIn(snap["campaign"]["gm_secret_plot"][:40], sent)
+        for npc in snap["npcs"]:
+            speaker = json.dumps(tv.screens._speaker(npc["id"], npc["name"]), ensure_ascii=False)
+            for field in ("secrets", "knows", "motivations", "crack_condition", "personality"):
+                if npc[field]:
+                    self.assertNotIn(npc[field][:30], sent + speaker)
+        self.assertEqual(view["place"]["scene"], "taverne")
+
+    def test_combat_shows_the_map(self) -> None:
+        snap = self.engine.get_snapshot(self.cid)
+        foe = {"id": "e1", "name": "Bandit", "kind": "npc", "x": 3, "y": 4, "hp": 9, "hp_max": 9, "alive": True, "damage": "1d6"}
+        snap["combat"] = {"active": True, "round": 2, "turn_index": 0, "combatants": [foe],
+                          "map": {"w": 12, "h": 9, "theme": "foret", "blocked": [[1, 1]], "reach": [[2, 2]]}}
+        view = tv.view_of(snap)
+        self.assertEqual(view["music"], "combat")
+        self.assertEqual(view["combat"]["map"]["blocked"], [[1, 1]])
+        self.assertNotIn("damage", view["combat"]["combatants"][0])
+
+    def test_places_and_faces(self) -> None:
+        for name, genre, scene in (
+            ("L'Auberge du Cerf Borgne", "Fantasy", "taverne"), ("La Forge des Pierres-Rouges", "Fantasy", "forge"),
+            ("Les Ruines de la Tour d'Écume", "Fantasy", "ruines"), ("Forêt près de Lochen", "Warhammer", "foret"),
+            ("Quai 9", "Cyberpunk", "cyber"), ("La Zone Interdite", "Cyberpunk", "cyber"), ("Nulle part", "Fantasy", "plaine"),
+        ):
+            self.assertEqual(tv.scene_of({"name": name}, genre), scene, name)
+        lyra = tv.look_of("Dame Lyra", "Émissaire elfe du Conseil")
+        self.assertEqual((lyra["species"], lyra["outfit"], lyra["woman"]), ("elfe", "noble", True))
+        self.assertEqual(tv.look_of("Aldo", "Chasseur de loups")["species"], "humain")
+        self.assertEqual(tv.look_of("Loup gris")["species"], "bete")
+        self.assertEqual(tv.look_of("Hob", "Ogre"), tv.look_of("Hob", "Ogre"))
+
+    def test_personal_pictures_and_music(self) -> None:
+        for kind, name in (("portraits", "Bram l'Aubergiste.png"), ("musiques", "Combat 2.mp3")):
+            (self.media / kind).mkdir(parents=True)
+            (self.media / kind / name).write_bytes(b"contenu")
+        url = tv.media_url("portraits", "BRAM L’AUBERGISTE")
+        self.assertTrue(url)
+        self.assertEqual(self.tele("192.168.1.99").get(url).status_code, 401)
+        tele = self.paired()
+        self.assertEqual(tele.get(url).content, b"contenu")
+        self.assertEqual(tele.get("/tv/media/portraits/..%2F..%2Fpartie.db").status_code, 404)
+        self.assertIn("Combat%202.mp3", tv.music_library()["combat"][0])
+        self.assertTrue(tv.music_library()["ville"][0].startswith("/static/"))
+        for tracks in tv.music_library().values():
+            if tracks[0].startswith("/static/"):
+                self.assertEqual(tele.get(tracks[0]).status_code, 200)
+
+    # ---------- Direct ----------
+    def listen(self) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=tv.QUEUE_SIZE)
+        self.dropped = False
+
+        def drop() -> None:
+            self.dropped = True
+
+        self.enterContext(patch.object(tv.screens, "queues", {queue: drop}))
+        return queue
+
+    def test_speech_gives_face_words_and_length_but_no_sound(self) -> None:
+        queue = self.listen()
+        bram = next(n for n in self.db.list_npcs(self.cid) if n["name"].startswith("Bram"))
+        base = {"message_id": "m1", "sentence_index": 0, "speaker_id": bram["id"], "speaker_name": bram["name"]}
+        tv.screens.publish(self.cid, {**base, "type": "voice_pcm_chunk", "text": "Bonsoir.", "sr": 24000, "pcm_b64": "A" * 64000})
+        evt = queue.get_nowait()
+        self.assertEqual((evt["type"], evt["text"], evt["seconds"]), ("speech", "Bonsoir.", 1.0))
+        self.assertEqual(evt["speaker"]["look"]["outfit"], "tavernier")
+        self.assertNotIn("pcm_b64", evt)
+        # La même phrase, archivée ensuite, n'est pas annoncée deux fois.
+        tv.screens.publish(self.cid, {**base, "type": "voice_ready", "chunk_index": 0, "text": "Bonsoir.", "already_streamed": True})
+        self.assertTrue(queue.empty())
+        tv.screens.publish(self.cid, {"type": "voice_ready", "message_id": "m2", "speaker_id": "narrator",
+                                      "speaker_name": "Maître du Jeu", "text": "La nuit tombe.", "already_streamed": False})
+        self.assertIsNone(queue.get_nowait()["speaker"])
+        tv.screens.publish(self.cid, {"type": "voice_stop"})
+        self.assertEqual(queue.get_nowait(), {"type": "stop"})
+
+    def test_silent_table_still_shows_the_words(self) -> None:
+        queue = self.listen()
+        with patch.dict(settings._data, tts_enabled=False):
+            tv.screens.publish(self.cid, {"type": "message_stream_end", "message": {
+                "id": "m1", "speaker_id": "narrator", "speaker_name": "Maître du Jeu", "text": "Un silence."}})
+        self.assertEqual(queue.get_nowait()["text"], "Un silence.")
+
+    def test_tv_follows_the_pc_and_never_blocks_it(self) -> None:
+        queue = self.listen()
+        tv.screens.publish("autre_partie", {"type": "voice_stop"})
+        self.assertTrue(queue.empty())
+        other = self.db.duplicate_campaign(self.cid, new_title="Copie")
+        tv.screens.follow(other)
+        self.assertEqual(queue.get_nowait()["type"], "stop")
+        self.assertEqual(queue.get_nowait()["view"]["campaign"]["title"], "Copie")
+        for _ in range(tv.QUEUE_SIZE + 5):
+            tv.screens.publish(other, {"type": "voice_stop"})
+        self.assertTrue(self.dropped)
+        self.assertEqual(tv.screens.queues, {})
+
+    def test_options_from_the_pc(self) -> None:
+        before = tv.screens.options()
+        try:
+            res = self.pc.patch("/api/tv/options", json={"show": "decor", "volume": 20})
+            self.assertEqual((res.json()["show"], res.json()["volume"]), ("decor", 20))
+            self.assertEqual(self.pc.patch("/api/tv/options", json={"show": "n'importe"}).status_code, 422)
+        finally:
+            tv.screens.show, tv.screens.volume = before["show"], before["volume"]
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from . import tv
 from .config import CERTS_DIR
 
 COOKIE_NAME = "chroniques_table"
@@ -119,6 +120,8 @@ class AccessMiddleware:
         if method not in ("GET", "HEAD") and is_foreign(scope):
             return 403, "Requête refusée : elle provient d'un autre site."
         if table or (method in ("GET", "HEAD") and (path == "/" or path.startswith("/static/"))):
+            return 0, ""
+        if tv.is_open(method, path):  # la télé présente son propre jeton, contrôlé par ces routes
             return 0, ""
         if not _has_key(scope):
             return 401, "Accès refusé : scannez le QR code affiché sur le PC de la table."

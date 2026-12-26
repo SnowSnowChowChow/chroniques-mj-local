@@ -1,0 +1,589 @@
+"""Écran télé : une page en lecture seule qui suit la partie (décor, personnage qui parle, carte, musique).
+
+La télé s'ouvre dans le navigateur d'un Fire Stick, sur un port HTTP qui ne sert que cet écran : aucune clé
+à taper à la télécommande, aucun certificat à accepter. Elle affiche un code que le MJ autorise sur le PC.
+Une télé autorisée ne peut rien faire dans la partie, et ne reçoit que les champs listés ici.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+import secrets
+import socket
+import time
+import unicodedata
+from http.cookies import SimpleCookie
+from pathlib import Path
+from typing import Any, Callable, Literal
+
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
+from starlette.websockets import WebSocketState
+
+from . import battle_map
+from .config import CERTS_DIR, DATA_DIR, FRONTEND_DIR, VOICE_SPEAKERS, get_lan_ip, settings
+from .voice_bank import voice_bank
+
+COOKIE = "chroniques_tele"
+MEDIA_DIR = DATA_DIR / "tele"
+MEDIA_KINDS = {
+    "portraits": {".png", ".jpg", ".jpeg", ".webp"},
+    "decors": {".png", ".jpg", ".jpeg", ".webp"},
+    "musiques": {".mp3", ".ogg", ".m4a", ".wav"},
+}
+AMBIANCES = ("taverne", "nature", "mystere", "ville", "machine", "combat")
+PENDING_TTL = 600
+MAX_PENDING = 8
+QUEUE_SIZE = 200
+
+
+def plain(text: str) -> str:
+    """« Bram l'Aubergiste » → « bram l aubergiste » : compare des noms sans accent ni ponctuation."""
+    letters = unicodedata.normalize("NFKD", str(text or "")).lower()
+    flat = "".join(ch for ch in letters if not unicodedata.combining(ch))
+    return " ".join(re.findall(r"[^\W_]+", flat))
+
+
+# ===================== CE QUE LA TÉLÉ MONTRE =====================
+
+# Le nom du lieu passe avant sa description : une auberge près d'une forêt reste une auberge.
+_SCENES = (
+    ("forge", r"forge\b|fonderie|hauts? fourneaux?"),
+    ("taverne", r"auberge|taverne|saloon|cabaret|bar\b|foyer"),
+    ("vaisseau", r"vaisseau|station|hangar|coursives?|croiseur|geoles? de la main|soute|passerelle"),
+    ("cyber", r"cyber\w*|neon\w*|megalopole|gratte ciel|corporati\w*|2099|labo\w*"),
+    ("grotte", r"grottes?|cavernes?|mines?\b|souterrains?|egouts?|tunnels?|profondeurs|crypte|catacombes?|caveau"),
+    ("foret", r"forets?|bois\b|clairiere|jungle|marais|bosquet"),
+    ("salle", r"salles?|chateau|manoir|temple|donjon|couloir|chapelle|biblioth\w*|mairie|bureau|etude|autel|"
+              r"geoles?|prison|palais|maison|bric a brac|boutique|echoppe"),
+    ("ville", r"ville|rues?|ruelles?|marche|place|quais?|port\b|village|bourg"),
+    ("ruines", r"ruines?|tour\b|fleche|vestiges|tombeau|cimetiere"),
+    ("lac", r"lac\b|mer\b|rivage|plage|ile\b|riviere|fleuve"),
+    ("plaine", r"fermes?|champs?|plaine|route|collines?|campement|chemin"),
+)
+_SCENE_MUSIC = {
+    "forge": "taverne", "taverne": "taverne", "vaisseau": "machine", "cyber": "machine", "grotte": "mystere",
+    "foret": "nature", "salle": "mystere", "ville": "ville", "ruines": "mystere", "lac": "nature", "plaine": "nature",
+}
+_FUTURE = r"cyber\w*|futur\w*|spatial\w*|space|science fiction"
+
+
+def scene_of(place: dict[str, Any], genre: str = "") -> str:
+    future = bool(re.search(rf"\b(?:{_FUTURE})", plain(genre)))
+    for text in (place.get("name"), place.get("description")):
+        flat = plain(text)
+        found = next((name for name, words in _SCENES if re.search(rf"\b(?:{words})", flat)), "")
+        if found:
+            return "cyber" if future and found in ("ville", "ruines", "plaine") else found
+    return "cyber" if future else "plaine"
+
+
+def weather_of(text: str) -> str:
+    flat = plain(text)
+    for name, words in (("pluie", r"pluie|averse|orage|tempete"), ("neige", r"neige|blizzard|gel\b"),
+                        ("brume", r"brume|brouillard")):
+        if re.search(rf"\b(?:{words})", flat):
+            return name
+    return ""
+
+
+def light_of(time_of_day: str) -> str:
+    flat = plain(time_of_day)
+    if re.search(r"nuit|minuit", flat):
+        return "nuit"
+    if re.search(r"crepuscule|soir", flat):
+        return "crepuscule"
+    if re.search(r"aube|aurore", flat):
+        return "aube"
+    return "jour"
+
+
+_SPECIES = (
+    ("gobelin", r"gobelins?|gobeline|kobold|lutin"), ("nain", r"nains?|naine"), ("elfe", r"elfes?|elfique"),
+    ("geant", r"geante?s?|ogres?|ogresse|trolls?|orques?|orcs?"),
+    ("spectre", r"spectr\w+|fantomes?|esprits?|revenant"),
+    ("ondine", r"ondines?|sirenes?|nymphe"), ("robot", r"robots?|androides?|drones?|automate|golem"),
+    # « chasseur de loups » est un humain.
+    ("bete", r"(?<!de )(?<!des )(?<!aux )(?:loups?|ours|araignees?|dragons?|betes?|creatures?|monstres?|rats?|pelicans?|chiens?)"),
+)
+_OUTFITS = (
+    ("mage", r"mages?|magicien\w*|chamane?|sorcier\w*|mentor|kastromancien|cultiste|necromancien|oracle"),
+    ("pretre", r"pretres?|pretresse|pere|moine|soeur|inquisiteur"),
+    ("pirate", r"pirates?|corsaires?|flibustier"),
+    ("forgeron", r"forgeron\w*|mecanicien\w*|docker|artisan"),
+    ("tavernier", r"aubergiste|tenanci\w+|tavernier|serveu\w+|cuisini\w+"),
+    ("soldat", r"gardes?|soldats?|capitaine|commandant|chevalier|mercenaire|guerri\w+|milice|marines?|armure|"
+               r"gladiat\w+|chef"),
+    ("noble", r"dame|lady|seigneur|roi|reine|prince\w*|noble|emissaire|bourgmestre|baron\w*|comte\w*|maire"),
+    ("herboriste", r"herboriste|apothicaire|guerisseu\w+|druide\w*"),
+    ("ombre", r"voleu\w+|espion\w*|informateur|contact|assassin|eclaireu\w+|bandit\w*|brigand|contrebandi\w+"),
+    ("paysan", r"paysan\w*|fermi\w+|bergere?|pecheu\w+|villageoi\w+"),
+    ("marchand", r"marchande?|courtier|negociant\w*|brocanteur|erudit\w*"),
+)
+_WOMAN = (r"dame|lady|reine|pretresse|sorciere|geante|gladiatrice|femme|fille|mere|soeur|ondines|baronne|comtesse|"
+          r"princesse|serveuse|voleuse|espionne|guerriere|marchande|fermiere|sirene|emissaire elfe|garde du corps de")
+
+
+def _word(table: tuple, text: str, default: str) -> str:
+    return next((name for name, words in table if re.search(rf"\b(?:{words})\b", text)), default)
+
+
+def look_of(name: str, role: str = "", personality: str = "", voice: str = "") -> dict[str, Any]:
+    """Traits du portrait dessiné, tirés de ce que le joueur sait déjà. Toujours les mêmes pour un même nom."""
+    who = plain(f"{name} {role}")
+    seed = int(hashlib.sha1(plain(name).encode()).hexdigest()[:8], 16)
+    known = (next((v for v in VOICE_SPEAKERS if v["id"] == voice), None) or voice_bank.get(voice) or {}) if voice else {}
+    gender = str(known.get("gender") or "").upper()[:1]
+    woman = gender == "F" if gender else bool(re.search(rf"\b(?:{_WOMAN})\b", who))
+    traits = plain(personality)
+    return {
+        "seed": seed,
+        "species": _word(_SPECIES, who, "humain"),
+        "outfit": _word(_OUTFITS, who, "voyageur"),
+        "woman": woman,
+        "old": bool(re.search(r"\b(?:vieux|vieille|vieil|age|agee|mentor)\b", who)),
+        "mood": "dur" if re.search(r"bourru|froid|cruel|colerique|hostile|mefian|glacial|dangereux|taciturne", traits)
+        else "vif" if re.search(r"exuberant|blagueur|sarcasti|nerveux|ruse|charismatique", traits) else "calme",
+    }
+
+
+_FIGHTER = ("id", "name", "kind", "x", "y", "hp", "hp_max", "alive", "held_by")
+
+
+def view_of(snap: dict[str, Any]) -> dict[str, Any]:
+    """Résumé envoyé à la télé. Liste blanche : aucun texte du scénario n'y entre par défaut."""
+    camp = snap["campaign"]
+    here = snap.get("current_location") or {}
+    combat = snap.get("combat") or {}
+    genre = f"{camp.get('genre', '')} {camp.get('title', '')}"
+    scene = scene_of(here, genre)
+    view: dict[str, Any] = {
+        "campaign": {"id": camp["id"], "title": camp["title"]},
+        "place": {"id": here.get("id", ""), "name": here.get("name", ""), "scene": scene,
+                  "image": media_url("decors", here.get("name", ""))},
+        "clock": f"Jour {camp.get('day', 1)} · {camp.get('time_formatted') or camp.get('time_of_day', '')}",
+        "light": light_of(camp.get("time_of_day", "")),
+        "weather": weather_of(camp.get("weather", "")),
+        "music": "combat" if combat.get("active") else _SCENE_MUSIC[scene],
+        "combat": None,
+    }
+    if combat.get("active") and combat.get("map"):
+        grid = combat["map"]
+        view["combat"] = {
+            "map": {k: grid.get(k) for k in ("w", "h", "theme", "blocked")},
+            "round": combat.get("round", 1),
+            "turn_index": combat.get("turn_index", 0),
+            "combatants": [{k: c[k] for k in _FIGHTER if k in c} for c in combat.get("combatants") or []],
+        }
+    return view
+
+
+# ===================== FICHIERS PERSONNELS =====================
+
+
+def _media_files(kind: str) -> list[Path]:
+    folder = MEDIA_DIR / kind
+    if not folder.is_dir():
+        return []
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in MEDIA_KINDS[kind])
+
+
+def _url(kind: str, path: Path) -> str:
+    from urllib.parse import quote
+
+    return f"/tv/media/{kind}/{quote(path.name)}?v={int(path.stat().st_mtime)}"
+
+
+def media_url(kind: str, name: str) -> str:
+    """Image déposée dans data/tele, reconnue à son nom de fichier (« Bram l'Aubergiste.png »)."""
+    wanted = plain(name)
+    match = next((p for p in _media_files(kind) if wanted and plain(p.stem) == wanted), None)
+    return _url(kind, match) if match else ""
+
+
+def music_library() -> dict[str, list[str]]:
+    """Morceaux de chaque ambiance : ceux du MJ s'il en a mis, sinon celui fourni avec le jeu."""
+    own = _media_files("musiques")
+    return {
+        mood: [_url("musiques", p) for p in own if plain(p.stem).split(" ")[0] == mood]
+        or [f"/static/ambiances/{mood}.ogg"]
+        for mood in AMBIANCES
+    }
+
+
+# ===================== TÉLÉS AUTORISÉES =====================
+
+
+class Pairing:
+    """La télé reçoit un jeton, affiche un code, et n'a accès à rien tant que le MJ n'a pas validé ce code."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.pending: dict[str, dict[str, Any]] = {}
+
+    @staticmethod
+    def _digest(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def approved(self) -> list[str]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [d for d in data if isinstance(d, str)] if isinstance(data, list) else []
+
+    def _save(self, digests: list[str]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.write_text(json.dumps(digests), encoding="utf-8")
+
+    def is_approved(self, token: str) -> bool:
+        return bool(token) and self._digest(token) in self.approved()
+
+    def _expire(self) -> None:
+        limit = time.time() - PENDING_TTL
+        self.pending = {d: p for d, p in self.pending.items() if p["at"] > limit}
+
+    def code_for(self, token: str) -> str:
+        self._expire()
+        return self.pending.get(self._digest(token), {}).get("code", "") if token else ""
+
+    def request(self, ip: str) -> tuple[str, str]:
+        self._expire()
+        # Une télé qui recharge la page remplace sa propre demande, elle n'en empile pas.
+        self.pending = {d: p for d, p in self.pending.items() if p["ip"] != ip}
+        if len(self.pending) >= MAX_PENDING:
+            raise HTTPException(status_code=429, detail="Trop de télés en attente. Réessayez dans quelques minutes.")
+        used = {p["code"] for p in self.pending.values()}
+        code = next(c for c in iter(lambda: f"{secrets.randbelow(10000):04d}", None) if c not in used)
+        token = secrets.token_urlsafe(24)
+        self.pending[self._digest(token)] = {"code": code, "ip": ip, "at": time.time()}
+        return token, code
+
+    def approve(self, code: str) -> bool:
+        self._expire()
+        digest = next((d for d, p in self.pending.items() if p["code"] == code), None)
+        if not digest:
+            return False
+        del self.pending[digest]
+        self._save((self.approved() + [digest])[-10:])
+        return True
+
+    def forget_all(self) -> None:
+        self.pending.clear()
+        self._save([])
+
+
+# ===================== DIFFUSION =====================
+
+
+class Screens:
+    """Télés connectées. Chacune a sa file : une télé lente ne retarde jamais la partie."""
+
+    def __init__(self) -> None:
+        self.queues: dict[asyncio.Queue, Callable[[], None]] = {}
+        self.campaign_id = ""
+        self.show: str = "auto"  # auto | decor | carte
+        self.music = True
+        self.volume = 60
+        self.snapshot: Callable[[str], dict[str, Any]] | None = None
+        self.latest: Callable[[], str] = lambda: ""
+        self._said: set[str] = set()
+
+    def options(self) -> dict[str, Any]:
+        return {"type": "options", "show": self.show, "music": self.music, "volume": self.volume}
+
+    def send(self, event: dict[str, Any]) -> None:
+        for queue, drop in list(self.queues.items()):
+            try:
+                queue.put_nowait(event)
+            except asyncio.QueueFull:
+                self.queues.pop(queue, None)
+                drop()
+
+    def current_view(self) -> dict[str, Any] | None:
+        cid = self.campaign_id or self.latest()
+        try:
+            return view_of(self.snapshot(cid)) if cid and self.snapshot else None
+        except ValueError:
+            return None
+
+    def follow(self, campaign_id: str) -> None:
+        """La télé suit la partie ouverte sur le PC."""
+        if campaign_id == self.campaign_id:
+            return
+        self.campaign_id = campaign_id
+        self._said.clear()
+        if self.queues:
+            self.send({"type": "stop"})
+            if view := self.current_view():
+                self.send({"type": "view", "view": view})
+
+    def publish(self, campaign_id: str, payload: dict[str, Any]) -> None:
+        """Traduit un évènement de la partie en évènement télé. Ne lève jamais : la partie passe avant l'écran."""
+        if not self.queues or campaign_id != (self.campaign_id or self.latest()):
+            return
+        try:
+            for event in self._translate(payload):
+                self.send(event)
+        except Exception:  # pragma: no cover - filet de sécurité
+            import logging
+
+            logging.getLogger("chroniques.tv").exception("Évènement ignoré par l'écran télé")
+
+    def _translate(self, evt: dict[str, Any]) -> list[dict[str, Any]]:
+        kind = evt.get("type")
+        out: list[dict[str, Any]] = []
+        if kind == "voice_stop" or kind == "turn_undone":
+            self._said.clear()
+            out.append({"type": "stop"})
+        if isinstance(evt.get("state"), dict):
+            out.append({"type": "view", "view": view_of(evt["state"])})
+        if kind == "voice_pcm_chunk":
+            size = len(evt.get("pcm_b64") or "") * 3 // 4  # PCM 16 bits mono
+            key = f"{evt.get('utterance_id') or evt.get('message_id')}"
+            self._said.add(f"{evt.get('message_id')}:{evt.get('sentence_index', 0)}")
+            out.append(self._speech(evt, key, size / 2 / max(1, int(evt.get("sr") or 24000))))
+        elif kind == "voice_ready" and not evt.get("already_streamed"):
+            line = f"{evt.get('message_id')}:{evt.get('chunk_index', 0)}"
+            if evt.get("text") and line not in self._said:
+                self._said.add(line)
+                out.append(self._speech(evt, line, self._reading_time(evt["text"])))
+        elif kind == "message_stream_end" and not settings.get("tts_enabled", True):
+            msg = evt.get("message") or {}
+            if msg.get("text"):
+                out.append(self._speech(msg, str(msg.get("id")), self._reading_time(msg["text"])))
+        elif kind == "mechanics" and evt.get("rolls"):
+            out.append({"type": "rolls", "rolls": [
+                {k: r.get(k) for k in ("label", "expression", "total", "dc", "success",
+                                       "is_critical_success", "is_critical_failure")}
+                for r in evt["rolls"][-3:] if isinstance(r, dict)]})
+        return out
+
+    @staticmethod
+    def _reading_time(text: str) -> float:
+        return max(2.0, len(text) / 14)
+
+    def _speech(self, evt: dict[str, Any], key: str, seconds: float) -> dict[str, Any]:
+        speaker_id = str(evt.get("speaker_id") or "")
+        name = str(evt.get("speaker_name") or "")
+        return {"type": "speech", "key": key, "seconds": round(seconds, 3), "text": str(evt.get("text") or ""),
+                "speaker": self._speaker(speaker_id, name)}
+
+    def _speaker(self, speaker_id: str, name: str) -> dict[str, Any] | None:
+        """Fiche visuelle de celui qui parle. None pour le narrateur, qui n'a pas de visage."""
+        if not name or speaker_id in ("narrator", "gm", "") and plain(name) in ("maitre du jeu", "narrateur", "mj"):
+            return None
+        npc = (self.find_npc(speaker_id) if speaker_id else None) or {}
+        return {
+            "id": speaker_id or plain(name), "name": name, "role": npc.get("role", ""),
+            "color": npc.get("avatar_color", "#d4a853"), "image": media_url("portraits", name),
+            "look": look_of(name, npc.get("role", ""), npc.get("personality", ""), npc.get("voice_speaker", "")),
+        }
+
+    find_npc: Callable[[str], dict[str, Any] | None] = staticmethod(lambda _id: None)
+
+
+pairing = Pairing(CERTS_DIR / "teles.json")
+screens = Screens()
+
+
+# ===================== ROUTES =====================
+
+router = APIRouter()
+
+# Ouvertes sans clé : elles vérifient elles-mêmes le jeton de la télé (ou que l'appel vient du PC).
+_OPEN = [
+    ("GET", re.compile(r"/tv")),
+    ("GET", re.compile(r"/tv/media/[a-z]+/[^/]+")),
+    ("POST", re.compile(r"/api/tv/pair")),
+    ("GET", re.compile(r"/api/tv/status")),
+    ("WS", re.compile(r"/ws-tv")),
+]
+
+
+def is_open(method: str, path: str) -> bool:
+    return any(m == ("GET" if method == "HEAD" else method) and rx.fullmatch(path) for m, rx in _OPEN)
+
+
+def tv_only(app: Any) -> Any:
+    """Application réduite à l'écran télé, pour le port HTTP visible du réseau. Tout le reste y est introuvable."""
+
+    async def wrapped(scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["path"] in ("/", ""):
+            scope = {**scope, "path": "/tv", "raw_path": b"/tv"}
+        path = scope.get("path", "")
+        method = "WS" if scope["type"] == "websocket" else scope.get("method", "")
+        if is_open(method, path) or (method in ("GET", "HEAD") and path.startswith("/static/")):
+            await app(scope, receive, send)
+        elif scope["type"] == "websocket":
+            await receive()
+            await send({"type": "websocket.close", "code": 4404})
+        else:
+            await Response("Introuvable", status_code=404)(scope, receive, send)
+
+    return wrapped
+
+
+def port_free(port: int) -> bool:
+    """uvicorn arrête tout le programme si son port est pris : on vérifie avant, la télé reste facultative."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        try:
+            probe.bind(("0.0.0.0", port))
+            return True
+        except OSError:
+            return False
+
+
+def _token(cookie_header: str) -> str:
+    jar = SimpleCookie()
+    try:
+        jar.load(cookie_header or "")
+    except Exception:
+        return ""
+    return jar[COOKIE].value if COOKIE in jar else ""
+
+
+def _allowed(conn: Request | WebSocket) -> bool:
+    return bool(getattr(conn.state, "is_gm", False)) or pairing.is_approved(_token(conn.headers.get("cookie", "")))
+
+
+def _host_only(request: Request) -> None:
+    if not getattr(request.state, "is_gm", False):
+        raise HTTPException(status_code=403, detail="Réservé au PC de la table.")
+
+
+@router.get("/tv")
+async def tv_page() -> FileResponse:
+    return FileResponse(str(FRONTEND_DIR / "tv.html"), headers={"Cache-Control": "no-cache"})
+
+
+@router.post("/api/tv/pair")
+async def tv_pair(request: Request, response: Response) -> dict[str, Any]:
+    if _allowed(request):
+        return {"approved": True, "code": ""}
+    code = pairing.code_for(_token(request.headers.get("cookie", "")))
+    if not code:
+        token, code = pairing.request(request.client.host if request.client else "")
+        response.set_cookie(COOKIE, token, max_age=365 * 86400, httponly=True, samesite="lax")
+    return {"approved": False, "code": code}
+
+
+@router.get("/api/tv/status")
+async def tv_status(request: Request) -> dict[str, Any]:
+    return {"approved": _allowed(request), "code": pairing.code_for(_token(request.headers.get("cookie", "")))}
+
+
+@router.get("/tv/media/{kind}/{name}")
+async def tv_media(request: Request, kind: str, name: str) -> FileResponse:
+    if not _allowed(request):
+        raise HTTPException(status_code=401, detail="Télé non autorisée.")
+    # On cherche le nom dans la liste du dossier : un chemin fabriqué ne correspond à rien.
+    match = next((p for p in _media_files(kind) if p.name == name), None) if kind in MEDIA_KINDS else None
+    if not match:
+        raise HTTPException(status_code=404, detail="Fichier introuvable")
+    return FileResponse(str(match), headers={"Cache-Control": "max-age=86400"})
+
+
+class ApproveRequest(BaseModel):
+    code: str = Field(pattern=r"^\d{4}$")
+
+
+class OptionsPatch(BaseModel):
+    show: Literal["auto", "decor", "carte"] | None = None
+    music: bool | None = None
+    volume: int | None = Field(default=None, ge=0, le=100)
+
+
+@router.get("/api/tv/host")
+async def tv_host(request: Request) -> dict[str, Any]:
+    _host_only(request)
+    pairing._expire()
+    return {
+        "enabled": bool(settings.get("lan_enabled", True)) and screens_port.open,
+        "address": f"{get_lan_ip()}:{screens_port.number}",
+        "pending": [p["code"] for p in pairing.pending.values()],
+        "known": len(pairing.approved()),
+        "connected": len(screens.queues),
+        "media_dir": str(MEDIA_DIR),
+        **{k: v for k, v in screens.options().items() if k != "type"},
+    }
+
+
+@router.post("/api/tv/approve")
+async def tv_approve(request: Request, req: ApproveRequest) -> dict[str, Any]:
+    _host_only(request)
+    if not pairing.approve(req.code):
+        raise HTTPException(status_code=404, detail="Ce code n'est affiché sur aucune télé, ou il a expiré.")
+    return {"approved": True}
+
+
+@router.post("/api/tv/forget")
+async def tv_forget(request: Request) -> dict[str, Any]:
+    _host_only(request)
+    pairing.forget_all()
+    for queue, drop in list(screens.queues.items()):
+        screens.queues.pop(queue, None)
+        drop()
+    return {"known": 0}
+
+
+@router.patch("/api/tv/options")
+async def tv_options(request: Request, patch: OptionsPatch) -> dict[str, Any]:
+    _host_only(request)
+    for key, value in patch.model_dump(exclude_none=True).items():
+        setattr(screens, key, value)
+    screens.send(screens.options())
+    return screens.options()
+
+
+class _Port:
+    """Port réellement ouvert par le lanceur (fermé si l'accès Wi-Fi est coupé ou le port déjà pris)."""
+
+    number = int(settings.get("tv_port", 8001))
+    open = False
+
+
+screens_port = _Port()
+
+
+@router.websocket("/ws-tv")
+async def tv_socket(ws: WebSocket) -> None:
+    if not _allowed(ws):
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_SIZE)
+
+    async def listen() -> None:
+        while True:
+            await ws.receive_text()  # la télé n'envoie qu'un battement de cœur
+
+    async def talk() -> None:
+        while True:
+            await ws.send_json(await queue.get())
+
+    tasks = [asyncio.create_task(listen()), asyncio.create_task(talk())]
+    screens.queues[queue] = lambda: [t.cancel() for t in tasks]
+    queue.put_nowait({"type": "hello", "music": music_library()})
+    queue.put_nowait(screens.options())
+    if view := screens.current_view():
+        queue.put_nowait({"type": "view", "view": view})
+    try:
+        # Une télé fermée ou trop lente termine l'une des deux tâches ; l'autre n'a plus lieu d'être.
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        screens.queues.pop(queue, None)
+        for task in tasks:
+            task.cancel()
+    done, _ = await asyncio.wait(tasks)
+    for task in done:
+        if not task.cancelled():
+            task.exception()  # déconnexion ordinaire : rien à signaler
+    if ws.client_state is WebSocketState.CONNECTED:
+        try:
+            await ws.close()
+        except RuntimeError:
+            pass  # la télé est partie entre-temps

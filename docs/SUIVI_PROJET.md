@@ -30,6 +30,7 @@ Audit de tout le code, puis environ 280 tours libres avec le vrai Qwen 4 (voix c
 - [x] **Ennemis actifs** : en combat, un déplacement ou une tentative prend le tour du héros, puis les ennemis jouent. Traverser la mêlée expose à une attaque au passage. Un adversaire que le MJ fait surgir rejoint vraiment le combat.
 - [x] **Carte de combat, étape 1** ([battle_map.py](../backend/battle_map.py), [battle_map.js](../frontend/battle_map.js)) : grille de 12 × 9 cases (1,5 m), obstacles et fond selon le lieu, déplacement au clic ou à la voix (9 m par tour), portée des armes, couvert, coup reçu en quittant un ennemi, ennemis qui avancent avant de frapper. Étapes suivantes : vue 3D, puis décors travaillés.
 - [x] **Multijoueur sur téléphone** ([hero_sheet.py](../backend/hero_sheet.py), [test_multijoueur.py](../tests/test_multijoueur.py)) : un téléphone joue un seul héros et parle toujours en son nom. Avant, la fenêtre de choix ne s'ouvrait pas et tous les téléphones jouaient le premier héros. Création du personnage avec budget de points, modification de la fiche, objets à équiper, donner ou jeter. Deux joueurs qui parlent en même temps passent l'un après l'autre. Les téléphones suivent la partie ouverte sur le PC, et une liaison de secours sert quand le navigateur refuse le WebSocket (cas connu de l'iPhone avec un certificat local). Contrôlé avec un PC et deux téléphones simulés dans Chrome, un faux MJ et un faux micro.
+- [x] **Écran télé** ([tv.py](../backend/tv.py), [tv.js](../frontend/tv.js), [tv_art.js](../frontend/tv_art.js)) : page pour Fire Stick qui suit la partie ouverte sur le PC. 11 décors et portraits dessinés en SVG, 6 musiques composées par [build_ambiances.py](../backend/build_ambiances.py), carte de combat, paroles et dés. Télé autorisée par un code, port HTTP séparé qui ne sert que cet écran. 0 Go VRAM. Images et musiques personnelles dans `data/tele/`. Reste à essayer sur la vraie télé : veille du Fire Stick, fluidité, volume.
 - [x] **Ménage** : code jamais appelé retiré (ancienne synthèse phrase par phrase, modèle d'objet, constantes).
 
 **Reste ouvert :**
@@ -172,7 +173,7 @@ Les points BUG-5 et BUG-7 étaient annoncés comme corrigés, mais ne l'étaient
 - [x] **[Validation de 50 tours et mode d’emploi des sauvegardes](VALIDATION_50.md)** — découpage sans perte des 50 PDF, reprise à mi-parcours, deux combats, rappel des engagements, sauvegarde quotidienne et export complet, ambiances Web Audio.
 - [x] ~~Supprimer le GGUF Gemma 4 pour libérer ~16 Go~~ *(fait : 15,64 Go libérés)*.
 - [ ] **UI d'ajout de voix perso dans la Banque FR** : brancher un bouton dans ⚙️ vers `POST /api/voices/bank/upload` pour importer directement des voix créées avec *VoiceStudio* ou des extraits `.wav`/`.mp3`.
-- [ ] **Musique locale et portraits** — cinq ambiances procédurales disponibles.
+- [x] **Musique locale et portraits** — sur l'écran télé (V3.5). Reste possible : portraits peints par un modèle d'images, préparés hors partie.
 - [ ] **Affinage VAD `faster-whisper`** : ajuster `vad_filter` dans [stt_service.py](../backend/stt_service.py) si des phrases vocales très courtes (< 1,5 s) sont encore coupées.
 
 ### Priorité 3 — Accès à plusieurs joueurs

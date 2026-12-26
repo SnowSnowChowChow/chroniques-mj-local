@@ -12,6 +12,7 @@ from backend.certs import ensure_tls_certificate
 from backend.config import get_lan_ip, settings
 from backend.llama_service import llama_service
 from backend.main import app
+from backend.tv import port_free, screens_port, tv_only
 
 logger = logging.getLogger("chroniques.launcher")
 
@@ -32,6 +33,12 @@ async def run_dual_servers() -> None:
         print(f"  Téléphones / Wi-Fi (Micro!)  : https://{lan_ip}:{https_port}/?mode=player&key={table_key()}")
     else:
         print("  Téléphones / Wi-Fi           : désactivé (Réglages > Autoriser les téléphones)")
+    tv_port = int(settings.get("tv_port", 8001))
+    screens_port.number, screens_port.open = tv_port, lan_enabled and port_free(tv_port)
+    if screens_port.open:
+        print(f"  Écran télé (Fire Stick)      : http://{lan_ip}:{tv_port}")
+    elif lan_enabled:
+        print(f"  Écran télé (Fire Stick)      : indisponible, le port {tv_port} est déjà pris")
     print(f"  Cerveau LLM actif            : {llama_service.active_backend()} — {llama_service.active_model_label()}")
     print(f"  TTS Multi-voix Streaming GPU : {settings.get('tts_engine')} (FasterQwen3TTS PCM)")
     print(f"  STT Reconnaissance vocale    : faster-whisper ({settings.get('stt_model')} sur {settings.get('stt_device')})")
@@ -58,7 +65,13 @@ async def run_dual_servers() -> None:
     srv_https = uvicorn.Server(cfg_https)
     srv_http = uvicorn.Server(cfg_http)
 
-    await asyncio.gather(srv_https.serve(), srv_http.serve())
+    servers = [srv_https, srv_http]
+    if screens_port.open:
+        # Port sans chiffrement : il ne sert que l'écran télé, jamais les fiches ni les actions de jeu.
+        servers.append(uvicorn.Server(uvicorn.Config(
+            tv_only(app), host="0.0.0.0", port=tv_port, log_level="warning", lifespan="off")))
+
+    await asyncio.gather(*(s.serve() for s in servers))
 
 
 if __name__ == "__main__":
