@@ -132,6 +132,17 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(tv.look_of("Loup gris")["species"], "bete")
         self.assertEqual(tv.look_of("Hob", "Ogre"), tv.look_of("Hob", "Ogre"))
 
+    def test_music_zones(self) -> None:
+        def zone(name: str, description: str = "") -> str:
+            place = {"name": name, "description": description}
+            return tv.zone_of(place, tv.scene_of(place, "fantasy"))
+        self.assertEqual(zone("Château de Valombre"), "chateau")
+        self.assertEqual(zone("Geôles du château"), "donjon")
+        self.assertEqual(zone("Temple de la Lune"), "temple")
+        self.assertEqual(zone("Boutique d'Elra"), "maison")
+        self.assertEqual(zone("Salle des coffres"), "donjon")
+        self.assertEqual(zone("Forêt noire"), "foret")
+
     def test_personal_pictures_and_music(self) -> None:
         for kind, name in (("portraits", "Bram l'Aubergiste.png"), ("musiques", "Combat 2.mp3")):
             (self.media / kind).mkdir(parents=True)
@@ -143,6 +154,12 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(tele.get(url).content, b"contenu")
         self.assertEqual(tele.get("/tv/media/portraits/..%2F..%2Fpartie.db").status_code, 404)
         self.assertIn("Combat%202.mp3", tv.music_library()["combat"][0])
+        for name in ("nature 1.mp3", "foret lac - Sirènes.ogg"):
+            (self.media / "musiques" / name).write_bytes(b"contenu")
+        library = tv.music_library()
+        self.assertEqual(library["foret"], library["lac"])
+        self.assertIn("Sir%C3%A8nes", library["foret"][0])
+        self.assertIn("nature%201", library["plaine"][0])
         self.assertTrue(tv.music_library()["ville"][0].startswith("/static/"))
         for tracks in tv.music_library().values():
             if tracks[0].startswith("/static/"):

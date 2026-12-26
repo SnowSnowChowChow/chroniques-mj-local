@@ -77,7 +77,7 @@ Si la télé se met en veille : Paramètres du Fire Stick, **Affichage et sons**
 **Vos propres images et musiques** remplacent les dessins et morceaux fournis. Déposez-les dans `data/tele/` :
 - `portraits/Bram l'Aubergiste.png` : le nom du fichier est celui du PNJ.
 - `decors/La Forge des Pierres-Rouges.jpg` : le nom du fichier est celui du lieu (16:9 conseillé).
-- `musiques/combat 1.mp3`, `musiques/combat 2.mp3` : le premier mot est l'ambiance (`taverne`, `nature`, `mystere`, `ville`, `machine` ou `combat`). Plusieurs morceaux d'une même ambiance alternent.
+- `musiques/combat 1.mp3`, `musiques/combat 2.mp3` : le premier mot est la zone (`taverne`, `forge`, `foret`, `plaine`, `lac`, `ville`, `chateau`, `maison`, `temple`, `donjon`, `grotte`, `ruines`, `vaisseau`, `cyber`, `combat`) ou une ambiance de repli (`taverne`, `nature`, `ville`, `mystere`, `machine`). Pour plusieurs zones, séparez-les du titre par un tiret : `foret lac - Sirènes.ogg`. Plusieurs morceaux d'une même zone alternent.
 
 Cet écran n'utilise ni la carte graphique ni le modèle. Son port (`MJ_TV_PORT`, 8001 par défaut) ne sert que cette page : aucune fiche, aucune action et aucun secret du scénario n'y passent.
 
