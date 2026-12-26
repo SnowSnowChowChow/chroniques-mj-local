@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any
 
-from . import battle_map
+from . import battle_map, consequences
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -97,6 +97,13 @@ def relation_label(score: int) -> str:
     if score < 65:
         return "Allié"
     return "Dévoué"
+
+
+_FEARLESS = re.compile(r"mort-vivant|squelette|zombie|golem|automate|robot|drone|spectr|démon|fanatique|élémentaire", re.I)
+_BRAVE = re.compile(r"brute|garde|soldat|guerri|chevalier|orque|colér|cruel|vétéran|géant|commandant", re.I)
+_CRAVEN = re.compile(r"gobelin|voleur|lâche|craintif|nerveu|bandit|pillard|kobold|sournois", re.I)
+_LEADER = re.compile(r"\b(?:chef|cheffe|capitaine|commandant|seigneur|roi|reine|chaman|meneur|meneuse|patron|baron|sergent|"
+                     r"maître|matriarche)\b", re.I)
 
 
 class WorldEngine:
@@ -338,8 +345,12 @@ class WorldEngine:
         enemies: list[dict[str, Any]],
         reason: str = "Combat engagé",
         first: str = "",
+        opened_by: str = "",
     ) -> tuple[dict[str, Any], list[dict[str, Any]], list[str]]:
-        """`first` : le héros qui ouvre les hostilités. Il agit avant tout le monde, son coup n'est pas perdu."""
+        """`first` : le héros qui ouvre les hostilités. Il agit avant tout le monde, son coup n'est pas perdu.
+
+        `opened_by` : le héros responsable du combat. Vide si le groupe ne fait que se défendre.
+        """
         camp = self.db.get_campaign(campaign_id)
         if not camp:
             raise ValueError("Campagne introuvable")
@@ -448,6 +459,7 @@ class WorldEngine:
             "round": 1,
             "turn_index": 0,
             "reason": reason,
+            "opened_by": opened_by or first,
             "combatants": combatants,
             "log": list(notes),
         }
@@ -513,9 +525,13 @@ class WorldEngine:
             notes.append(f"📏 {target['name']} est encore à {battle_map.meters(gap)} de {me['name']} : trop loin pour l'atteindre ce tour-ci.")
         return gap <= reach, rolls, notes
 
-    def _path_for(self, combat: dict[str, Any], me: dict[str, Any], goal: str) -> list[tuple[int, int]]:
+    def _path_for(self, combat: dict[str, Any], me: dict[str, Any], goal: str,
+                  meters: float | None = None) -> list[tuple[int, int]]:
         """Traduit une intention parlée (« je recule », « je traverse ») en trajet sur la grille."""
-        paths = battle_map.explore(combat, me, self._steps_left(combat, me))
+        budget = self._steps_left(combat, me)
+        if meters is not None:
+            budget = min(budget, max(1, round(meters / battle_map.CELL_M)))
+        paths = battle_map.explore(combat, me, budget)
         foes = [battle_map.pos(c) for c in battle_map.standing(combat) if c["kind"] == "enemy"]
         x, y = battle_map.pos(me)
         ahead = 1 if x < battle_map.WIDTH / 2 else -1
@@ -532,7 +548,7 @@ class WorldEngine:
             return paths[max(paths, key=lambda c: (scores[goal](c), -len(paths[c])))]
         target = next((c for c in battle_map.standing(combat) if c["id"] == goal and c["id"] != me["id"]), None)
         path = battle_map.approach(combat, me, target, 1) if target else None
-        return battle_map.toward(combat, me, path or [], self._steps_left(combat, me))
+        return battle_map.toward(combat, me, path or [], budget)
 
     def move_fighter(self, campaign_id: str, player_id: str, x: int, y: int) -> tuple[list[dict[str, Any]], list[str]]:
         """Clic sur la carte : le héros bouge sans finir son tour. ValueError si le déplacement est interdit."""
@@ -713,8 +729,10 @@ class WorldEngine:
         weapon_or_item: str = "",
         mode: str = "normal",
         goal: str = "",
+        meters: float | None = None,
+        improvised: dict[str, Any] | None = None,
     ) -> tuple[list[dict[str, Any]], list[str]]:
-        """`goal` : où aller avec l'action « act » (identifiant d'un combattant, « far », « away », « left »…)."""
+        """`improvised` : coup sans arme de la fiche. `meters` : distance demandée. `goal` : où aller avec l'action « act » (identifiant d'un combattant, « far », « away », « left »…)."""
         camp = self.db.get_campaign(campaign_id)
         if not camp:
             return [], []
@@ -769,9 +787,17 @@ class WorldEngine:
                 self.db.update_campaign(campaign_id, {"combat": combat})
                 notes.extend(self.revive_downed(campaign_id))
                 return rolls, notes
+        elif action == "scare":
+            roll_dict, summary = self.execute_skill_check(
+                campaign_id, player["id"], stat="CHA", skill="Intimidation", dc=13, reason="Effrayer l'ennemi")
+            rolls.append(roll_dict)
+            notes.append(summary)
+            if roll_dict.get("success"):
+                combat["shaken"] = "la menace"
+                notes.append("😨 Les ennemis hésitent.")
         elif action == "act":
             # Courir, manœuvrer, tenter autre chose : le tour est pris, les ennemis jouent.
-            w_rolls, w_notes = self._walk(campaign_id, combat, me, self._path_for(combat, me, goal) if goal else [])
+            w_rolls, w_notes = self._walk(campaign_id, combat, me, self._path_for(combat, me, goal, meters) if goal else [])
             rolls.extend(w_rolls)
             notes.extend(w_notes)
         elif action in ("seize", "execute"):
@@ -795,7 +821,7 @@ class WorldEngine:
         else:
             # Attaque déterministe
             target = self._find_combat_target(combat, target_hint)
-            weapon = self._find_weapon(player, weapon_or_item)
+            weapon = improvised or self._find_weapon(player, weapon_or_item)
             reach = battle_map.weapon_range(weapon)
             near = False
             if target:
@@ -955,6 +981,115 @@ class WorldEngine:
             )
         return rolls, notes
 
+    # ---------- Moral ----------
+    @staticmethod
+    def _note_losses(combat: dict[str, Any]) -> list[str]:
+        """Repère la chute du meneur ou de la moitié du camp : chaque survivant devra tenir bon."""
+        foes = [c for c in combat.get("combatants") or [] if c["kind"] == "enemy"]
+        fallen = [c for c in foes if not c.get("alive", True) or c["hp"] <= 0]
+        shock, notes = combat.pop("shaken", ""), []
+        for c in fallen:
+            if not c.get("mourned"):
+                c["mourned"] = True
+                if not c.get("fled") and len(foes) > 1 and _LEADER.search(f"{c['name']} {c.get('role', '')}"):
+                    shock = f"la mort de {c['name']}"
+                    notes.append(f"💀 Le meneur, {c['name']}, est tombé : les siens vacillent.")
+        if not shock and len(foes) > 1 and len(fallen) * 2 >= len(foes) and not combat.get("half_lost"):
+            combat["half_lost"] = True
+            shock = "les pertes"
+        if shock:
+            for c in foes:
+                c["shock"] = shock
+        return notes
+
+    def _morale(self, campaign_id: str, combat: dict[str, Any], actor: dict[str, Any], heroes: list[dict[str, Any]],
+                ) -> tuple[list[dict[str, Any]], list[str], bool]:
+        """Tient-il bon ? Sinon il fuit ou se rend. Vrai si son tour est pris."""
+        if actor.get("fleeing"):
+            return [], self._run_off(campaign_id, combat, actor), True
+        shock = actor.pop("shock", "")
+        if not shock and int(actor["hp"]) * 3 <= int(actor["hp_max"]) and not actor.get("hurt_seen"):
+            actor["hurt_seen"] = True
+            shock = "ses blessures"
+        npc = self.db.get_npc(actor["id"]) or {}
+        nature = f"{actor['name']} {actor.get('role', '')} {npc.get('role', '')} {npc.get('personality', '')}"
+        if not shock or _FEARLESS.search(nature):
+            return [], [], False
+        allies = sum(c["kind"] == "enemy" and c["id"] != actor["id"] for c in battle_map.standing(combat))
+        bonus = (3 if _BRAVE.search(nature) else 0) - (3 if _CRAVEN.search(nature) else 0) + min(2, allies)
+        bonus -= 3 if int(actor["hp"]) * 3 <= int(actor["hp_max"]) else 0
+        roll = roll_expression(f"1d20{bonus:+d}", label=f"Moral — {actor['name']} ({shock})", dc=11, rng=self.rng)
+        if roll.success:
+            if shock.startswith("la mort de"):
+                actor["attack_bonus"] = min(12, int(actor.get("attack_bonus", 3)) + 2)
+                return [roll.to_dict()], [f"🔥 {actor['name']} veut venger {shock[11:]} et redouble de rage (+2 pour toucher)."], False
+            return [roll.to_dict()], [f"😠 {actor['name']} tient bon malgré {shock}."], False
+        near = min(heroes, key=lambda h: battle_map.distance(battle_map.pos(actor), battle_map.pos(h)))
+        if battle_map.distance(battle_map.pos(actor), battle_map.pos(near)) <= 1:
+            held = self.captives(campaign_id)
+            held[actor["id"]] = {"name": actor["name"], "by": near["id"], "by_name": near["name"]}
+            self._save_captives(campaign_id, held)
+            return [roll.to_dict()], [f"🏳️ {actor['name']} craque à cause de : {shock}. Il jette son arme et se rend à {near['name']}."], True
+        actor["fleeing"] = True
+        return [roll.to_dict()], [f"😱 {actor['name']} craque à cause de : {shock}.", *self._run_off(campaign_id, combat, actor)], True
+
+    def _run_off(self, campaign_id: str, combat: dict[str, Any], actor: dict[str, Any]) -> list[str]:
+        """Un fuyard gagne le bord de la carte, puis disparaît au tour suivant : on peut encore l'arrêter."""
+        if int(actor["x"]) >= battle_map.WIDTH - 1:
+            actor.update(alive=False, fled=True)
+            npc = self.db.get_npc(actor["id"])
+            if npc and npc["campaign_id"] == campaign_id:
+                consequences._run_away(self, campaign_id, npc)
+            return [f"🏃 {actor['name']} s'est enfui du combat."]
+        steps = battle_map.escape(combat, actor)
+        if steps:
+            actor["x"], actor["y"] = steps[-1]
+        return [f"🏃 {actor['name']} fuit de {battle_map.meters(len(steps))}." if steps
+                else f"🏃 {actor['name']} cherche une issue sans la trouver."]
+
+    def enlist(self, campaign_id: str, foes: list[dict[str, Any]], reason: str,
+               opened_by: str = "") -> tuple[list[dict[str, Any]], list[str]]:
+        """Fait entrer des témoins ou des gardes dans le combat, ou l'ouvre s'il n'y en a pas."""
+        camp = self.db.get_campaign(campaign_id) or {}
+        combat = copy.deepcopy(camp.get("combat") or {})
+        if not combat.get("active"):
+            _, rolls, notes = self.start_combat(campaign_id, foes, reason=reason, opened_by=opened_by)
+            return rolls, notes
+        present = {c["id"] for c in combat["combatants"]} | {c["name"] for c in combat["combatants"]}
+        notes = []
+        for foe in foes:
+            if foe.get("npc_id") in present or foe["name"] in present:
+                continue
+            npc = self.db.get_npc(foe.get("npc_id", "")) or {}
+            speaker, fx = npc.get("voice_speaker", ""), npc.get("voice_fx", "none")
+            if not speaker:
+                speaker, _, fx = self.pick_voice_for_npc(campaign_id, foe["name"])
+            hp_max = int(npc.get("hp_max") or foe.get("hp_max", 9))
+            combat["combatants"].append({
+                "id": foe.get("npc_id") or new_id("enemy"), "kind": "enemy", "name": foe["name"], "role": foe.get("role", "Ennemi"),
+                "initiative": 0, "hp": int(npc.get("hp") or hp_max), "hp_max": hp_max, "ac": int(foe.get("ac", 12)),
+                "attack_bonus": int(foe.get("attack_bonus", 3)), "damage_dice": foe.get("damage_dice", "1d6+1"),
+                "xp_reward": 40, "gold_reward": int(foe.get("gold_reward", 10)), "loot": [], "voice_speaker": speaker,
+                "voice_fx": fx, "defending": False, "alive": True, "location_id": camp.get("current_location_id", "")})
+            notes.append(f"⚔️ {foe['name']} entre dans le combat (PV {hp_max}, CA {foe.get('ac', 12)}).")
+        if notes:
+            self._ensure_map(camp, combat)
+            combat["log"] = (combat.get("log") or [])[-20:] + notes
+            self.db.update_campaign(campaign_id, {"combat": combat})
+        return [], notes
+
+    def avengers(self, campaign_id: str, names: Any, narration: str, opened_by: str) -> tuple[list[dict[str, Any]], list[str]]:
+        """Hors combat, des complices que le MJ vient de montrer prennent les armes après un acte grave."""
+        known = {n["name"].casefold() for n in self.db.list_npcs(campaign_id)}
+        limit = len(self.db.list_players(campaign_id)) + 1
+        foes = []
+        for raw in names if isinstance(names, list) else []:
+            name = " ".join(str(raw.get("name") if isinstance(raw, dict) else raw or "").split())[:60]
+            if (len(name) >= 4 and name.casefold() in (narration or "").casefold()
+                    and not any(name.casefold() in k for k in known) and len(foes) < limit):
+                foes.append({"name": name[0].upper() + name[1:], "hp_max": 9, "ac": 12, "attack_bonus": 3, "damage_dice": "1d6+1"})
+        return self.enlist(campaign_id, foes, "Les complices ripostent", opened_by) if foes else ([], [])
+
     def join_combat(self, campaign_id: str, names: list[Any], narration: str) -> list[str]:
         """Un adversaire que le MJ vient de faire surgir dans le récit entre réellement dans le combat."""
         camp = self.db.get_campaign(campaign_id) or {}
@@ -994,7 +1129,7 @@ class WorldEngine:
             return [], []
 
         rolls: list[dict[str, Any]] = []
-        notes: list[str] = []
+        notes: list[str] = self._note_losses(combat)
         combatants = combat.get("combatants") or []
         if not combatants:
             return [], []
@@ -1019,6 +1154,16 @@ class WorldEngine:
             living_players = [c for c in combatants if c["kind"] == "player" and c.get("alive", True) and c["hp"] > 0]
             if not living_players:
                 break
+            m_rolls, m_notes, busy = self._morale(campaign_id, combat, actor, living_players)
+            rolls.extend(m_rolls)
+            notes.extend(m_notes)
+            if busy:
+                ended, end_notes = self._check_combat_victory_or_defeat(campaign_id, combat)
+                notes.extend(end_notes)
+                if ended:
+                    break
+                self._advance_turn_index(combat)
+                continue
             # Il vise le héros le plus vite atteint, avance vers lui, et ne frappe que s'il est à portée.
             reach = battle_map.foe_range(actor)
             routes = {c["id"]: battle_map.approach(combat, actor, c, reach) for c in living_players}
@@ -1057,9 +1202,9 @@ class WorldEngine:
         if not living_enemies:
             combat["active"] = False
             total_xp = sum(int(c.get("xp_reward", 35)) for c in combatants if c["kind"] == "enemy")
-            total_gold = sum(int(c.get("gold_reward", 8)) for c in combatants if c["kind"] == "enemy")
+            total_gold = sum(int(c.get("gold_reward", 8)) for c in combatants if c["kind"] == "enemy" and not c.get("fled"))
             players = self.db.list_players(campaign_id)
-            notes = [f"🏆 VICTOIRE ! Tous les ennemis sont vaincus ou maîtrisés (+{total_xp} XP et +{total_gold} pièces d'or partagés)."]
+            notes = [f"🏆 VICTOIRE ! Tous les ennemis sont vaincus, en fuite ou maîtrisés (+{total_xp} XP et +{total_gold} pièces d'or partagés)."]
             if players:
                 xp_each = max(10, total_xp // len(players))
                 gold_each = total_gold // len(players)
@@ -1308,6 +1453,7 @@ class WorldEngine:
                 enemies=start_c.get("enemies", []),
                 reason=start_c.get("reason", "Embuscade !"),
                 first=start_c.get("first", ""),
+                opened_by=start_c.get("opened_by", ""),
             )
             rolls.extend(c_rolls)
             facts.extend(c_notes)

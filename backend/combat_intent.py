@@ -10,11 +10,14 @@ import unicodedata
 from difflib import SequenceMatcher
 from typing import Any
 
-from .story_director import _RE_MOTION, affirmed_clauses
+from .story_director import _RE_MOTION
+from .story_director import affirmed_clauses as _affirmed
 
 _KILL = (r"d[ée]capit\w*|[ée]gorg\w*|ach[eè]v\w*|ex[ée]cut\w*|tu(?:e|er|ons)\b|"
          r"(?:tranch|coup)\w*\s+(?:la|sa)\s+(?:gorge|t[êe]te)|(?:bris|romp|tord)\w*\s+(?:la|sa)\s+nuque")
-_HIT = (r"attaqu\w*|frapp\w*|poignard\w*|transperc\w*|embroch\w*|cogn\w*|bless\w*|assomm\w*|"
+_HIT = (r"(?:donn|met[st]?|mets|envoi|coll|ass[èe]n|port|flanqu)\w*\s+(?:\w+\s+){0,3}?coups?\b(?!\s+d(?:e\s+(?:main|pouce|fil|chance|balai)|['’]\s*(?:œil|oeil)))|"
+        r"(?:lanc|balanc|jet)\w*\b(?!.{0,20}\b(?:regard|œil|oeil|sourire|mot|d[ée]s?)\b).{0,40}?\b(?:sur|dans|contre|au\s+visage|[àa]\s+la\s+(?:t[êe]te|figure))|"
+        r"[ée]trangl\w*|taillad\w*|foudroi\w*|fracass\w*|charcut\w*|attaqu\w*|frapp\w*|poignard\w*|transperc\w*|embroch\w*|cogn\w*|bless\w*|assomm\w*|"
         r"tir\w*\b.{0,40}?\b(?:sur|dans|dessus)|plant\w*\b.{0,40}?\bdans|jett\w*\s+sur")
 _GRAB = (r"attrap\w*|empoign\w*|agripp\w*|saisi\w*|captur\w*|immobilis\w*|ma[iî]tris\w*|ceintur\w*|"
          r"plaqu\w*|ligot\w*")
@@ -26,6 +29,62 @@ _ACTS = re.compile(r"\b(?:je|on|nous)\b|\bj['’]|^(?:de|d['’]|le|la|l['’]|l
 _ANOTHER = re.compile(r"\bl['’]autre\b|\bun\w*\s+(?:des|autre)\b|\bles\b", re.I)
 
 
+# « Je l'égorge ses inepties ne m'intéressent pas » : la dictée oublie la virgule, et la négation du second
+# morceau annulait le geste du premier.
+_RUN_ON = re.compile(
+    r"(\b(?:je\s+|j['’])[^,;:.!?]+?)\s+((?:ses|son|sa|leurs?|cette|cet|ces?|ça|cela|il|elle|ils|elles|tu|vous|je)\s"
+    r"(?:(?!\bque?\b)[^,;:.!?])*?(?:\bne\b|\bn['’]))", re.I)
+
+
+def affirmed_clauses(text: str) -> list[str]:
+    return _affirmed(_RUN_ON.sub(r"\1, \2", text or ""))
+
+
+_NUMBERS = {"un": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "six": 6, "sept": 7, "huit": 8, "neuf": 9, "dix": 10}
+_METERS = re.compile(r"\b(\d+(?:[.,]\d+)?|" + "|".join(_NUMBERS) + r")\s*(?:m|m[èe]tres?)\b", re.I)
+
+
+def meters_said(text: str) -> float | None:
+    """« J'avance de 5 mètres » : la distance voulue par le joueur."""
+    found = next((m for c in affirmed_clauses(text) if (m := _METERS.search(c))), None)
+    if not found:
+        return None
+    word = found[1].lower()
+    return float(_NUMBERS.get(word) or word.replace(",", "."))
+
+
+_SPELL = re.compile(r"\b(?:sorts?|sortil[èe]ges?|boule\s+de\s+feu|[ée]clair\s+(?:de|magique)|projectile\s+magique|rayon\s+(?:de|magique)|"
+                    r"incantation|magie)\b", re.I)
+_CAST = re.compile(r"\b(?:lanc|incant|jet|invoqu|projett|utilis|envoi)\w*", re.I)
+_DEFEND = re.compile(r"\b(?:me\s+(?:d[ée]fends|prot[èe]ge|cache|mets\s+(?:à|en)\s+(?:couvert|garde|l['’]abri)|baisse)|"
+                     r"j['’]attends|passe\s+mon\s+tour|l[èe]ve\s+mon\s+bouclier|pare)\b|\bpour\s+me\s+prot[ée]ger\b", re.I)
+_SCARE = re.compile(r"\bintimid\w*|\b(?:leur|lui|les?)\s+(?:faire|fais)\s+peur\b|\bterroris\w*|\beffra(?:ie|yer)\b", re.I)
+_BARE_HIT = re.compile(r"\b(?:tir|attaqu|frapp|cogn|recommenc)\w*(?:\s+(?:de\s+nouveau|[àa]\s+nouveau|encore|une\s+fois|dessus|"
+                       r"une\s+(?:autre\s+)?fl[èe]che))*\s*[.!]*$", re.I)
+
+
+def spell(text: str) -> bool:
+    return any(_SPELL.search(c) and _CAST.search(c) and _ACTS.search(c) for c in affirmed_clauses(text))
+
+
+def stance(text: str) -> str:
+    """En combat : 'defend' (se protéger, attendre), 'scare' (faire peur) ou ''."""
+    clauses = [c for c in affirmed_clauses(text)]
+    if any(_SCARE.search(c) for c in clauses) and _ACTS.search(text):
+        return "scare"
+    return "defend" if any(_DEFEND.search(c) for c in clauses) else ""
+
+
+def improvised(text: str) -> dict[str, Any] | None:
+    """Coup sans arme de la fiche : poing, pied, objet lancé."""
+    said = " ".join(affirmed_clauses(text))
+    if re.search(r"\bcoups?\s+de\s+(?:poing|pied|t[êe]te|coude|genou)|\bmains?\s+nues\b", said, re.I):
+        return {"name": "Coup à mains nues", "damage": "1d4", "stat": "FOR"}
+    if re.search(r"\b(?:lanc|balanc|jet)\w*\s+(?:ma|mon|une?|la|le)\s+(?!fl[èe]che)", said, re.I):
+        return {"name": "Objet lancé (jet)", "damage": "1d4", "stat": "DEX", "thrown": True}
+    return None
+
+
 _CROSS = re.compile(
     r"\btravers\w*|\bcontourn\w*|\bfaufil\w*|\bd[ée]pass\w*|\b(?:cour\w*|fonc\w*|pass\w*)\b.{0,30}?\b(?:entre|derri[èe]re|"
     r"au\s+milieu|jusqu\w*|[àa]\s+travers|devant)\b", re.I)
@@ -35,7 +94,9 @@ _FLEE = re.compile(r"\b(?:enfui\w*|fui[st]?|fuyons|fuir)\b|\bbat\w*\s+en\s+retra
 
 def moves(text: str) -> str:
     """'flee' : quitte le combat. 'cross' : traverse la mêlée. 'move' : simple déplacement. '' : reste sur place."""
-    clauses = [c for c in affirmed_clauses(text) if _ACTS.search(c)]
+    # « je me rends » sans destination est une reddition, pas un trajet.
+    clauses = [c for c in affirmed_clauses(text) if _ACTS.search(c)
+               and not re.search(r"\bme\s+rends\b(?!\s+(?:à|au|aux|chez|vers|dans|sur)\b)", c, re.I)]
     for kind, pattern in (("flee", _FLEE), ("cross", _CROSS), ("move", _RE_MOTION), ("move", _STEP)):
         if any(pattern.search(c) for c in clauses):
             return kind
@@ -64,9 +125,13 @@ def destination(text: str, combatants: list[dict[str, Any]], me: str) -> str:
     return "far" if kind == "cross" else "closer" if re.search(r"\b(?:avanc|approch|charg|élanc|fonc)\w*", said, re.I) else ""
 
 
+_SMALL = set("les des une aux par sur est qui que pas mon ton son mes tes ses nos vos lui dans avec pour cet ces elle mais "
+             "plus fait tout tous leur vers sous sans".split())
+
+
 def _words(text: str) -> list[str]:
     plain = unicodedata.normalize("NFKD", (text or "").casefold()).encode("ascii", "ignore").decode("ascii")
-    return [w for w in re.findall(r"[a-z]+", plain) if len(w) >= 4]
+    return [w for w in re.findall(r"[a-z]+", plain) if len(w) >= 3 and w not in _SMALL]
 
 
 def _names(clause: str, words: list[str]) -> bool:
@@ -90,7 +155,7 @@ def _target(clause: str, verb: str, candidates: list[dict[str, Any]], speaker_id
 
 
 def read(text: str, candidates: list[dict[str, Any]], speaker_id: str = "",
-         held: set[str] | None = None) -> tuple[str, dict[str, Any] | None]:
+         held: set[str] | None = None, *, fighting: bool = False) -> tuple[str, dict[str, Any] | None]:
     """Renvoie (geste, cible) : 'seize', 'execute', 'attack', 'release', ou ('', None) si rien n'est sûr."""
     held = held or set()
     clauses = [c for c in affirmed_clauses(text) if _ACTS.search(c)]
@@ -110,6 +175,14 @@ def read(text: str, candidates: list[dict[str, Any]], speaker_id: str = "",
                 if verb == _KILL and target["id"] in held:
                     return "execute", target
                 return action, target
+    if fighting:
+        # En plein combat, « je tire de nouveau » ou « je décapite un des gobelins » visent quelqu'un de libre.
+        free = [c for c in candidates if c["id"] not in held]
+        for clause in clauses:
+            another = _ANOTHER.search(clause) and re.search(rf"\b(?:{_KILL}|{_HIT})", clause, re.I)
+            if free and (another or _BARE_HIT.search(clause)):
+                others = [c for c in free if c["id"] != speaker_id] if another else []
+                return "attack", (others or free)[0]
     return "", None
 
 
