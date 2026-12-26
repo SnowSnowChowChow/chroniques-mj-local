@@ -180,6 +180,104 @@ class FightScene(Scene):
         return notes
 
 
+class CrowdTests(FightScene):
+    """Une agression en pleine rue : la victime est à côté, les passants sont dessinés sans gêner personne."""
+
+    def crowd(self) -> dict[str, dict]:
+        return {b["name"]: b for b in self.engine.get_snapshot(self.cid)["combat"]["map"]["bystanders"]}
+
+    async def test_victim_is_close_and_passers_by_stand_aside(self) -> None:
+        self.alone()
+        self.npc("Odo", hp=60, hp_max=60, met_by_party=True)
+        self.npc("Mira", met_by_party=True)
+        self.npc("Ombre", met_by_party=False)
+        self.dice(10)
+        self.engine.start_combat(self.cid, [{"name": "Odo", "hp_max": 60}], first=self.hero["id"])
+        hero, odo = self.foe(self.hero["name"]), self.foe("Odo")
+        self.assertLessEqual(battle_map.distance(battle_map.pos(hero), battle_map.pos(odo)), 2)
+        crowd = self.crowd()
+        self.assertEqual(set(crowd), {"Mira", "Inconnu"})  # aucun nom que le groupe ne connaît pas
+        self.assertNotIn("people", self.engine.get_snapshot(self.cid)["combat"]["map"])
+        self.assertNotIn("Mira", [c["name"] for c in self.combat()["combatants"]])
+
+    def test_they_never_block_the_way(self) -> None:
+        self.alone()
+        self.npc("Mira", met_by_party=True)
+        self.fight({"name": "Brute", "hp_max": 60})
+        spot = (self.crowd()["Mira"]["x"], self.crowd()["Mira"]["y"])
+        combat = self.combat()
+        me = next(c for c in combat["combatants"] if c["id"] == self.hero["id"])
+        me.update(x=spot[0] - 1, y=spot[1])
+        self.db.update_campaign(self.cid, {"combat": combat})
+        self.assertIn(list(spot), self.engine.get_snapshot(self.cid)["combat"]["map"]["reach"])
+        self.engine.move_fighter(self.cid, self.hero["id"], *spot)
+        self.assertNotEqual((self.crowd()["Mira"]["x"], self.crowd()["Mira"]["y"]), spot)  # elle s'écarte
+
+    async def test_who_joins_starts_from_their_place_and_who_flees_is_gone(self) -> None:
+        self.alone()
+        self.npc("Odo", hp=60, hp_max=60, ac=5, met_by_party=True)
+        self.npc("Garde Brun", role="Garde", met_by_party=True)
+        self.npc("Pip", personality="Peureux.", met_by_party=True)
+        self.npc("Mira", met_by_party=True)
+        self.dice(10)
+        seats = {}
+        enlist = self.engine.enlist
+
+        def spy(*a, **k):
+            seats.update(self.db.get_campaign(self.cid)["combat"]["map"]["people"])
+            return enlist(*a, **k)
+
+        with patch.object(self.engine, "enlist", spy):
+            await self.says("J'attaque Odo.")
+        guard = self.foe("Garde Brun")
+        self.assertEqual(list(battle_map.pos(guard)), seats[guard["id"]])
+        self.assertEqual(set(self.crowd()) - {"Pip"}, {"Mira"})
+        pip = next(n for n in self.db.list_npcs(self.cid) if n["name"] == "Pip")
+        self.assertEqual("Pip" in self.crowd(), pip["location_id"] == self.here)
+
+    def test_every_crowded_map_stays_fair(self) -> None:
+        for _ in range(40):
+            combat = {"combatants": [{"id": "h", "kind": "player", "hp": 9}, {"id": "e", "kind": "enemy", "hp": 9}]}
+            people = [f"p{i}" for i in range(12)]
+            battle_map.ensure(combat, "Rue", "", people, ("h", ["e"]))
+            cells = [*battle_map.bystanders(combat, people, {"p3"}).values(), *map(battle_map.pos, combat["combatants"]),
+                     *map(tuple, combat["map"]["blocked"])]
+            self.assertEqual(len(cells), len(set(cells)))
+            self.assertEqual(len(battle_map.approach(combat, *combat["combatants"], 1)), 1)
+
+
+class ImprovisedPlaceTests(Scene):
+    """Le MJ ouvre une ruelle qui n'était pas prévue : le groupe y est vraiment, et la carte de combat aussi."""
+
+    def answer(self, name: str) -> str:
+        return (f'[NARRATEUR] Vous y êtes.\n[STATE] {{"move_to_location": "{name}", "new_locations": '
+                f'[{{"name": "{name}", "description": "Des murs hauts et une flaque."}}], "elapsed_minutes": 2}}')
+
+    def place(self):
+        return self.engine.get_snapshot(self.cid)["current_location"]
+
+    async def test_the_group_and_the_map_follow(self) -> None:
+        await self.says("Je vais dans la ruelle derrière.", self.answer("Ruelle des Tanneurs"))
+        self.assertIn("new_locations", self.prompts[0])
+        self.assertEqual(self.place()["name"], "Ruelle des Tanneurs")
+        self.engine.start_combat(self.cid, [{"name": "Bandit"}])
+        self.assertEqual(self.combat()["map"]["theme"], "ville")
+        self.assertTrue(self.engine.can_travel(self.cid, self.here)[0])
+
+    async def test_no_new_place_without_a_reason(self) -> None:
+        count = len(self.db.list_locations(self.cid))
+        await self.says("J'observe la salle.", self.answer("Ruelle des Tanneurs"))
+        self.assertEqual(self.place()["id"], self.here)
+        with patch.object(self.engine.director, "is_sealed", lambda _cid, l: "Moulin" in l["name"]):
+            self.db.upsert_location(self.cid, {"name": "Le Moulin Interdit", "discovered": False})
+            await self.says("Je vais au moulin.", self.answer("Cave du Moulin"))
+        self.assertEqual(self.place()["id"], self.here)
+        self.engine.start_combat(self.cid, [{"name": "Bandit", "hp_max": 60}], first=self.hero["id"])
+        await self.says("Je vais dans la ruelle.", self.answer("Ruelle des Tanneurs"))
+        self.assertEqual(self.place()["id"], self.here)
+        self.assertEqual(len(self.db.list_locations(self.cid)), count + 1)
+
+
 class MoraleTests(FightScene):
     def gang(self) -> None:
         self.fight({"name": "Chef Groz", "hp_max": 9}, {"name": "Gobelin roux", "hp_max": 20}, {"name": "Gobelin gris", "hp_max": 20})

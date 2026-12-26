@@ -147,7 +147,9 @@ class WorldEngine:
             me = next((c for c in combat["combatants"] if fighter and c["id"] == fighter["id"]), None)
             left = self._steps_left(combat, me) if me else 0
             combat["map"]["steps_left"] = left
-            combat["map"]["image"] = tv.media_url("cartes", (current_loc or {}).get("name", ""))
+            combat["map"]["image"] = tv.battle_ground(
+                (current_loc or {}).get("name", ""), combat["map"]["theme"], f"{camp.get('genre', '')} {camp.get('title', '')}")
+            combat["map"]["bystanders"] = self._bystanders(combat, present_npcs)
             for c in combat["combatants"]:
                 c["image"] = tv.media_url("jetons", c["name"]) or tv.media_url("jetons", re.sub(r"\s*#?\d+$", "", c["name"]))
             combat["map"]["reach"] = [list(cell) for cell, path in battle_map.explore(combat, me, left).items()
@@ -473,7 +475,8 @@ class WorldEngine:
             "combatants": combatants,
             "log": list(notes),
         }
-        self._ensure_map(camp, combat_state)
+        # Une victime agressée sans prévenir se tient près de son agresseur, pas à l'autre bout de la rue.
+        self._ensure_map(camp, combat_state, beside=(first, [e["npc_id"] for e in enemies if first and e.get("npc_id")]))
         self.db.update_campaign(campaign_id, {"combat": combat_state})
 
         # Si les premiers dans l'ordre d'initiative sont des ennemis, on les résout tout de suite jusqu'au premier PJ
@@ -484,9 +487,18 @@ class WorldEngine:
         return (camp_fresh["combat"] if camp_fresh else combat_state), rolls, notes
 
     # ---------- Grille de combat ----------
-    def _ensure_map(self, camp: dict[str, Any], combat: dict[str, Any]) -> bool:
+    def _ensure_map(self, camp: dict[str, Any], combat: dict[str, Any], beside: tuple[str, list[str]] = ("", [])) -> bool:
         loc = self.db.get_location(camp.get("current_location_id", "")) or {}
-        return battle_map.ensure(combat, f"{loc.get('name', '')} {loc.get('description', '')}")
+        people = [n["id"] for n in self.db.list_npcs(camp["id"]) if n["is_alive"] and n["location_id"] == loc.get("id")]
+        return battle_map.ensure(combat, loc.get("name", ""), loc.get("description", ""), people, beside)
+
+    @staticmethod
+    def _bystanders(combat: dict[str, Any], present: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Témoins dessinés sur la carte. Un PNJ encore inconnu du groupe n'y a ni nom ni visage."""
+        cells = battle_map.bystanders(combat, [n["id"] for n in present], {n["id"] for n in present if n["mood"] == "Terrifié"})
+        combat["map"].pop("people", None)
+        return [{"name": n["name"] if n["met_by_party"] else "Inconnu", "x": cells[n["id"]][0], "y": cells[n["id"]][1],
+                 "image": tv.media_url("jetons", n["name"]) if n["met_by_party"] else ""} for n in present if n["id"] in cells]
 
     @staticmethod
     def _steps_left(combat: dict[str, Any], me: dict[str, Any]) -> int:
@@ -1553,21 +1565,9 @@ class WorldEngine:
             rolls.extend(c_rolls)
             facts.extend(c_notes)
 
-        # 4. Déplacement de lieu
-        move_to = plan.get("move_to_location")
-        if isinstance(move_to, str) and move_to.strip():
-            found = self.find_location(campaign_id, move_to)
-            if found and found["id"] != camp.get("current_location_id"):
-                self.bring_captives(campaign_id, found["id"])
-                self.db.update_campaign(campaign_id, {"current_location_id": found["id"]})
-                self.db.upsert_location(campaign_id, {**found, "discovered": True})
-                facts.append(f"🗺️ Le groupe se rend à : {found['name']}.")
-                facts.extend(self.director.track_numbered_room_move(campaign_id, found["id"]))
-                facts.extend(self.director.sync_graph(campaign_id))
-
-        # 5. Nouveaux lieux découverts
+        # 4. Nouveaux lieux découverts, avant le déplacement : le groupe peut s'y rendre dans le même tour
         for nloc in plan.get("new_locations") or []:
-            if isinstance(nloc, dict) and nloc.get("name"):
+            if isinstance(nloc, dict) and nloc.get("name") and not self.find_location(campaign_id, str(nloc["name"])):
                 created = self.db.upsert_location(
                     campaign_id,
                     {
@@ -1580,6 +1580,18 @@ class WorldEngine:
                     },
                 )
                 facts.append(f"🧭 Nouveau lieu découvert : {created['name']}.")
+
+        # 5. Déplacement de lieu
+        move_to = plan.get("move_to_location")
+        if isinstance(move_to, str) and move_to.strip():
+            found = self.find_location(campaign_id, move_to)
+            if found and found["id"] != camp.get("current_location_id"):
+                self.bring_captives(campaign_id, found["id"])
+                self.db.update_campaign(campaign_id, {"current_location_id": found["id"]})
+                self.db.upsert_location(campaign_id, {**found, "discovered": True})
+                facts.append(f"🗺️ Le groupe se rend à : {found['name']}.")
+                facts.extend(self.director.track_numbered_room_move(campaign_id, found["id"]))
+                facts.extend(self.director.sync_graph(campaign_id))
 
         # 6. Nouveaux PNJ rencontrés (voix assignée automatiquement !)
         cur_loc_id = (self.db.get_campaign(campaign_id) or camp).get("current_location_id", "")

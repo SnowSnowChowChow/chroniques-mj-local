@@ -8,6 +8,7 @@
     interieur: { ground: "#3a2b20", spot: "#453427", kind: "crate" },
     ville: { ground: "#35373d", spot: "#40434a", kind: "crate" },
     vaisseau: { ground: "#1d2a36", spot: "#263746", kind: "crate" },
+    route: { ground: "#3b3a2a", spot: "#4a4633", kind: "rock" },
     plaine: { ground: "#38402a", spot: "#434c32", kind: "rock" },
   };
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -72,6 +73,18 @@
     </g>`;
   }
 
+  /** Témoin de la scène : un pion gris, sans barre de vie, qu'on ne peut pas viser. */
+  function bystander(b, mark, big) {
+    const [cx, cy] = [(b.x + 0.5) * CELL, (b.y + 0.5) * CELL];
+    return `<g class="bm-bystander"><title>${esc(b.name)} (ne se bat pas)</title>
+      <circle cx="${cx}" cy="${cy}" r="35" fill="#565b66" stroke="#0b0d13" stroke-width="7"/>
+      ${b.image ? `<image href="${esc(b.image)}" x="${cx - 33}" y="${cy - 33}" width="66" height="66"/>`
+      : `<text x="${cx}" y="${cy + 11}" text-anchor="middle" font-size="30" font-weight="700" fill="#e4e6ea">${esc(mark)}</text>`}
+      <circle cx="${cx}" cy="${cy}" r="35" fill="none" stroke="#aab0bc" stroke-width="5"/>
+      ${big ? `<text x="${cx}" y="${cy + 62}" text-anchor="middle" class="bm-name">${esc(b.name.split(" ")[0])}</text>` : ""}
+    </g>`;
+  }
+
   function svg(combat, { canMove, targetId, big }) {
     const map = combat.map;
     const theme = THEMES[map.theme] || THEMES.plaine;
@@ -92,7 +105,10 @@
     const reach = canMove
       ? (map.reach || []).map(([x, y]) => `<rect class="bm-reach" data-x="${x}" data-y="${y}" x="${x * CELL + 5}" y="${y * CELL + 5}" width="${CELL - 10}" height="${CELL - 10}" rx="10"/>`).join("")
       : "";
-    const mark = marks(combat.combatants);
+    const around = (map.bystanders || []).map((b, i) => ({ ...b, id: `temoin${i}` }));
+    const mark = marks([...combat.combatants, ...around]);
+    // Sous les cases accessibles : un témoin n'empêche jamais de cliquer la case où il se tient.
+    const crowd = around.map((b) => bystander(b, mark[b.id], big)).join("");
     const current = combat.combatants[Number(combat.turn_index || 0)]?.id;
     // Les morts d'abord : un vivant posé sur la même case reste visible.
     const tokens = [...combat.combatants].filter((c) => c.x !== undefined).sort((a, b) => (a.hp > 0) - (b.hp > 0))
@@ -104,7 +120,7 @@
     return `<svg viewBox="${edges}" role="img" aria-label="Carte de combat"><svg ${frame} viewBox="${edges}">
       <rect ${frame} fill="${theme.ground}"/>${spots}
       ${map.image ? `<image href="${esc(map.image)}" x="${-mx}" y="${-my}" width="${w + 2 * mx}" height="${h + 2 * my}" preserveAspectRatio="xMidYMid slice"/>` : ""}
-      <path d="${lines}" stroke="${map.image ? "#ffffff40" : "#ffffff1c"}" stroke-width="2" fill="none"/>${reach}${walls}${tokens}</svg></svg>`;
+      <path d="${lines}" stroke="${map.image ? "#ffffff40" : "#ffffff1c"}" stroke-width="2" fill="none"/>${walls}${crowd}${reach}${tokens}</svg></svg>`;
   }
 
   window.BattleMap = {

@@ -12,7 +12,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from backend import access, main, tv
+from backend import access, battle_map, main, tv
 from backend.config import settings
 from backend.database import Database
 from backend.default_campaign import seed_default_fantasy_campaign
@@ -188,6 +188,28 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(phone.get(url).status_code, 401)
         phone.get("/?key=cle-de-test-suffisante")
         self.assertEqual(phone.get(url).status_code, 200)
+
+    def test_a_place_without_a_picture_gets_a_generic_one(self) -> None:
+        (self.media / "cartes").mkdir(parents=True)
+        for theme in ("ville", "foret", "ville futur"):
+            (self.media / "cartes" / f"Passe-partout {theme}.jpg").write_bytes(b"image")
+        self.assertIn("Passe-partout%20ville.jpg", tv.battle_ground("Ruelle", "ville", "Fantasy"))
+        self.assertIn("ville%20futur", tv.battle_ground("Ruelle", "ville", "Cyberpunk"))
+        self.assertIn("foret", tv.battle_ground("Bois", "foret", "Cyberpunk"))
+        self.assertEqual(tv.battle_ground("Cave", "interieur", "Fantasy"), "")
+        (self.media / "cartes" / "Ruelle.jpg").write_bytes(b"image")
+        self.assertIn("/Ruelle.jpg", tv.battle_ground("Ruelle", "ville", "Fantasy"))
+        for name, description, theme in (("Ruelle sombre", "Derrière l'auberge.", "ville"), ("Route du nord", "", "route"),
+                                         ("Le Repaire", "Une grotte humide.", "grotte"), ("Lande", "", "plaine")):
+            self.assertEqual(battle_map.theme_of(name, description), theme, name)
+
+    def test_bystanders_reach_the_tv_without_their_secrets(self) -> None:
+        self.engine.start_combat(self.cid, [{"name": "Bandit", "hp_max": 9, "ac": 10}])
+        snap = self.engine.get_snapshot(self.cid)
+        shown = tv.view_of(snap)["combat"]["map"]["bystanders"]
+        self.assertEqual(len(shown), len(snap["present_npcs"]))
+        self.assertTrue(shown)
+        self.assertEqual({k for b in shown for k in b}, {"name", "x", "y", "image"})
 
     def test_cut_out_people_and_faces_on_tokens(self) -> None:
         for kind, name in (("silhouettes", "Bram l'Aubergiste"), ("jetons", "Zombie")):

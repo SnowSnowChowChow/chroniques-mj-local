@@ -26,7 +26,7 @@ from .database import Database, new_id
 from .llama_service import llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
-from . import battle_map, belongings, blows, combat_intent, consequences, npc_dialogue, off_game, social_memory, topics
+from . import battle_map, belongings, blows, combat_intent, consequences, npc_dialogue, off_game, social_memory, topics, tv
 from .story_director import affirmed_clauses
 from .voice_bank import voice_bank
 from .world_engine import WorldEngine, _to_int
@@ -102,7 +102,7 @@ _SOFT_CLAUSE_SPLIT_RE = re.compile(r"(?<=[,;:])\s+")
 
 
 # Clés du bloc [STATE] : le modèle les écrit parfois sans la balise, ligne par ligne.
-_STATE_KEYS = ("move_to_location", "npc_updates", "player_updates", "quest_updates", "clues_found", "flags_set",
+_STATE_KEYS = ("move_to_location", "new_locations", "npc_updates", "player_updates", "quest_updates", "clues_found", "flags_set",
                "nodes_resolved", "secrets_cracked", "clocks_tick", "social", "enemies_join", "released", "elapsed_minutes")
 _BARE_WORDS = ("state", "memory", "suggestions", *_STATE_KEYS)
 _RE_BARE_META = re.compile(
@@ -699,6 +699,9 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             + f"\nLIEU ENREGISTRÉ : {loc.get('name', 'inconnu')}. Si ce tour fait entrer le groupe ailleurs, écris dans [STATE] "
               f"move_to_location avec l'un de ces identifiants : {' ; '.join(ways) or 'aucun'}. "
               "Sans cela le groupe n'a pas bougé : ne décris pas un autre lieu et garde les mêmes PNJ."
+            + (" S'il va dans un endroit ordinaire et proche qui manque à cette liste (ruelle, route, cave), écris son nom "
+               "dans move_to_location et ajoute \"new_locations\": [{\"name\": \"Nom court\", \"description\": \"Une phrase.\"}]."
+               if combat_intent.moves(player_text) and not combat.get("active") else "")
             + (f"\n🔒 FERMÉ : {' ; '.join(sealed)}. Personne n'y entre et n'en voit l'intérieur ce tour-ci : si le joueur "
                "s'en approche, il bute sur un obstacle net et tu l'orientes vers un indice encore à découvrir ici." if sealed else "")
             + ("\nDÉPLACEMENT : le trajet prend du temps et se voit. Les gens hostiles ou de garde réagissent avant l'arrivée "
@@ -1609,6 +1612,23 @@ MÉCANIQUE : {facts_block}"""
         speaker = next((m["speaker_id"] for m in reversed(snapshot.get("messages") or []) if m.get("role") == "npc"), "")
         return combat_intent.read(text, candidates, speaker, set(held), fighting=bool(combat.get("active")))
 
+    def _improvised_place(self, campaign_id: str, patch: dict[str, Any]) -> list[dict[str, Any]]:
+        """Lieu ordinaire que le MJ ouvre pour suivre le joueur : un seul, et jamais l'entrée d'un lieu fermé."""
+        wanted = " ".join(str(patch.get("move_to_location") or "").split())[:60]
+        made = next((p for p in patch.get("new_locations") or [] if isinstance(p, dict)
+                     and tv.plain(p.get("name")) == tv.plain(wanted)), None)
+        if not made or len(wanted) < 4:
+            return []
+        places = self.db.list_locations(campaign_id)
+        known = {w for l in places if l["discovered"] for w in tv.plain(l["name"]).split()}
+        closed = {w for l in places if self.engine.director.is_sealed(campaign_id, l)
+                  for w in tv.plain(l["name"]).split() if len(w) >= 5} - known
+        if closed & set(tv.plain(wanted).split()):
+            return []
+        here = (self.db.get_campaign(campaign_id) or {}).get("current_location_id", "")
+        patch["move_to_location"] = wanted
+        return [{"name": wanted, "description": str(made.get("description") or "")[:300], "connections": [here]}]
+
     def _goal(self, campaign_id: str, player_id: str, text: str) -> str:
         fighters = ((self.db.get_campaign(campaign_id) or {}).get("combat") or {}).get("combatants") or []
         roles = {n["id"]: n.get("role", "") for n in self.db.list_npcs(campaign_id)}
@@ -2110,11 +2130,14 @@ MÉCANIQUE : {facts_block}"""
                 campaign_id, state_patch, player_text, had_failed_roll=had_failed)
             # Une destination proposée par le modèle doit être joignable, et on ne voyage pas en plein combat.
             goal = self.engine.find_location(campaign_id, str(state_patch.get("move_to_location") or ""))
+            fighting = bool(((self.db.get_campaign(campaign_id) or camp).get("combat") or {}).get("active"))
+            held = self.db.get_player(actual_pid) if actual_pid else None
+            prisoner = bool(held and "Prisonnier" in (held.get("conditions") or []))
+            state_patch["new_locations"] = ([] if goal or fighting or prisoner or not combat_intent.moves(player_text)
+                                            else self._improvised_place(campaign_id, state_patch))
             if goal and goal["id"] != loc_id:
-                fighting = bool(((self.db.get_campaign(campaign_id) or camp).get("combat") or {}).get("active"))
                 reachable, why = self.engine.can_travel(campaign_id, goal["id"])
-                held = self.db.get_player(actual_pid) if actual_pid else None
-                if held and "Prisonnier" in (held.get("conditions") or []) and combat_intent.moves(player_text):
+                if prisoner and combat_intent.moves(player_text):
                     reachable, why = False, f"{held['name']} est prisonnier : il faut d'abord s'évader ou être libéré."
                 if fighting or not reachable:
                     state_patch.pop("move_to_location")

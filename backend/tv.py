@@ -195,7 +195,8 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
     if combat.get("active") and combat.get("map"):
         grid = combat["map"]
         view["combat"] = {
-            "map": {k: grid.get(k) for k in ("w", "h", "theme", "blocked", "image")},
+            "map": {k: grid.get(k) for k in ("w", "h", "theme", "blocked", "image")}
+            | {"bystanders": [{k: b.get(k) for k in ("name", "x", "y", "image")} for b in grid.get("bystanders") or []]},
             "round": combat.get("round", 1),
             "turn_index": combat.get("turn_index", 0),
             "combatants": [{k: c[k] for k in _FIGHTER if k in c} for c in combat.get("combatants") or []],
@@ -231,6 +232,16 @@ def media_url(kind: str, name: str, light: str = "") -> str:
     match = files.get(f"{wanted} {light}") if light else None
     match = match or files.get(wanted)
     return _url(kind, match) if match else ""
+
+
+def battle_ground(place: str, theme: str, genre: str = "") -> str:
+    """Fond peint du lieu, sinon un fond passe-partout du même genre. Vide : la carte dessine le terrain."""
+    if url := media_url("cartes", place):
+        return url
+    future = bool(re.search(rf"\b(?:{_FUTURE})", plain(genre)))
+    # Une rue pavée n'a rien à faire dans une mégalopole ; une forêt ou une grotte vont partout.
+    built = future and theme in ("ville", "interieur", "route")
+    return media_url("cartes", f"Passe-partout {theme}{' futur' if built else ''}")
 
 
 def music_library() -> dict[str, list[str]]:

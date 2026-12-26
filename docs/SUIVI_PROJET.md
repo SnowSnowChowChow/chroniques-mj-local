@@ -42,6 +42,9 @@
 - [build_images.py](../backend/build_images.py) peint portraits, décors et fonds de carte avec le ComfyUI et le Z-Image Turbo du PC, seulement si la carte graphique est libre.
 - Celui qui parle se tient dans le décor du lieu (`silhouettes/`) et les pions de combat portent son visage (`jetons/`). Le détourage repeint le personnage sur un fond vert avec la même graine : aucun modèle de plus.
 - Seuls les obstacles dessinés bloquent les déplacements. La grille ne couvre que le centre du fond peint (72 %) : l'eau, les murs et les meubles du bord n'ont plus de cases. Dans quelques coins, un bout de meuble peut encore mordre sur une case libre. Un nouveau fond doit garder son centre dégagé.
+- Un lieu sans fond à son nom prend `Passe-partout <thème>.jpg` (ville, route, foret, interieur, grotte, plaine, vaisseau ; « ville futur », « interieur futur » et « route futur » en science-fiction). Plans : `data/scenarios/images/passe_partout*.json`. Le thème se lit d'abord dans le nom du lieu, puis dans sa description.
+- Le groupe peut aller dans un endroit ordinaire que le scénario ne prévoit pas (ruelle, route, cave). Le MJ l'écrit dans `new_locations`, et le moteur ne l'accepte que si le joueur se déplace, hors combat, et si le nom ne vise pas un lieu fermé.
+- Une victime agressée commence à 3 m de son agresseur. Les autres PNJ présents sont des pions gris (`map.bystanders`) : ni obstacle, ni cible, ils s'écartent d'un combattant. Celui qui se joint au combat part de sa place, celui qui fuit disparaît de la carte. Un PNJ que le groupe ne connaît pas y est « Inconnu ».
 - Vue 3D essayée le 26 décembre sur la branche `claude/combat-3d` : Thomas préfère rester en 2D.
 
 ### 26 décembre 2026 — Corrections après l'essai avec le vrai Qwen
