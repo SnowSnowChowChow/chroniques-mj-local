@@ -1,6 +1,6 @@
 # Suivi du Projet — Chroniques (MJ IA Local)
 
-**Dernière mise à jour :** 22 décembre 2026  
+**Dernière mise à jour :** 26 décembre 2026  
 **Dépôt GitHub :** https://github.com/SnowSnowChowChow/chroniques-mj-local  
 **Machine cible :** NVIDIA RTX 5070 (12 Go VRAM) · AMD Ryzen 7 9800X3D · 32 Go DDR5 RAM
 
@@ -29,6 +29,7 @@ Audit de tout le code, puis environ 280 tours libres avec le vrai Qwen 4 (voix c
 - [x] **Otages et exécutions** ([combat_intent.py](../backend/combat_intent.py)) : une prise d'otage réussie est retenue. L'otage ne peut plus esquiver, fuir ni attaquer, il suit le groupe, et sa mise à mort réussit sans jet. Le coup qui ouvre un combat est réellement joué, un coup décrit en phrase libre inflige ses dégâts, et la fiche de combat n'est plus lue par un PNJ.
 - [x] **Ennemis actifs** : en combat, un déplacement ou une tentative prend le tour du héros, puis les ennemis jouent. Traverser la mêlée expose à une attaque au passage. Un adversaire que le MJ fait surgir rejoint vraiment le combat.
 - [x] **Carte de combat, étape 1** ([battle_map.py](../backend/battle_map.py), [battle_map.js](../frontend/battle_map.js)) : grille de 12 × 9 cases (1,5 m), obstacles et fond selon le lieu, déplacement au clic ou à la voix (9 m par tour), portée des armes, couvert, coup reçu en quittant un ennemi, ennemis qui avancent avant de frapper. Étapes suivantes : vue 3D, puis décors travaillés.
+- [x] **Multijoueur sur téléphone** ([hero_sheet.py](../backend/hero_sheet.py), [test_multijoueur.py](../tests/test_multijoueur.py)) : un téléphone joue un seul héros et parle toujours en son nom. Avant, la fenêtre de choix ne s'ouvrait pas et tous les téléphones jouaient le premier héros. Création du personnage avec budget de points, modification de la fiche, objets à équiper, donner ou jeter. Deux joueurs qui parlent en même temps passent l'un après l'autre. Les téléphones suivent la partie ouverte sur le PC, et une liaison de secours sert quand le navigateur refuse le WebSocket (cas connu de l'iPhone avec un certificat local). Contrôlé avec un PC et deux téléphones simulés dans Chrome, un faux MJ et un faux micro.
 - [x] **Ménage** : code jamais appelé retiré (ancienne synthèse phrase par phrase, modèle d'objet, constantes).
 
 **Reste ouvert :**
@@ -36,6 +37,8 @@ Audit de tout le code, puis environ 280 tours libres avec le vrai Qwen 4 (voix c
 - [ ] Mots anglais ou fautes isolés dans le récit, liés au modèle très compressé (`IQ2_XS`).
 - [ ] Une annonce fausse (« la quête est finie ») ne termine rien, mais le MJ l'ignore parfois au lieu de répondre.
 - [ ] Voix réelles, micro, vrai téléphone et compilation d'un PDF avec le vrai modèle : non testés pendant cet audit.
+- [ ] Multijoueur : à essayer sur un vrai iPhone et un vrai Android, avec le Wi-Fi, le pare-feu Windows, Whisper et Qwen réels.
+- [ ] Une espace peut manquer dans le récit si elle arrive dans le même morceau de texte que la balise `[NARRATEUR]`. Vu avec le faux MJ, pas avec le vrai modèle (`gm_orchestrator.py`).
 - [ ] Aucune partie libre n'est encore allée jusqu'à la fin d'un scénario.
 
 ### Audit précédent (V3.4)

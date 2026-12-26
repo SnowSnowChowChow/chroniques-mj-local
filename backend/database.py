@@ -288,6 +288,7 @@ _UNDO_LOG_TABLES = ("messages", "memories", "npc_dialogues")
 _UNDO_IGNORED = {
     "campaigns": {"narrator_voice_json", "title", "created_at"},
     "npcs": {"voice_speaker", "voice_style", "voice_fx", "voice_ref_audio", "avatar_color"},
+    "players": {"owner"},
 }
 
 
@@ -342,6 +343,9 @@ class Database:
             ],
             "messages": [
                 ("audio_urls_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ],
+            "players": [
+                ("owner", "TEXT NOT NULL DEFAULT ''"),
             ],
         }
         for table, cols in migrations.items():
@@ -603,8 +607,33 @@ class Database:
         with self.transaction() as conn:
             conn.execute("DELETE FROM players WHERE id = ?", (player_id,))
 
+    # Le téléphone qui joue un héros. Son identifiant ne sort jamais d'ici : seul « claimed » est public.
+    def claim_player(self, campaign_id: str, player_id: str, device: str) -> bool:
+        """Attribue un héros libre à un appareil, qui rend celui qu'il avait. Faux s'il est déjà pris."""
+        with self.transaction() as conn:
+            taken = conn.execute(
+                "UPDATE players SET owner = ? WHERE id = ? AND campaign_id = ? AND owner IN ('', ?)",
+                (device, player_id, campaign_id, device),
+            ).rowcount
+            if taken:
+                conn.execute("UPDATE players SET owner = '' WHERE campaign_id = ? AND owner = ? AND id <> ?",
+                             (campaign_id, device, player_id))
+            return bool(taken)
+
+    def release_player(self, player_id: str) -> None:
+        with self.transaction() as conn:
+            conn.execute("UPDATE players SET owner = '' WHERE id = ?", (player_id,))
+
+    def player_of(self, campaign_id: str, device: str) -> dict[str, Any] | None:
+        if not device:
+            return None
+        with self.transaction() as conn:
+            row = conn.execute("SELECT * FROM players WHERE campaign_id = ? AND owner = ?", (campaign_id, device)).fetchone()
+            return self._row_player(row) if row else None
+
     def _row_player(self, row: sqlite3.Row) -> dict[str, Any]:
         d = dict(row)
+        d["claimed"] = bool(d.pop("owner", ""))
         d["stats"] = _jload(d.pop("stats_json", "{}"), {})
         d["proficient_skills"] = _jload(d.pop("proficient_skills_json", "[]"), [])
         d["inventory"] = _jload(d.pop("inventory_json", "[]"), [])

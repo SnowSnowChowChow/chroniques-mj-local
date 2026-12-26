@@ -56,6 +56,14 @@ Le serveur démarre deux accès simultanés :
 - **Sur le PC hôte (Table)** : `http://localhost:8000` (aucune alerte certificat, micro direct).
 - **Sur les téléphones en Wi-Fi (optionnel)** : cliquez sur **📱 Wi-Fi** et scannez le QR Code. Il contient la clé de la table : sans elle, l'accès est refusé. Acceptez une fois le certificat auto-signé local pour activer le micro sur iOS/Android. Les téléphones ne voient ni les secrets du scénario ni les commandes du MJ. L'accès Wi-Fi peut être coupé dans ⚙️.
 
+### Jouer à plusieurs, chacun sur son téléphone
+1. Ouvrez la partie sur le PC. Chaque joueur scanne le QR Code, puis touche **Tester mon micro**.
+2. Il choisit un héros libre ou en crée un. Ce héros est réservé à son téléphone, même s'il recharge la page.
+3. Il maintient **action** ou **question** pour parler. Si deux joueurs parlent en même temps, le MJ les traite l'un après l'autre.
+4. Dans **Ma Fiche**, il modifie son personnage et peut équiper, donner ou jeter un objet. Les fiches des autres sont en lecture seule.
+
+Le PC pilote tous les héros. **Libérer** rend un héros disponible si un joueur part ou change de téléphone.
+
 ### Pendant la partie
 - **🎭 Action** : votre héros agit ou parle dans l'histoire. Maintenez le bouton (ou Espace) pour parler, ou écrivez puis **Agir** (Entrée).
 - **💬 Question** : vous parlez au MJ hors jeu (argent, points de vie, règles, rappel de l'histoire). Aucun PNJ ne répond et le temps n'avance pas. Maintenez le bouton, ou écrivez puis **Question** (Maj + Entrée). En mains-libres, commencez par « MJ, … ».

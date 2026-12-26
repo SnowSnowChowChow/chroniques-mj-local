@@ -40,7 +40,17 @@
     micStarting: false,
     feedCampaignId: "",
     lastFighter: "",
+    viewedPlayerId: "",
+    events: null,
+    wsFailures: 0,
+    tableVoiceUntil: 0,
+    wakeLock: null,
   };
+
+  const STATS = ["FOR", "DEX", "CON", "INT", "SAG", "CHA"];
+  const SKILLS = ["Athlétisme", "Acrobaties", "Discrétion", "Escamotage", "Crochetage", "Arcanes", "Histoire", "Investigation",
+    "Nature", "Technologie", "Perception", "Survie", "Médecine", "Intuition", "Persuasion", "Intimidation", "Tromperie", "Représentation"];
+  const STAT_BUDGET = 79; // Même limite que le serveur (hero_sheet.py).
 
   const UNIVERSE_PRESETS = {
     fantasy: {
@@ -355,10 +365,25 @@
 
   // ===================== WEBSOCKET TEMPS RÉEL =====================
 
+  // Safari sur iPhone refuse les WebSocket derrière un certificat local : on passe alors par un flux HTTP.
+  function connectEvents(campaignId) {
+    state.events?.close();
+    const events = new EventSource(`/api/campaigns/${encodeURIComponent(campaignId)}/events`);
+    state.events = events;
+    events.onmessage = (ev) => {
+      if (state.events === events) handleWsEvent(JSON.parse(ev.data));
+    };
+  }
+
   function connectWebSocket(campaignId) {
     if (state.ws) {
-      try { state.ws.close(); } catch {}
+      const old = state.ws;
+      state.ws = null;
+      try { old.close(); } catch {}
     }
+    state.events?.close();
+    state.events = null;
+    if (state.wsFailures >= 2) return connectEvents(campaignId);
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const role = IS_PLAYER_MODE ? "mobile" : "host";
     const p = getSelectedPlayer();
@@ -376,7 +401,9 @@
         handleWsEvent(msg);
       } catch {}
     };
+    ws.onopen = () => (state.wsFailures = 0);
     ws.onclose = () => {
+      if (IS_PLAYER_MODE && state.ws === ws) state.wsFailures += 1;
       // Une connexion remplacée volontairement ne doit pas en rouvrir une autre.
       setTimeout(() => {
         if (state.ws === ws && state.campaignId === campaignId) connectWebSocket(campaignId);
@@ -385,6 +412,7 @@
   }
 
   function sendWsIdentity() {
+    if (state.events) return connectEvents(state.campaignId);
     if (!state.ws || state.ws.readyState !== 1) return;
     const p = getSelectedPlayer();
     state.ws.send(JSON.stringify({
@@ -412,7 +440,17 @@
         toast(`↩️ Tour annulé : ${evt.label}`);
         break;
       case "voice_stop":
+        state.tableVoiceUntil = 0;
         silenceGm();
+        break;
+      case "table_moved":
+        if (IS_PLAYER_MODE && (evt.restarted || evt.campaign_id !== state.campaignId)) {
+          state.feedCampaignId = null;
+          renderSuggestions([]);
+          loadCampaignsAndOpen(evt.campaign_id)
+            .then(() => toast(`📖 La table joue maintenant « ${state.snapshot.campaign.title} ».`))
+            .catch((err) => toast(err.message));
+        }
         break;
       case "message":
         if (evt.message?.role === "player") state.voiceMuted = false;
@@ -480,6 +518,7 @@
         else scrollFeedToBottom();
         break;
       case "voice_pcm_chunk":
+        noteTableVoice((evt.pcm_b64 || "").length * 0.375 / (evt.sr || 24000));
         if (!state.voiceMuted) enqueuePcmChunk(evt);
         break;
       case "voice_ready":
@@ -491,6 +530,7 @@
             if (!target.audio_url) target.audio_url = evt.audio_url;
           }
         }
+        if (!evt.already_streamed) noteTableVoice((evt.text || "").length / 14);
         if (state.voiceMuted) break;
         if (!evt.already_streamed) {
           enqueueVoice(evt);
@@ -505,6 +545,8 @@
       case "player_speaking":
         if (evt.active) {
           setGmStatus("busy", `🎙️ ${evt.player_name} est en train de parler...`);
+        } else if ($("gmStatusText").textContent.startsWith("🎙️")) {
+          setGmStatus("idle", "Prêt");
         }
         break;
       case "presence":
@@ -524,6 +566,12 @@
     }
   }
 
+  // Le téléphone ne joue pas la voix du MJ, mais son micro l'entend : il doit savoir quand elle parle.
+  function noteTableVoice(seconds) {
+    if (shouldPlayAudioHere()) return;
+    state.tableVoiceUntil = Math.max(performance.now(), state.tableVoiceUntil) + seconds * 1000;
+  }
+
   function setGmStatus(status, detail) {
     const dot = $("gmStatusDot");
     dot.className = "dot " + (status === "idle" ? "idle" : "busy");
@@ -535,13 +583,39 @@
   function getSelectedPlayer() {
     const players = state.snapshot?.players || [];
     if (!players.length) return null;
-    return players.find((p) => p.id === state.selectedPlayerId) || players[0];
+    const chosen = players.find((p) => p.id === state.selectedPlayerId);
+    // Un téléphone sans héros n'agit pas : il ne doit jamais parler à la place du premier de la liste.
+    return chosen || (IS_PLAYER_MODE ? null : players[0]);
+  }
+
+  // Vrai si l'on peut agir. Sinon, propose de choisir un héros.
+  function heroReady() {
+    if (!IS_PLAYER_MODE || getSelectedPlayer()) return true;
+    openPlayerJoinModal();
+    return false;
+  }
+
+  async function claimHero(pid) {
+    await api(`/api/campaigns/${state.campaignId}/players/${pid}/claim`, { method: "POST" });
+    selectPlayer(pid);
+  }
+
+  // Le MJ a pu rendre ce héros disponible : le serveur a le dernier mot.
+  async function checkMyHero() {
+    const campaignId = state.campaignId;
+    const { player_id } = await api(`/api/campaigns/${campaignId}/me`);
+    if (state.campaignId !== campaignId || player_id === state.selectedPlayerId) return;
+    state.selectedPlayerId = player_id;
+    renderAll();
+    if (!player_id) openPlayerJoinModal();
   }
 
   function selectPlayer(pid) {
     state.selectedPlayerId = pid;
+    state.viewedPlayerId = "";
     localStorage.setItem("chroniques_player_id", pid);
     renderPartyAndSheet();
+    renderCombatPanel();
     sendWsIdentity();
   }
 
@@ -557,6 +631,8 @@
   function renderAll() {
     if (!state.snapshot) return;
     followCombatTurn();
+    if (IS_PLAYER_MODE && state.selectedPlayerId && !getSelectedPlayer()?.claimed) checkMyHero().catch(() => {});
+    if (!$("playerJoinModal").classList.contains("hidden")) renderJoinGrid();
     updateSceneAudio();
     const camp = state.snapshot.campaign;
     const loc = state.snapshot.current_location;
@@ -595,8 +671,12 @@
     const active = getSelectedPlayer();
     if (active) state.selectedPlayerId = active.id;
 
+    // Un téléphone peut lire la fiche des compagnons, sans pouvoir la toucher.
+    const shown = (IS_PLAYER_MODE && players.find((p) => p.id === state.viewedPlayerId)) || active;
+    const mine = !IS_PLAYER_MODE || (!!shown && shown.id === active?.id);
+
     // Sélecteur dans le dock d'action
-    $("actingPlayerSelect").innerHTML = players
+    $("actingPlayerSelect").innerHTML = (IS_PLAYER_MODE ? players.filter((p) => p === active) : players)
       .map((p) => `<option value="${p.id}" ${p.id === state.selectedPlayerId ? "selected" : ""}>${escapeHtml(p.name)} (${escapeHtml(p.archetype)})</option>`)
       .join("");
 
@@ -606,7 +686,7 @@
         const pct = Math.max(0, Math.min(100, Math.round((p.hp / Math.max(1, p.hp_max)) * 100)));
         const hpClass = pct <= 30 ? "low" : pct <= 60 ? "mid" : "";
         return `
-          <div class="pj-card ${p.id === state.selectedPlayerId ? "selected" : ""}" data-pid="${p.id}">
+          <div class="pj-card ${p.id === (shown?.id || "") ? "selected" : ""}" data-pid="${p.id}">
             <div class="pj-card-top">
               <div class="pj-name-wrap">
                 <div class="avatar-dot" style="background:${escapeHtml(p.avatar_color || "#d4a853")}">${escapeHtml(p.name.slice(0, 2).toUpperCase())}</div>
@@ -617,6 +697,8 @@
               </div>
               <div class="pj-sub">CA ${p.ac}</div>
             </div>
+            ${p.claimed ? `<div class="pj-meta-row"><span class="pj-tag">📱 ${IS_PLAYER_MODE && p === active ? "Votre héros" : "Joué sur téléphone"}</span>
+              <button class="btn btn-sm btn-outline gm-only" data-release="${p.id}" title="Rendre ce héros disponible pour un autre téléphone">Libérer</button></div>` : ""}
             <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
             <div class="pj-meta-row">
               <span>❤️ ${p.hp}/${p.hp_max} PV</span>
@@ -628,14 +710,97 @@
       .join("");
 
     $("partyList").querySelectorAll(".pj-card").forEach((el) => {
-      el.onclick = () => selectPlayer(el.dataset.pid);
+      el.onclick = () => {
+        if (!IS_PLAYER_MODE) return selectPlayer(el.dataset.pid);
+        state.viewedPlayerId = el.dataset.pid;
+        renderPartyAndSheet();
+      };
+    });
+    $("partyList").querySelectorAll("[data-release]").forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        api(`/api/campaigns/${state.campaignId}/players/${btn.dataset.release}/release`, { method: "POST" })
+          .catch((err) => toast(err.message));
+      };
     });
 
     // Fiche détaillée du PJ sélectionné
-    if (!active) {
-      $("activeSheetBox").innerHTML = `<div class="empty-hint">Aucun personnage. Cliquez sur + PJ !</div>`;
+    if (!shown) {
+      $("activeSheetBox").innerHTML = IS_PLAYER_MODE
+        ? `<button class="btn btn-gold" id="sheetJoinBtn">Choisir ou créer mon héros</button>`
+        : `<div class="empty-hint">Aucun personnage. Cliquez sur + PJ !</div>`;
+      if ($("sheetJoinBtn")) $("sheetJoinBtn").onclick = openPlayerJoinModal;
       return;
     }
+    renderSheet(shown, mine, players);
+  }
+
+  // Le serveur range la modification après le tour en cours : le dire si cela se fait attendre.
+  function sayIfWaiting() {
+    const timer = setTimeout(() => toast("⏳ Ce sera fait dès la fin du tour en cours."), 1200);
+    return () => clearTimeout(timer);
+  }
+
+  async function manageItem(hero, item, action, targetId = "") {
+    const done = sayIfWaiting();
+    try {
+      await api(`/api/campaigns/${state.campaignId}/players/${hero.id}/items`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ item, action, target_id: targetId }),
+      });
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      done();
+    }
+  }
+
+  async function giveItem(hero, item, others) {
+    const dialog = $("giveDialog");
+    $("giveTitle").textContent = `Donner ${item.name}`;
+    $("giveTarget").innerHTML = others.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("");
+    dialog.returnValue = "";
+    dialog.showModal();
+    await new Promise((resolve) => dialog.addEventListener("close", resolve, { once: true }));
+    if (dialog.returnValue === "go") manageItem(hero, item.id || item.name, "give", $("giveTarget").value);
+  }
+
+  function openEditSheet(hero) {
+    $("editName").value = hero.name;
+    $("editArch").value = hero.archetype;
+    $("editRace").value = hero.race;
+    $("editColor").value = /^#[0-9a-f]{6}$/i.test(hero.avatar_color) ? hero.avatar_color : "#d4a853";
+    $("editBackstory").value = hero.backstory || "";
+    $("editSheetModal").classList.remove("hidden");
+    $("editSheetForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const done = sayIfWaiting();
+      try {
+        await api(`/api/campaigns/${state.campaignId}/players/${hero.id}/sheet`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: $("editName").value,
+            archetype: $("editArch").value,
+            race: $("editRace").value,
+            avatar_color: $("editColor").value,
+            backstory: $("editBackstory").value,
+          }),
+        });
+        $("editSheetModal").classList.add("hidden");
+        toast("Fiche enregistrée.");
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        done();
+      }
+    };
+  }
+
+  // `mine` : cette fiche peut être utilisée et modifiée depuis cet appareil.
+  function renderSheet(active, mine, players) {
+    const others = players.filter((p) => p.id !== active.id);
 
     const statsHtml = ["FOR", "DEX", "CON", "INT", "SAG", "CHA"]
       .map((k) => {
@@ -653,10 +818,17 @@
       .join("");
 
     const invHtml = (active.inventory || [])
-      .map((item) => {
+      .map((item, i) => {
         const tag = item.damage ? `⚔️ ${item.damage}` : item.heal ? `🧪 ${item.heal}` : "";
+        const manageBtns = !mine ? "" : [
+          item.kind === "weapon" ? (item.equipped
+            ? '<span class="pill ok">En main</span>'
+            : `<button class="btn btn-sm btn-outline" data-item="${i}" data-do="equip">Prendre</button>`) : "",
+          item.kind !== "armor" && others.length ? `<button class="btn btn-sm btn-outline" data-item="${i}" data-do="give">Donner</button>` : "",
+          item.kind !== "armor" ? `<button class="btn btn-sm btn-outline" data-item="${i}" data-do="drop" aria-label="Jeter ${escapeHtml(item.name)}">Jeter</button>` : "",
+        ].join("");
         const useBtn =
-          item.kind === "consumable"
+          mine && item.kind === "consumable"
             ? `<button class="btn btn-sm btn-outline" data-use-item="${escapeHtml(item.name)}">Utiliser</button>`
             : "";
         return `
@@ -665,7 +837,7 @@
               <strong>${escapeHtml(item.name)}</strong> ${item.quantity > 1 ? `×${item.quantity}` : ""}
               <div class="pj-sub">${escapeHtml(tag || item.description || "")}</div>
             </div>
-            ${useBtn}
+            <div class="item-actions">${useBtn}${manageBtns}</div>
           </div>
         `;
       })
@@ -676,18 +848,32 @@
       : "";
 
     $("activeSheetBox").innerHTML = `
-      <div class="section-mini-title">Fiche de ${escapeHtml(active.name)} (cliquez une stat = dé D20)</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <div class="section-mini-title">Fiche de ${escapeHtml(active.name)}${mine ? " (touchez une stat = dé D20)" : ""}</div>
+        ${mine ? '<button class="btn btn-sm btn-outline" id="editSheetBtn">✏️ Modifier</button>' : ""}
+      </div>
       ${condsHtml}
       <div class="stats-grid">${statsHtml}</div>
       <div class="section-mini-title">Compétences maîtrisées</div>
       <div class="muted" style="margin-bottom:10px;">${(active.proficient_skills || []).map(escapeHtml).join(", ") || "Aucune"}</div>
       <div class="section-mini-title">Inventaire & Équipement</div>
       ${invHtml || '<div class="muted">Sac vide</div>'}
-      <div style="margin-top:10px;display:flex;gap:6px;">
+      ${mine && active.backstory ? `<div class="section-mini-title" style="margin-top:12px;">Histoire</div><div class="muted backstory">${escapeHtml(active.backstory)}</div>` : ""}
+      ${mine ? `<div style="margin-top:10px;display:flex;gap:6px;">
         <button class="btn btn-sm btn-outline" id="quickD20Btn">🎲 Lancer 1d20</button>
         <button class="btn btn-sm btn-outline" id="quickD100Btn">🎲 1d100</button>
-      </div>
+      </div>` : ""}
     `;
+    if (!mine) return;
+    $("editSheetBtn").onclick = () => openEditSheet(active);
+    $("activeSheetBox").querySelectorAll("[data-do]").forEach((btn) => {
+      const item = active.inventory[Number(btn.dataset.item)];
+      btn.onclick = () => {
+        if (btn.dataset.do === "give") return giveItem(active, item, others);
+        if (btn.dataset.do === "drop" && !confirm(`Jeter ${item.name} ?`)) return;
+        manageItem(active, item.id || item.name, btn.dataset.do);
+      };
+    });
 
     $("activeSheetBox").querySelectorAll("[data-roll-stat]").forEach((tile) => {
       tile.onclick = () => {
@@ -1419,7 +1605,7 @@
 
   async function sendTextAction(text, actionType = "narrative", targetId = null, itemName = null) {
     const clean = (text || "").trim();
-    if (!clean || !state.campaignId) return;
+    if (!clean || !state.campaignId || !heroReady()) return;
     const p = getSelectedPlayer();
     $("actionInput").value = "";
     $("sendActionBtn").disabled = $("sendQuestionBtn").disabled = true;
@@ -1444,6 +1630,7 @@
   }
 
   async function doManualRoll(expr, label) {
+    if (!heroReady()) return;
     const p = getSelectedPlayer();
     try {
       await api(`/api/campaigns/${state.campaignId}/roll`, {
@@ -1535,6 +1722,42 @@
     return state.activeStream;
   }
 
+  // Écoute trois secondes et dit clairement si le micro capte quelque chose.
+  async function testMic() {
+    const out = $("testMicResult");
+    out.textContent = "Autorisez le micro si le téléphone le demande...";
+    try {
+      const stream = await ensureMicStream();
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      await ctx.resume();
+      const analyser = ctx.createAnalyser();
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const buf = new Uint8Array(analyser.fftSize);
+      let peak = 0;
+      out.textContent = "Dites quelques mots...";
+      for (let i = 0; i < 30; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        analyser.getByteTimeDomainData(buf);
+        for (const v of buf) peak = Math.max(peak, Math.abs(v - 128) / 128);
+      }
+      ctx.close();
+      out.textContent = peak > 0.05
+        ? "✅ Micro prêt, je vous entends."
+        : "⚠️ Micro autorisé, mais je n'entends rien. Rapprochez-vous ou vérifiez les réglages du téléphone.";
+    } catch (err) {
+      out.textContent = err.name === "NotAllowedError"
+        ? "❌ Micro refusé. Autorisez-le dans les réglages du site, puis rechargez la page."
+        : `❌ ${err.message}`;
+    }
+  }
+
+  // Un écran qui s'éteint coupe le micro et la liaison.
+  async function keepScreenOn() {
+    if (!IS_PLAYER_MODE || !navigator.wakeLock || document.visibilityState !== "visible") return;
+    if (state.wakeLock && !state.wakeLock.released) return;
+    state.wakeLock = await navigator.wakeLock.request("screen").catch(() => null);
+  }
+
   const MIC_BUTTONS = {
     narrative: { btn: "micBtn", label: "micLabel", idle: "Maintenir : action" },
     ooc: { btn: "offMicBtn", label: "offMicLabel", idle: "Maintenir : question" },
@@ -1542,13 +1765,17 @@
 
   // actionType : "narrative" (le héros agit) ou "ooc" (question au MJ hors jeu).
   async function startRecording(actionType = "narrative") {
-    if (state.isRecording || state.micStarting) return;
+    if (state.isRecording || state.micStarting || !heroReady()) return;
     state.micStarting = true;
+    const firstTime = !state.activeStream;
     const mic = MIC_BUTTONS[actionType];
     try {
       const stream = await ensureMicStream();
       // Bouton déjà relâché pendant la demande d'autorisation : ne rien enregistrer.
-      if (!state.handsFree && !state.micHeld) return;
+      if (!state.handsFree && !state.micHeld) {
+        if (firstTime) toast("🎙️ Micro autorisé. Maintenez le bouton pendant que vous parlez.");
+        return;
+      }
       if (!state.handsFree) silenceGm();
       const mime = pickAudioMime();
       const mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
@@ -1569,6 +1796,8 @@
       const p = getSelectedPlayer();
       if (state.ws && state.ws.readyState === 1) {
         state.ws.send(JSON.stringify({ type: "speaking", player_name: p?.name || "Joueur", active: true, cut_voice: !state.handsFree }));
+      } else if (state.events && !state.handsFree) {
+        api(`/api/campaigns/${state.campaignId}/voice/stop`, { method: "POST" }).catch(() => {});
       }
     } catch (err) {
       toast(err.message || "Accès micro refusé.");
@@ -1580,6 +1809,9 @@
   function stopRecording() {
     if (!state.isRecording) return;
     state.isRecording = false;
+    if (state.ws?.readyState === 1) {
+      state.ws.send(JSON.stringify({ type: "speaking", player_name: getSelectedPlayer()?.name || "Joueur", active: false }));
+    }
     updateSceneAudio();
     for (const mic of Object.values(MIC_BUTTONS)) {
       $(mic.btn).classList.remove("recording");
@@ -1657,7 +1889,10 @@
           state.pcmActiveSources.size > 0 ||
           (state.pcmAudioCtx && state.pcmNextTime > state.pcmAudioCtx.currentTime - 0.18);
         const browserSpeaking = "speechSynthesis" in window && window.speechSynthesis.speaking;
-        const gmSpeakingNow = state.audioPlaying || pcmStillPlaying || !!previewAudio || browserSpeaking;
+        const tableSpeaking = now < state.tableVoiceUntil + 400;
+        const gmSpeakingNow = state.audioPlaying || pcmStillPlaying || !!previewAudio || browserSpeaking || tableSpeaking;
+        // Le MJ répond à un autre joueur : envoyer ce qui a été dit, sans enregistrer sa voix à lui.
+        if (tableSpeaking && state.isRecording) stopRecording();
         if (!gmSpeakingNow) {
           if (rms > 0.038) {
             state.vadSilenceSince = 0;
@@ -1821,6 +2056,8 @@
         const tpl = info.player_templates.find((x) => x.id === btn.dataset.tpl);
         if (!tpl) return;
         $("pjTemplateId").value = tpl.id;
+        $("pjColorInput").value = tpl.avatar_color;
+        setSkills(tpl.proficient_skills);
         $("pjNameInput").value = tpl.name;
         $("pjArchInput").value = tpl.archetype;
         $("pjRaceInput").value = tpl.race;
@@ -1830,6 +2067,7 @@
         for (const k of ["FOR", "DEX", "CON", "INT", "SAG", "CHA"]) {
           $(`stat${k}`).value = tpl.stats[k];
         }
+        showBudget();
       };
     });
   }
@@ -1890,12 +2128,14 @@
     $("campaignSelect").value = campaignId;
     const roleParam = IS_PLAYER_MODE ? "?role=player" : "";
     state.snapshot = await api(`/api/campaigns/${campaignId}${roleParam}`);
+    if (IS_PLAYER_MODE) {
+      state.selectedPlayerId = (await api(`/api/campaigns/${campaignId}/me`)).player_id;
+      state.viewedPlayerId = "";
+    }
     renderAll();
     connectWebSocket(campaignId);
 
-    if (IS_PLAYER_MODE && !state.snapshot.players.some((p) => p.id === state.selectedPlayerId)) {
-      openPlayerJoinModal();
-    }
+    if (IS_PLAYER_MODE && !getSelectedPlayer()) openPlayerJoinModal();
     if (!IS_PLAYER_MODE) {
       // Rétrospective automatique du MJ au lancement d'une nouvelle histoire ou à la reprise d'une sauvegarde
       setTimeout(() => {
@@ -1904,25 +2144,56 @@
     }
   }
 
-  function openPlayerJoinModal() {
-    const players = state.snapshot?.players || [];
-    $("joinPlayerGrid").innerHTML = players
-      .map(
-        (p) => `
-      <button class="btn btn-outline" data-pick-pj="${p.id}">
-        🛡️ ${escapeHtml(p.name)} (${escapeHtml(p.archetype)})
+  function renderJoinGrid() {
+    $("joinPlayerGrid").innerHTML = (state.snapshot?.players || [])
+      .map((p) => {
+        const own = p.id === state.selectedPlayerId;
+        return `
+      <button class="btn btn-outline" data-pick-pj="${p.id}" ${p.claimed && !own ? "disabled" : ""}>
+        🛡️ ${escapeHtml(p.name)} (${escapeHtml(p.archetype)})${own ? " · vous" : p.claimed ? " · déjà pris" : ""}
       </button>
-    `
-      )
+    `;
+      })
       .join("");
     $("joinPlayerGrid").querySelectorAll("[data-pick-pj]").forEach((btn) => {
-      btn.onclick = () => {
-        selectPlayer(btn.dataset.pickPj);
-        $("playerJoinModal").classList.add("hidden");
-        toast(`Vous incarnez désormais ${getSelectedPlayer()?.name} !`);
+      btn.onclick = async () => {
+        try {
+          await claimHero(btn.dataset.pickPj);
+          $("playerJoinModal").classList.add("hidden");
+          toast(`Vous incarnez désormais ${getSelectedPlayer()?.name} !`);
+        } catch (err) {
+          toast(err.message);
+        }
       };
     });
+  }
+
+  function openPlayerJoinModal() {
+    renderJoinGrid();
     $("playerJoinModal").classList.remove("hidden");
+  }
+
+  function setSkills(names) {
+    $("pjSkills").querySelectorAll("[data-skill]").forEach((chip) => {
+      const on = (names || []).includes(chip.dataset.skill);
+      chip.classList.toggle("active", on);
+      chip.setAttribute("aria-pressed", String(on));
+    });
+  }
+
+  const pickedSkills = () => [...$("pjSkills").querySelectorAll(".active")].map((c) => c.dataset.skill);
+
+  function showBudget() {
+    const left = STAT_BUDGET - STATS.reduce((sum, k) => sum + Number($(`stat${k}`).value || 0), 0);
+    $("pjBudget").textContent = left < 0 ? `${-left} point(s) de trop : baissez une caractéristique.` : `${left} point(s) encore à répartir (17 au plus par caractéristique).`;
+    $("pjBudget").classList.toggle("over-budget", left < 0);
+  }
+
+  function openCreateModal() {
+    if (IS_PLAYER_MODE) for (const k of STATS) $(`stat${k}`).max = 17;
+    showBudget();
+    $("playerJoinModal").classList.add("hidden");
+    $("createPlayerModal").classList.remove("hidden");
   }
 
   // ===================== ÉVÉNEMENTS DOM =====================
@@ -1990,6 +2261,8 @@
 
     // Boutons Push-to-Talk (souris + tactile mobile)
     for (const [actionType, mic] of Object.entries(MIC_BUTTONS)) {
+      // Un appui long ouvrirait le menu du téléphone et couperait la phrase.
+      $(mic.btn).addEventListener("contextmenu", (e) => e.preventDefault());
       $(mic.btn).addEventListener("pointerdown", (e) => {
         e.preventDefault();
         state.micHeld = true;
@@ -2524,11 +2797,27 @@
     };
 
     // Création PJ
-    $("openCreatePlayerBtn").onclick = () => $("createPlayerModal").classList.remove("hidden");
-    $("joinCreateNewBtn").onclick = () => {
-      $("playerJoinModal").classList.add("hidden");
-      $("createPlayerModal").classList.remove("hidden");
+    $("openCreatePlayerBtn").onclick = $("joinCreateNewBtn").onclick = openCreateModal;
+    $("changeHeroBtn").onclick = openPlayerJoinModal;
+    $("testMicBtn").onclick = testMic;
+    $("pjStats").oninput = showBudget;
+    $("pjSkills").innerHTML = SKILLS
+      .map((s) => `<button type="button" class="chip" data-skill="${s}" aria-pressed="false">${s}</button>`).join("");
+    $("pjSkills").onclick = (e) => {
+      const name = e.target.dataset.skill;
+      if (!name) return;
+      const now = pickedSkills();
+      if (now.includes(name)) return setSkills(now.filter((s) => s !== name));
+      if (now.length >= 5) return toast("Cinq compétences au plus : retirez-en une d'abord.");
+      setSkills([...now, name]);
     };
+    document.addEventListener("pointerdown", keepScreenOn);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible" || !IS_PLAYER_MODE || !state.campaignId) return;
+      keepScreenOn();
+      // Téléphone ressorti de la poche : se rebrancher sans attendre.
+      if (state.events ? state.events.readyState !== 1 : state.ws?.readyState !== 1) connectWebSocket(state.campaignId);
+    });
 
     $("createPlayerForm").onsubmit = async (e) => {
       e.preventDefault();
@@ -2544,6 +2833,10 @@
             ac: Number($("pjAcInput").value),
             backstory: $("pjBackstoryInput").value,
             template_id: $("pjTemplateId").value || null,
+            avatar_color: $("pjColorInput").value,
+            proficient_skills: pickedSkills(),
+            weapon_name: $("pjWeaponInput").value,
+            weapon_stat: $("pjWeaponStat").value,
             stats: {
               FOR: Number($("statFOR").value),
               DEX: Number($("statDEX").value),
@@ -2555,6 +2848,10 @@
           }),
         });
         $("createPlayerModal").classList.add("hidden");
+        state.snapshot = res.state;
+        $("createPlayerForm").reset();
+        $("pjTemplateId").value = "";
+        setSkills([]);
         selectPlayer(res.player.id);
         toast(`🛡️ ${res.player.name} rejoint l'aventure !`);
       } catch (err) {
@@ -2636,7 +2933,7 @@
     if (!(await refreshSystemInfo()) && !state.system) return;
     if (state.system.is_gm === false) IS_PLAYER_MODE = true;
     applyMode();
-    await loadCampaignsAndOpen(INITIAL_CAMPAIGN_PARAM);
+    await loadCampaignsAndOpen((IS_PLAYER_MODE && state.system.table_campaign) || INITIAL_CAMPAIGN_PARAM);
     setInterval(refreshSystemInfo, 15000);
   }
 

@@ -17,6 +17,8 @@ from urllib.parse import parse_qs, urlsplit
 from .config import CERTS_DIR
 
 COOKIE_NAME = "chroniques_table"
+# Distingue les téléphones entre eux : chacun ne pilote que son héros.
+DEVICE_COOKIE = "chroniques_appareil"
 KEY_PATH = CERTS_DIR / "cle_table.txt"
 
 _LOOPBACK = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
@@ -30,6 +32,9 @@ _PLAYER_ROUTES = [
     ("GET", re.compile(r"/api/campaigns")),
     ("GET", re.compile(_CAMPAIGN)),
     ("POST", re.compile(_CAMPAIGN + r"/(?:action|voice-action|roll|players|move|rest|gm-hint|gm-recap|combat/move)")),
+    ("GET", re.compile(_CAMPAIGN + r"/(?:me|events)")),
+    ("POST", re.compile(_CAMPAIGN + r"/players/[^/]+/(?:claim|items)")),
+    ("PATCH", re.compile(_CAMPAIGN + r"/players/[^/]+/sheet")),
     ("POST", re.compile(_CAMPAIGN + r"/voice/stop")),
     ("POST", re.compile(_CAMPAIGN + r"/speak/[^/]+")),
     ("POST", re.compile(r"/api/voices/preview")),

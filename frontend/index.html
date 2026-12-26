@@ -124,6 +124,7 @@
         <div class="active-speaker-row">
           <label for="actingPlayerSelect">Vous jouez :</label>
           <select id="actingPlayerSelect"></select>
+          <button type="button" class="btn btn-sm btn-outline player-only" id="changeHeroBtn">Changer</button>
           <label class="toggle-chip" title="Écoute automatique quand quelqu'un parle au micro">
             <input type="checkbox" id="handsFreeToggle" />
             <span>🎙️ Mains-libres</span>
@@ -223,8 +224,10 @@
         <h3>🎲 Rejoindre la table</h3>
         <button class="btn-icon close-modal" data-close="playerJoinModal">✕</button>
       </div>
-      <p class="muted">Choisissez votre personnage pour jouer et parler au MJ depuis votre appareil :</p>
+      <p class="muted">Choisissez votre héros. Un héros déjà pris reste à son joueur.</p>
       <div class="join-player-grid" id="joinPlayerGrid"></div>
+      <button type="button" class="btn btn-outline" id="testMicBtn">🎙️ Tester mon micro</button>
+      <div class="muted" id="testMicResult" role="status" style="margin-top:6px;"></div>
       <div class="modal-footer">
         <button class="btn btn-gold" id="joinCreateNewBtn">✨ Créer un nouveau personnage</button>
       </div>
@@ -270,7 +273,8 @@
         <li>Connectez les téléphones au <strong>même Wi-Fi</strong> que ce PC.</li>
         <li>Scannez le QR code ci-dessus (ou ouvrez l'adresse HTTPS).</li>
         <li>À l'alerte certificat local (1re fois), touchez <em>Paramètres avancés → Continuer</em> : cela active le <strong>microphone</strong> sur iOS/Android.</li>
-        <li>Choisissez votre personnage et appuyez sur <strong>Maintenir pour parler</strong> !</li>
+        <li>Choisissez un héros libre ou créez le vôtre, testez le micro, puis <strong>maintenez le bouton pour parler</strong>.</li>
+        <li>Un joueur a changé de téléphone ? Touchez <strong>Libérer</strong> sur son héros, à gauche de cet écran.</li>
       </ol>
       <div class="qr-audio-note">
         <strong>Astuce son autour d'une table :</strong> par défaut, seules les enceintes du PC hôte jouent la voix du MJ (pour éviter l'écho). Vous pouvez activer/couper le son sur n'importe quel appareil via 🔊.
@@ -394,27 +398,50 @@
             <input type="text" id="pjArchInput" value="Aventurier" />
           </label>
         </div>
+        <div class="form-row-2">
+          <label>
+            Arme de départ (facultatif)
+            <input type="text" id="pjWeaponInput" maxlength="40" placeholder="Celle de l'archétype, ou : Pistolet laser..." />
+          </label>
+          <label>
+            Elle dépend de
+            <select id="pjWeaponStat">
+              <option value="FOR">Force (hache, masse, épée lourde)</option>
+              <option value="DEX">Dextérité (dague, arc, pistolet)</option>
+              <option value="INT">Intelligence (magie, gadget)</option>
+            </select>
+          </label>
+        </div>
         <div class="form-row-3">
           <label>
             Espèce / Origine
             <input type="text" id="pjRaceInput" value="Humain" />
           </label>
           <label>
+            Couleur
+            <input type="color" id="pjColorInput" value="#d4a853" />
+          </label>
+          <label class="gm-only">
             PV Max
             <input type="number" id="pjHpInput" value="24" min="10" max="60" />
           </label>
-          <label>
+          <label class="gm-only">
             CA (Armure)
             <input type="number" id="pjAcInput" value="14" min="8" max="22" />
           </label>
         </div>
-        <div class="stats-edit-grid">
+        <div class="muted player-only" id="pjBudget" role="status"></div>
+        <div class="stats-edit-grid" id="pjStats">
           <label>FOR <input type="number" id="statFOR" value="14" min="6" max="20" /></label>
           <label>DEX <input type="number" id="statDEX" value="13" min="6" max="20" /></label>
           <label>CON <input type="number" id="statCON" value="14" min="6" max="20" /></label>
           <label>INT <input type="number" id="statINT" value="12" min="6" max="20" /></label>
           <label>SAG <input type="number" id="statSAG" value="12" min="6" max="20" /></label>
           <label>CHA <input type="number" id="statCHA" value="12" min="6" max="20" /></label>
+        </div>
+        <div>
+          <div class="section-mini-title">Compétences (5 au plus)</div>
+          <div class="preset-chips" id="pjSkills"></div>
         </div>
         <label>
           Histoire personnelle (Backstory)
@@ -424,6 +451,28 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-outline close-modal" data-close="createPlayerModal">Annuler</button>
           <button type="submit" class="btn btn-gold">Créer & Rejoindre</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Modification de la fiche -->
+  <div class="modal hidden" id="editSheetModal">
+    <div class="modal-card modal-narrow">
+      <div class="modal-head">
+        <h3>✏️ Modifier la fiche</h3>
+        <button class="btn-icon close-modal" data-close="editSheetModal">✕</button>
+      </div>
+      <form id="editSheetForm" class="stack-form">
+        <label>Nom <input type="text" id="editName" required maxlength="60" /></label>
+        <label>Classe / Archétype <input type="text" id="editArch" required maxlength="60" /></label>
+        <label>Espèce / Origine <input type="text" id="editRace" required maxlength="60" /></label>
+        <label>Couleur <input type="color" id="editColor" /></label>
+        <label>Histoire personnelle <textarea id="editBackstory" rows="5" maxlength="2000"></textarea></label>
+        <p class="muted">Les PV, l'or, l'expérience et les caractéristiques évoluent avec l'histoire.</p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline close-modal" data-close="editSheetModal">Annuler</button>
+          <button type="submit" class="btn btn-gold">Enregistrer</button>
         </div>
       </form>
     </div>
@@ -574,6 +623,18 @@
         <button class="btn btn-outline" value="cancel">Annuler</button>
         <button class="btn btn-outline" value="short">1 heure · un quart des PV</button>
         <button class="btn btn-gold" value="long">Nuit de 8 h · tous les PV</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="giveDialog">
+    <form method="dialog" class="stack-form">
+      <h3 id="giveTitle">Donner</h3>
+      <label>À qui ?
+        <select id="giveTarget"></select>
+      </label>
+      <div class="modal-footer">
+        <button class="btn btn-outline" value="cancel">Annuler</button>
+        <button class="btn btn-gold" value="go">Donner</button>
       </div>
     </form>
   </dialog>

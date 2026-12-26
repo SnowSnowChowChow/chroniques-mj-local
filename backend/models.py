@@ -18,6 +18,24 @@ class CreatePlayerRequest(BaseModel):
     gold: int | None = None
     inventory: list[dict[str, Any]] | None = None
     template_id: str | None = None
+    weapon_name: str = Field(default="", max_length=40)
+    weapon_stat: Literal["FOR", "DEX", "INT"] = "FOR"
+
+
+class SheetRequest(BaseModel):
+    """Ce qu'un joueur peut changer seul : l'identité de son héros, jamais ses chiffres."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    archetype: str | None = Field(default=None, min_length=1, max_length=60)
+    race: str | None = Field(default=None, min_length=1, max_length=60)
+    backstory: str | None = Field(default=None, max_length=2000)
+    avatar_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class ItemRequest(BaseModel):
+    item: str = Field(..., min_length=1, max_length=120)
+    action: Literal["equip", "drop", "give"]
+    target_id: str = ""
 
 
 class UpdatePlayerRequest(BaseModel):
