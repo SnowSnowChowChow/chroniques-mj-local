@@ -121,7 +121,11 @@
   function applyMode() {
     document.body.classList.toggle("player-mode", IS_PLAYER_MODE);
     $("modeBadge").textContent = IS_PLAYER_MODE ? "Appareil Joueur Wi-Fi" : "Table MJ Locale (PC)";
-    if (IS_PLAYER_MODE) state.showGmSpoilers = false;
+    if (IS_PLAYER_MODE) {
+      state.showGmSpoilers = false;
+      $("sceneMoreBtn").textContent = "☰";
+      $("sceneMoreBtn").title = "Menu";
+    }
   }
 
   function showImportNotes(validation) {
@@ -1065,7 +1069,9 @@
     const tabBtn = $("tabBtnCombat");
     const mobileCombatBtn = $("mobileCombatBtn");
 
+    document.body.classList.toggle("in-combat", Boolean(combat.active));
     if (!combat.active) {
+      if (IS_PLAYER_MODE && mobileCombatBtn.classList.contains("active")) document.querySelector('[data-mtab="story"]').click();
       state.mapBig = false;
       tabBtn.classList.remove("combat-alert");
       mobileCombatBtn.classList.remove("combat-alert");
@@ -2314,9 +2320,27 @@
       $("sceneMoreBtn").setAttribute("aria-expanded", open);
       $("sceneMoreBtn").textContent = open ? "Fermer ▴" : "Options ▾";
     };
-    $("sceneMoreBtn").onclick = () => foldScene($("sceneMoreBtn").getAttribute("aria-expanded") !== "true");
+    $("sceneMoreBtn").onclick = () => {
+      if (!IS_PLAYER_MODE) return foldScene($("sceneMoreBtn").getAttribute("aria-expanded") !== "true");
+      $("phoneHandsFree").textContent = `🎙️ Mains-libres : ${state.handsFree ? "activé" : "coupé"}`;
+      $("phoneSound").textContent = `${state.localAudioEnabled ? "🔊" : "🔇"} Son du téléphone : ${state.localAudioEnabled ? "activé" : "coupé"}`;
+      // Par défaut, seules les enceintes du PC jouent les voix : ce réglage n'aurait aucun effet.
+      $("phoneSound").classList.toggle("hidden", state.system?.settings?.audio_broadcast_mode !== "all_clients");
+      $("phoneMenu").showModal();
+    };
+    $("phoneMenu").onclick = (e) => {
+      const item = e.target.closest("[data-press]");
+      if (!item && e.target !== $("phoneMenu")) return;
+      $("phoneMenu").close();
+      if (item?.dataset.press) $(item.dataset.press).click();
+    };
+    $("typeBtn").onclick = () => {
+      const open = document.querySelector(".input-dock").classList.toggle("typing");
+      $("typeBtn").setAttribute("aria-expanded", open);
+      if (open) $("actionInput").focus();
+    };
     $("sceneBanner").addEventListener("click", (e) => {
-      if (e.target.closest(".scene-banner-actions button, .scene-exits button")) foldScene(false);
+      if (!IS_PLAYER_MODE && e.target.closest(".scene-banner-actions button, .scene-exits button")) foldScene(false);
     });
     // Quand les idées d'action apparaissent, la dernière réplique reste visible.
     const feed = $("storyFeed");

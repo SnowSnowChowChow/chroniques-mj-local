@@ -142,6 +142,7 @@
               <span class="mic-icon">💬</span>
               <span class="mic-label" id="offMicLabel">Maintenir : question</span>
             </button>
+            <button type="button" class="mic-btn type-btn" id="typeBtn" title="Écrire au lieu de parler" aria-expanded="false" aria-controls="textActionForm">⌨️</button>
           </div>
 
           <form class="text-form" id="textActionForm">
@@ -213,8 +214,19 @@
     <button class="mnav-btn active" data-mtab="story">🎙️ Scène</button>
     <button class="mnav-btn" data-mtab="sheet">🛡️ Ma Fiche</button>
     <button class="mnav-btn" data-mtab="combat" id="mobileCombatBtn">⚔️ Combat</button>
-    <button class="mnav-btn" data-mtab="world">🎭 Monde</button>
+    <button class="mnav-btn" data-mtab="world" id="worldTabBtn">🎭 Monde</button>
   </nav>
+
+  <!-- Menu du téléphone joueur : tout ce qui n'est pas jouer -->
+  <dialog id="phoneMenu" aria-label="Menu">
+    <button type="button" class="btn btn-outline" data-press="gmHintBtn">💡 Demander un indice</button>
+    <button type="button" class="btn btn-outline" data-press="gmRecapBtn">📖 Résumé de l'histoire</button>
+    <button type="button" class="btn btn-outline" data-press="worldTabBtn">🎭 Personnages et quêtes</button>
+    <button type="button" class="btn btn-outline" data-press="handsFreeToggle" id="phoneHandsFree">🎙️ Mains-libres</button>
+    <button type="button" class="btn btn-outline" data-press="toggleAudioBtn" id="phoneSound">🔊 Son du téléphone</button>
+    <button type="button" class="btn btn-outline" data-press="changeHeroBtn">🛡️ Changer de héros, tester le micro</button>
+    <button type="button" class="btn btn-gold" data-press="">Fermer</button>
+  </dialog>
 
   <!-- ==================== MODALES ==================== -->
 

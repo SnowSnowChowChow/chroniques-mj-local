@@ -1337,3 +1337,31 @@ input[type="color"] { width: 100%; height: 34px; padding: 2px; border-radius: 8p
   .text-form input { flex: 1 1 0; }
   .text-form .btn { flex: 0 0 46px; justify-content: center; padding-inline: 0; }
 }
+
+/* Téléphone d'un joueur : le récit et l'action. Les réglages de la partie sont sur le PC, le reste dans ☰. */
+.type-btn { display: none; }
+#phoneMenu { color: var(--text); background: #191a20; border: 1px solid var(--border); border-radius: 14px; padding: 16px; width: min(360px, 90vw); margin: auto; }
+#phoneMenu[open] { display: grid; gap: 8px; }
+#phoneMenu .btn { min-height: 46px; justify-content: center; }
+#phoneMenu::backdrop { background: #07070ac9; }
+@media (max-width: 980px) {
+  .player-mode .topbar, .player-mode .audio-controls, .player-mode .online-box,
+  .player-mode #openCreatePlayerBtn, .player-mode #worldTabBtn, .player-mode #tabBtnCombat,
+  .player-mode:not(.in-combat) #mobileCombatBtn, .player-mode #rtab-combat.active .muted:only-child,
+  .player-mode .panel-center :is(.scene-banner-actions, .scene-exits, .scene-location-atmo) { display: none; }
+  .player-mode .panel-right:has(#rtab-combat.active) .right-tabs { display: none; }
+  .player-mode .mobile-nav { grid-auto-flow: column; grid-template-columns: none; grid-auto-columns: 1fr; height: 50px; }
+  .player-mode .scene-banner { padding: 5px 6px 5px 14px; }
+  .player-mode .scene-banner-top { flex-flow: row nowrap; align-items: center; }
+  .player-mode .scene-more { display: inline-flex; justify-content: center; min-width: 46px; min-height: 40px; font-size: 18px; border-color: transparent; background: none; }
+  .player-mode .audio-bar:has(#gmStatusDot.idle) { display: none; }
+  .player-mode .active-speaker-row:not(:has(#handsFreeToggle:checked)) { display: none; }
+  .player-mode .active-speaker-row > :not(.toggle-chip) { display: none; }
+  .player-mode .mic-pair .mic-btn { flex: 0 0 56px; min-height: 56px; padding: 0; justify-content: center; font-size: 15px; }
+  .player-mode .mic-pair #micBtn { flex: 1 1 0; }
+  .player-mode #offMicLabel { display: none; }
+  .player-mode .type-btn { display: flex; align-items: center; border-color: var(--border); background: var(--bg-card); }
+  .player-mode .input-dock:not(.typing) .text-form { display: none; }
+  /* Les messages passent en haut : en bas, ils couvraient les boutons d'action. */
+  .player-mode .toast-container { top: 64px; bottom: auto; }
+}
