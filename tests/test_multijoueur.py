@@ -2,6 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import io
+import shutil
+import unittest
+import wave
+from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
 from backend import hero_sheet, main
@@ -31,6 +36,65 @@ class PhoneTests(_Access):
         self.assertEqual(self.bob.post(self.h1 + "/claim").status_code, 200)
         claimed = {p["name"]: p["claimed"] for p in self.pc.get(self.url).json()["players"]}
         self.assertEqual(set(claimed.values()), {True})
+
+    def test_test_session_is_optional_and_controlled_from_the_table(self) -> None:
+        self.enterContext(patch.object(main, "feedback_recorder", main.feedback.Feedback()))
+        path = self.url + "/feedback"
+        self.ana.post(self.h1 + "/claim")
+        hero = {"player_id": self.hero["id"]}
+        self.assertFalse(self.ana.get(path + "/status").json()["enabled"])
+        self.assertEqual(self.ana.post(path + "/begin", data=hero).status_code, 409)
+        self.assertEqual(self.ana.post(path + "/status?enabled=true").status_code, 403)
+        self.assertEqual(self.pc.post(path + "/status?enabled=true").status_code, 200)
+        self.assertTrue(self.ana.get(path + "/status").json()["enabled"])
+        self.assertEqual(self.bob.post(path + "/begin", data=hero).status_code, 403)
+        self.assertEqual(self.ana.get(path).status_code, 403)
+        self.assertEqual(self.ana.get(path + "/audio/123").status_code, 403)
+        self.assertEqual(self.pc.get(path).json()["notes"], [])
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "Décodage des notes vocales avec FFmpeg")
+    def test_audio_note_keeps_start_turn_even_if_someone_plays(self) -> None:
+        self.enterContext(patch.object(main, "feedback_recorder", main.feedback.Feedback()))
+        path = self.url + "/feedback"
+        self.ana.post(self.h1 + "/claim")
+        self.bob.post(self.h2 + "/claim")
+        self.pc.post(path + "/status?enabled=true")
+        hero = {"player_id": self.hero["id"]}
+        other = {"player_id": self.friend["id"]}
+        action = self.db.add_message(self.cid, {"role": "player", "speaker_name": self.friend["name"], "text": "Je guette."})
+        self.db.add_message(self.cid, {"role": "narrator", "text": "La nuit tombe."})
+        first = self.ana.post(path + "/begin", data=hero).json()
+        self.assertEqual(first["turn"], 1)
+        self.assertIsNotNone(datetime.fromisoformat(first["started_at"]).utcoffset())
+        self.db.add_message(self.cid, {"role": "player", "text": "Je ferme la porte."})
+        second = self.bob.post(path + "/begin", data=other).json()
+        self.assertEqual(second["turn"], 2)
+        self.pc.post(path + "/status?enabled=false")
+        before = self.db.count_messages(self.cid)
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as stream:
+            stream.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+            stream.writeframes(b"\x00\x00" * 8000)
+        def send(client, person, token):
+            return client.post(path + "/audio", data={**person, "token": token},
+                               files={"audio": ("note.wav", buffer.getvalue(), "audio/wav")})
+        self.assertEqual(send(self.bob, other, first["id"]).status_code, 409)
+        self.assertEqual(send(self.bob, other, second["id"]).status_code, 200)
+        reply = send(self.ana, hero, first["id"])
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json()["turn"], 1)
+        self.assertEqual(send(self.ana, hero, first["id"]).status_code, 409)
+        self.assertEqual(self.db.count_messages(self.cid), before)
+        notes = self.pc.get(path).json()["notes"]
+        self.assertEqual(len(notes), 2)
+        note = next(n for n in notes if n["id"] == first["id"])
+        self.assertEqual((note["turn"], note["player"], note["action_id"]), (1, self.hero["name"], action["id"]))
+        self.assertEqual(note["started_at"], first["started_at"])
+        self.assertEqual(note["duration"], 0.5)
+        audio = path + "/audio/" + note["id"]
+        self.assertEqual(self.pc.get(audio).content[:4], b"RIFF")
+        self.assertEqual(self.bob.get(audio).status_code, 403)
+        self.assertNotIn(note["id"], self.ana.get(self.url).text)
 
     def test_device_id_never_leaves_the_server(self) -> None:
         self.ana.post(self.h1 + "/claim")

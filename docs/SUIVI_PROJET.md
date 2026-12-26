@@ -8,6 +8,12 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 26 décembre 2026 — Remarques vocales par joueur
+
+Le PC active la collecte pour la partie ouverte dans **Session de test**. Chaque héros dispose alors du bouton **Remarque**. L’enregistrement est indépendant des commandes vocales du jeu. Le serveur fixe l’heure avec fuseau, le tour de campagne, le héros, le lieu, le round éventuel, la dernière action et les identifiants de messages dès le début de la prise. Une autre action pendant l’enregistrement ne décale donc pas la remarque.
+
+Les fichiers privés restent dans `data/remarques/<session>/`. Pour retrouver le contexte exact, utiliser le JSON associé au WAV et les identifiants de campagne et de messages. [Mode d’emploi](../README.md#remarques-vocales-pendant-une-session-de-test).
+
 ### 26 décembre 2026 — Reprise et contrôle à trois héros
 
 Voir le [bilan des neuf remarques et du nouvel essai de 50 tours](AUDIT_26_DECEMBRE.md). Le passage de relais ci-dessous décrit la version antérieure aux corrections.

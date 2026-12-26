@@ -34,6 +34,8 @@ _PLAYER_ROUTES = [
     ("GET", re.compile(_CAMPAIGN)),
     ("POST", re.compile(_CAMPAIGN + r"/(?:action|voice-action|roll|players|move|rest|gm-hint|gm-recap|combat/move)")),
     ("GET", re.compile(_CAMPAIGN + r"/(?:me|events)")),
+    ("GET", re.compile(_CAMPAIGN + r"/feedback/status")),
+    ("POST", re.compile(_CAMPAIGN + r"/feedback/(?:begin|audio)")),
     ("POST", re.compile(_CAMPAIGN + r"/players/[^/]+/(?:claim|items)")),
     ("PATCH", re.compile(_CAMPAIGN + r"/players/[^/]+/sheet")),
     ("POST", re.compile(_CAMPAIGN + r"/voice/stop")),

@@ -49,6 +49,12 @@ Après la série, six tours ont été rejoués avec Qwen à partir de copies des
 - **Installation**. La machine utilise Python 3.11 avec les paquets système partagés. `pip check` signale OmegaConf illisible pour fairseq, Hydra et RVC, une incompatibilité NumPy avec RVC et une incompatibilité Pillow avec Gradio. Le lancement de Qwen fonctionne. Une installation vierge et les fonctions audio de ces dépendances restent à valider avant de modifier cet environnement.
 - **Limites**. Les contrôles HTTP, WebSocket, hors jeu, soins à zéro PV, reddition, limites de saisie et fins de scénario sont automatisés. L'essai n'inclut ni téléphones physiques, ni micro, ni synthèse vocale à trois, ni Fire Stick HD. La carte reste en 2D.
 
+## Vérification des remarques vocales après les 50 tours
+
+La suite Python passe à 196 tests réussis. Deux clients simulés ont démarré leurs remarques sur deux tours différents et les ont envoyées dans l’ordre inverse. Les heures de début, les tours et les héros sont restés associés aux bons enregistrements. Les tentatives d’utiliser le héros d’un autre joueur, d’envoyer deux fois la même note et d’écouter les notes depuis un compte joueur ont été refusées.
+
+Les sept scripts du navigateur passent le contrôle de syntaxe. Le test `node tests/feedback.cjs` simule le micro, l’annulation, la reprise après une coupure réseau et le mode mains libres. FFmpeg a converti trois échantillons synthétiques WebM, Ogg et M4A en WAV mono à 16 kHz. La qualité de capture et les permissions sur les téléphones restent à vérifier en séance.
+
 ## Suite recommandée
 
 1. Vérifier le prix, le stock et le solde avant la narration des achats. Afficher la même transaction dans le sac et le journal.

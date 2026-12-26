@@ -20,7 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import hero_sheet, tv
+from . import feedback, hero_sheet, tv
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
     AUDIO_CACHE_DIR,
@@ -159,6 +159,7 @@ class ConnectionHub:
 
 
 hub = ConnectionHub()
+feedback_recorder = feedback.Feedback()
 
 
 class EventStream:
@@ -1076,6 +1077,65 @@ async def delete_player(campaign_id: str, player_id: str) -> dict[str, Any]:
 
 
 # ===================== ACTIONS, VOIX, DÉS, COMBAT, LIEUX =====================
+
+
+@app.get("/api/campaigns/{campaign_id}/feedback/status")
+async def feedback_status(campaign_id: str):
+    _need_campaign(campaign_id)
+    return {"enabled": campaign_id in feedback_recorder.sessions}
+
+
+@app.post("/api/campaigns/{campaign_id}/feedback/status")
+async def set_feedback_status(campaign_id: str, enabled: bool):
+    _need_campaign(campaign_id)
+    feedback_recorder.toggle(campaign_id, enabled)
+    await hub.broadcast(campaign_id, {"type": "feedback_status", "campaign_id": campaign_id, "enabled": enabled})
+    return {"enabled": enabled}
+
+
+@app.post("/api/campaigns/{campaign_id}/feedback/begin")
+async def begin_feedback(request: Request, campaign_id: str, player_id: str = Form(...)):
+    hero = _need_hero(request, campaign_id, player_id)
+    if campaign_id not in feedback_recorder.sessions:
+        raise HTTPException(409, "La session de test n'est pas active.")
+    return feedback_recorder.begin(db, campaign_id, hero)
+
+
+@app.post("/api/campaigns/{campaign_id}/feedback/audio")
+async def save_feedback(request: Request, campaign_id: str, player_id: str = Form(...),
+                        token: str = Form(...), audio: UploadFile = File(...)):
+    _need_hero(request, campaign_id, player_id)
+    data = await audio.read(feedback.MAX_BYTES + 1)
+    if len(data) > feedback.MAX_BYTES:
+        raise HTTPException(413, "Enregistrement trop volumineux.")
+    ticket = feedback_recorder.claim(campaign_id, player_id, token)
+    if not ticket:
+        raise HTTPException(409, "Remarque déjà envoyée, expirée ou attribuée à un autre héros.")
+    _, note = ticket
+    try:
+        await asyncio.to_thread(feedback.save, db.path.parent / "remarques", note, data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        feedback_recorder.pending[token] = ticket
+        raise HTTPException(503, "Enregistrement impossible sur le PC. Vérifiez FFmpeg et le disque.") from exc
+    return {"turn": note["turn"], "started_at": note["started_at"]}
+
+
+@app.get("/api/campaigns/{campaign_id}/feedback")
+def list_feedback(campaign_id: str):
+    _need_campaign(campaign_id)
+    items = [note for note, _ in feedback.notes(db.path.parent / "remarques", campaign_id)]
+    return {"notes": sorted(items, key=lambda n: n["started_at"], reverse=True)}
+
+
+@app.get("/api/campaigns/{campaign_id}/feedback/audio/{note_id}")
+def hear_feedback(campaign_id: str, note_id: str):
+    _need_campaign(campaign_id)
+    for note, path in feedback.notes(db.path.parent / "remarques", campaign_id):
+        if note["id"] == note_id and path.is_file():
+            return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "no-store"})
+    raise HTTPException(404, "Remarque introuvable.")
 
 
 async def _announce_queue(campaign_id: str, player_name: str) -> None:

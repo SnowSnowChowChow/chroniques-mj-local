@@ -38,6 +38,7 @@
     voiceMuted: false,
     micHeld: false,
     micStarting: false,
+    feedbackBusy: false,
     feedCampaignId: "",
     lastFighter: "",
     viewedPlayerId: "",
@@ -374,6 +375,7 @@
     state.events?.close();
     const events = new EventSource(`/api/campaigns/${encodeURIComponent(campaignId)}/events`);
     state.events = events;
+    events.onopen = () => feedback.sync(campaignId);
     events.onmessage = (ev) => {
       if (state.events === events) handleWsEvent(JSON.parse(ev.data));
     };
@@ -405,7 +407,10 @@
         handleWsEvent(msg);
       } catch {}
     };
-    ws.onopen = () => (state.wsFailures = 0);
+    ws.onopen = () => {
+      state.wsFailures = 0;
+      feedback.sync(campaignId);
+    };
     ws.onclose = () => {
       if (IS_PLAYER_MODE && state.ws === ws) state.wsFailures += 1;
       // Une connexion remplacée volontairement ne doit pas en rouvrir une autre.
@@ -429,6 +434,9 @@
 
   function handleWsEvent(evt) {
     switch (evt.type) {
+      case "feedback_status":
+        if (evt.campaign_id === state.campaignId) feedback.display(evt.enabled);
+        break;
       case "state_update":
         if (evt.state) {
           state.snapshot = evt.state;
@@ -1773,7 +1781,7 @@
 
   // actionType : "narrative" (le héros agit) ou "ooc" (question au MJ hors jeu).
   async function startRecording(actionType = "narrative") {
-    if (state.isRecording || state.micStarting || !heroReady()) return;
+    if (state.feedbackBusy || state.isRecording || state.micStarting || !heroReady()) return;
     state.micStarting = true;
     const firstTime = !state.activeStream;
     const mic = MIC_BUTTONS[actionType];
@@ -1901,7 +1909,7 @@
         const gmSpeakingNow = state.audioPlaying || pcmStillPlaying || !!previewAudio || browserSpeaking || tableSpeaking;
         // Le MJ répond à un autre joueur : envoyer ce qui a été dit, sans enregistrer sa voix à lui.
         if (tableSpeaking && state.isRecording) stopRecording();
-        if (!gmSpeakingNow) {
+        if (!state.feedbackBusy && !gmSpeakingNow) {
           if (rms > 0.038) {
             state.vadSilenceSince = 0;
             if (!state.isRecording) startRecording();
@@ -2131,6 +2139,7 @@
   }
 
   async function openCampaign(campaignId) {
+    if (state.campaignId !== campaignId) feedback.display(false);
     if (state.campaignId !== campaignId || !state.snapshot?.messages?.length) renderSuggestions([]);
     state.campaignId = campaignId;
     $("campaignSelect").value = campaignId;
@@ -2141,6 +2150,7 @@
       state.viewedPlayerId = "";
     }
     renderAll();
+    feedback.sync(campaignId);
     connectWebSocket(campaignId);
 
     if (IS_PLAYER_MODE && !getSelectedPlayer()) openPlayerJoinModal();
@@ -2286,7 +2296,7 @@
 
     // Raccourci clavier Espace pour Push-to-Talk sur PC
     window.addEventListener("keydown", (e) => {
-      if (e.code === "Space" && !e.repeat && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+      if (e.code === "Space" && !e.repeat && !["INPUT", "TEXTAREA", "SELECT", "BUTTON", "AUDIO"].includes(document.activeElement.tagName)) {
         e.preventDefault();
         state.micHeld = true;
         startRecording();
@@ -2985,5 +2995,6 @@
     setInterval(refreshSystemInfo, 15000);
   }
 
+  const feedback = bindFeedback({state, api, toast, ensureMicStream, pickAudioMime, getSelectedPlayer, heroReady});
   init();
 })();

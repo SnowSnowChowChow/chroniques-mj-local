@@ -8,6 +8,15 @@ Un Maître du Jeu vocal **100 % local** inspiré de **Voyage.io**, optimisé pou
 
 Les campagnes, PDF, voix et modèles restent locaux dans le dossier `data/`. Un clone GitHub seul ne restaure pas ces fichiers.
 
+## Remarques vocales pendant une session de test
+
+1. Sur le PC, ouvrez la partie et choisissez **Session de test** puis **Démarrer la session**.
+2. Chaque joueur sélectionne son héros et appuie sur **🎙 Remarque** au-dessus des micros de jeu. Sur téléphone, ouvrez la page en HTTPS et autorisez le micro. Attendez l’affichage du compteur avant de parler.
+3. Appuyez sur **Envoyer** ou **Annuler**. Après deux minutes, l’envoi est automatique. La remarque ne joue aucun tour et ne part pas au MJ IA.
+4. Sur le PC, ouvrez **Test en cours · Remarques** puis **Actualiser** pour écouter les notes. **Terminer la session** masque le bouton. Un redémarrage du serveur désactive aussi la collecte.
+
+Le PC fixe l’heure et le tour au début de la prise. Le tour compte les actions de tous les joueurs depuis le début de la campagne, avec 0 avant la première. Les fichiers WAV et JSON restent dans `data/remarques/`, classés par session et exclus des sauvegardes de campagne. Seul le PC peut les réécouter dans l’application.
+
 ---
 
 ## Architecture optimisée pour 12 Go VRAM + 32 Go RAM

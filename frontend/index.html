@@ -126,12 +126,18 @@
           <label for="actingPlayerSelect">Vous jouez :</label>
           <select id="actingPlayerSelect"></select>
           <button type="button" class="btn btn-sm btn-outline player-only" id="changeHeroBtn">Changer</button>
+          <button type="button" class="btn btn-sm btn-outline gm-only" id="testSessionBtn">Session de test</button>
           <label class="toggle-chip" title="Écoute automatique quand quelqu'un parle au micro">
             <input type="checkbox" id="handsFreeToggle" />
             <span>🎙️ Mains-libres</span>
           </label>
         </div>
 
+        <div class="feedback-row hidden" id="feedbackBar">
+          <button type="button" id="feedbackBtn" aria-pressed="false">🎙 Remarque</button>
+          <span id="feedbackStatus" role="status">Pour le test · hors jeu</span>
+          <button type="button" id="discardNote" class="btn btn-sm btn-outline hidden">Annuler</button>
+        </div>
         <div class="controls-row">
           <div class="mic-pair">
             <button class="mic-btn" id="micBtn" title="Votre héros agit ou parle dans l'histoire. Maintenez pour parler (ou touche Espace).">
@@ -246,6 +252,20 @@
       </div>
     </div>
   </div>
+
+  <dialog id="testSession" class="modal-card" aria-labelledby="testSessionTitle">
+    <div class="modal-head">
+      <h3 id="testSessionTitle">Remarques de test</h3>
+      <button type="button" class="btn-icon" id="closeTest" aria-label="Fermer">✕</button>
+    </div>
+    <p>Activez le bouton « Remarque » pour tous les joueurs de cette partie. Le premier appui démarre le micro, le second envoie la note au PC. Durée maximale de deux minutes.</p>
+    <p class="muted">Les remarques restent dans <code>data/remarques/</code> sur le PC. Elles ne déclenchent aucune action. La session se termine à l’arrêt du serveur.</p>
+    <div class="feedback-toolbar">
+      <button type="button" id="toggleTest" class="btn btn-gold">Démarrer la session</button>
+      <button type="button" id="reloadNotes" class="btn btn-outline">Actualiser</button>
+    </div>
+    <div id="testNotes"></div>
+  </dialog>
 
   <!-- Modal Sauvegardes & Points de sauvegarde -->
   <div class="modal hidden" id="backupsModal">
@@ -656,6 +676,7 @@
 
   <script src="/static/scene_audio.js"></script>
   <script src="/static/battle_map.js"></script>
+  <script src="/static/feedback.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/tv_host.js"></script>
 </body>
