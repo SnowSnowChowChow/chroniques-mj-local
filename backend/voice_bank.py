@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -379,7 +381,7 @@ _ACCENT_KEYWORDS: dict[str, tuple[str, ...]] = {
     "espagnol": ("espagnol", "espagnole", "latino", "latina", "mexicain", "hispanique", "carlos", "mateo", "carmen", "sofia"),
     "allemand": ("allemand", "allemande", "berlin", "vienne", "nuln", "altdorf", "impérial", "hans", "klaus", "greta"),
     "slave": ("russe", "slave", "kislev", "moscou", "pétersbourg", "ukrainien", "polonais", "vlad", "boris", "svetlana", "katia", "ivan"),
-    "nordique": ("nordique", "viking", "norvégien", "suédois", "froid", "bjorn", "freya", "astrid", "ragnar"),
+    "nordique": ("nordique", "viking", "norvégien", "suédois", "bjorn", "freya", "astrid", "ragnar"),
     "francais_aristocrate": ("distingué", "distingue", "distinguée", "noble", "aristocrate", "duchesse", "comte", "comtesse", "marquis", "prince", "princesse", "altier", "raffiné", "raffine", "académicien", "haut-elfe"),
     "francais_rural": ("paysan", "fermier", "village", "rural", "bourru", "brut", "rustre", "bûcheron", "meunier", "breton", "pêcheur"),
     "francais_parisien": ("parisien", "parisienne", "rue", "gouailleur", "bas-fonds", "voleur", "punk", "ratier"),
@@ -387,10 +389,61 @@ _ACCENT_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
+_WOMAN_WORDS = (
+    "femme", "féminine", "féminin", "female", "reine", "dame", "lady", "fille", "mère", "sœur", "soeur", "prêtresse", "pretresse",
+    "sorcière", "sorciere", "voleuse", "espionne", "herboriste", "marchande", "duchesse", "comtesse", "baronne", "princesse",
+    "abbesse", "naine", "gobeline", "géante", "halfeline", "tieffeline", "guerrière", "guerriere", "paladine", "servante",
+    "serveuse", "fermière", "paysanne", "tenancière", "gladiatrice", "sirène", "ondine", "chasseresse", "journaliste",
+    "fixeuse", "hackeuse", "chanteuse", "cantatrice", "gouvernante", "héritière", "heritiere", "grand-mère", "adolescente",
+    "cheffe", "patronne", "enquêtrice", "enquetrice", "forgeronne", "haute-elfe",
+    "lyra", "lyana", "vespera", "morwen", "naomi", "natasha", "sossa", "néréa", "sélène", "elara",
+)
+_MAN_WORDS = (
+    "homme", "masculine", "masculin", "male", "roi", "seigneur", "comte", "duc", "baron", "prince", "père", "fils", "frère",
+    "nain", "forgeron", "garde", "gardien", "aubergiste", "tenancier", "bourgmestre", "maire", "vieux", "vieillard", "guerrier",
+    "capitaine", "gobelin", "orque", "orc", "bandit", "brigand", "prêtre", "pretre", "moine", "chevalier", "barbare",
+    "détective", "detective", "inspecteur", "shérif", "sherif", "commissaire", "professeur", "parrain", "yakuza", "voleur",
+    "marchand", "sorcier", "paysan", "fermier", "skaven", "troll", "ogre", "géant", "bram", "torin", "thorin", "vex", "malcor",
+    "inquisiteur", "hollas", "vance", "kale", "snargle", "uriah", "faroch", "vrik", "silas",
+)
+_FILLER_WORDS = {"dans", "avec", "pour", "sans", "sous", "mais", "plus", "très", "tout", "tous", "comme", "voix", "leur", "leurs",
+                 "elle", "être", "cette", "français", "française"}
+
+
+@lru_cache(maxsize=4096)
+def _word_re(word: str) -> re.Pattern[str]:
+    """Le mot entier, au pluriel ou au féminin. Un mot long accepte ses dérivés (« village », « villageois »)."""
+    word = word.strip()
+    return re.compile(rf"(?<!\w){re.escape(word)}" + (r"\w*" if len(word) >= 7 else r"(?:e?s|e)?(?!\w)"))
+
+
+def _has(word: str, low: str) -> bool:
+    """« roi » n'est pas dans « froid », ni « lin » dans « gobelin »."""
+    return bool(word.strip()) and bool(_word_re(word).search(low))
+
+
+def _first_word(words: tuple[str, ...], low: str) -> int:
+    found = re.search(rf"(?<!\w)(?:{'|'.join(map(re.escape, words))})s?(?!\w)", low)
+    return found.start() if found else len(low) + 1
+
+
+def wanted_gender(hint: str) -> str:
+    """« F », « M » ou vide. Un genre écrit en toutes lettres décide, sinon le premier indice : nom et rôle passent avant le reste."""
+    low = (hint or "").lower()
+    woman = bool(re.search(r"(?<!\w)(?:femmes?|f[ée]minine?|female)(?!\w)", low))
+    man = bool(re.search(r"(?<!\w)(?:hommes?|masculine?|male)(?!\w)", low))
+    if woman != man:
+        return "F" if woman else "M"
+    f_at, m_at = _first_word(_WOMAN_WORDS, low), _first_word(_MAN_WORDS, low)
+    if min(f_at, m_at) > len(low):
+        return ""
+    return "F" if f_at <= m_at else "M"
+
+
 def detect_universe_slug(genre_or_hint: str) -> str:
     low = (genre_or_hint or "").lower()
     for slug, kws in _UNIVERSE_KEYWORDS.items():
-        if any(k in low for k in kws):
+        if any(_has(k, low) for k in kws):
             return slug
     return ""
 
@@ -582,46 +635,19 @@ class VoiceBankManager:
         low = (hint or "").lower()
         uni = (universe or "").lower().strip() or detect_universe_slug(low)
 
-        # Détecter genre souhaité
-        want_f = any(
-            w in low
-            for w in (
-                "femme", "reine", "dame", "lady", "fille", "prêtresse", "pretresse", "sorcière", "sorciere",
-                "voleuse", "espionne", "herboriste", "marchande", "duchesse", "comtesse", "abbesse",
-                "naine", "halfeline", "tieffeline", "guerrière", "guerriere", "paladine", "servante",
-                "chasseresse", "journaliste", "fixeuse", "hackeuse", "chanteuse", "cantatrice",
-                "gouvernante", "héritière", "heritiere", "grand-mère", "adolescente", "cheffe", "patronne",
-                "enquêtrice", "enquetrice", "distinguée", "distinguee", "raffinée", "glaciale", "haute-elfe",
-                "lyra", "lyana", "vespera", "morwen", "naomi", "natasha", "sossa", "néréa", "sélène", "elara",
-            )
-        )
-        want_m = any(
-            w in low
-            for w in (
-                "homme", "roi", "seigneur", "comte", "duc", "nain ", "forgeron", "garde", "aubergiste",
-                "vieux", "vieillard", "guerrier", "capitaine", "gobelin", "orque", "orc", "bandit",
-                "brigand", "prêtre", "pretre", "moine", "chevalier", "barbare", "détective", "detective",
-                "inspecteur", "shérif", "sherif", "commissaire", "professeur", "parrain", "yakuza",
-                "skaven", "troll", "ogre", "bram", "torin", "thorin", "vex", "malcor", "inquisiteur",
-                "hollas", "vance", "kale", "snargle", "uriah", "faroch", "vrik", "silas",
-            )
-        )
-
-        words = low.replace("-", " ").replace("'", " ").split()
-        if ("femme" in words) != ("homme" in words):
-            want_f, want_m = "femme" in words, "homme" in words
+        gender = wanted_gender(low)
 
         # Détecter espèce, accent et tranche d'âge
-        want_species = {sp for sp, kws in _SPECIES_KEYWORDS.items() if any(k in low for k in kws)}
-        want_accents = {ac for ac, kws in _ACCENT_KEYWORDS.items() if any(k in low for k in kws)}
+        want_species = {sp for sp, kws in _SPECIES_KEYWORDS.items() if any(_has(k, low) for k in kws)}
+        want_accents = {ac for ac, kws in _ACCENT_KEYWORDS.items() if any(_has(k, low) for k in kws)}
         want_age = ""
-        if any(w in low for w in ("enfant", "gamin", "ado", "jeune", "apprenti", "écuyer", "servante")):
+        if any(_has(w, low) for w in ("enfant", "gamin", "ado", "jeune", "apprenti", "écuyer", "servante")):
             want_age = "jeune"
-        elif any(w in low for w in ("vieux", "vieille", "âgé", "age", "ancien", "vieillard", "grand-mère", "doyen")):
+        elif any(_has(w, low) for w in ("vieux", "vieille", "âgé", "ancien", "vieillard", "grand-mère", "doyen")):
             want_age = "age"
 
-        want_narrator = any(w in low for w in ("narrateur", "narratrice", "maître du jeu", "maitre du jeu", "mj"))
-        raw_tokens = {tok for tok in low.replace("-", " ").replace("'", " ").split() if len(tok) >= 4}
+        want_narrator = any(_has(w, low) for w in ("narrateur", "narratrice", "maître du jeu", "maitre du jeu", "mj"))
+        raw_tokens = set(re.findall(r"\w{4,}", low)) - _FILLER_WORDS
 
         best_id = ""
         best_score = -9999.0
@@ -652,8 +678,8 @@ class VoiceBankManager:
                     score += 28.0
                 elif ent_sp != "humain":
                     score -= 14.0
-            elif ent_sp in ("gobelin", "orque", "skaven", "monstre", "androide", "mort_vivant"):
-                # Ne pas donner une voix de monstre/skaven/IA à un PNJ humain normal !
+            elif ent_sp != "humain":
+                # Ne pas donner une voix de monstre, d'elfe ou d'IA à un PNJ humain normal !
                 score -= 18.0
 
             # 3. Accent / origine culturelle (japonais, chinois, américain, africain, maghrébin, britannique, slave...)
@@ -671,12 +697,12 @@ class VoiceBankManager:
                     score += 2.0
                 elif ent_acc in ("francais_neutre", "francais_rural", "francais_aristocrate", "francais_parisien"):
                     score += 3.0
+                elif not ent_acc.startswith("francais"):
+                    score -= 8.0  # pas d'accent étranger sans raison
 
             # 4. Genre
-            if want_f and not want_m:
-                score += 18.0 if entry.get("gender") == "F" else -25.0
-            elif want_m and not want_f:
-                score += 18.0 if entry.get("gender") == "M" else -25.0
+            if gender:
+                score += 18.0 if entry.get("gender") == gender else -60.0
 
             # 5. Âge
             if want_age and entry.get("age_group") == want_age:
@@ -684,10 +710,10 @@ class VoiceBankManager:
 
             # 6. Tags & Archétype physique / timbre
             for tag in entry.get("tags") or []:
-                if tag and tag in low:
+                if _has(tag or "", low):
                     score += 11.0
             phys_blob = f"{entry.get('physical_archetype', '')} {entry.get('timbre', '')} {entry.get('label', '')}".lower()
-            overlap = sum(1 for tok in raw_tokens if tok in phys_blob)
+            overlap = len(raw_tokens & set(re.findall(r"\w{4,}", phys_blob)))
             score += min(18.0, overlap * 3.5)
 
             if score > best_score:
