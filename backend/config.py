@@ -150,6 +150,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "lan_enabled": os.environ.get("MJ_LAN", "1") != "0",
     "https_port": int(os.environ.get("MJ_HTTPS_PORT", "8443")),
     "http_port": int(os.environ.get("MJ_HTTP_PORT", "8000")),
+    # Écran télé (Fire Stick) : port HTTP du réseau local qui ne sert que cette page.
+    "tv_port": int(os.environ.get("MJ_TV_PORT", "8001")),
 }
 
 

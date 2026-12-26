@@ -1,0 +1,95 @@
+/* Écran télé : lu à trois mètres, sur un Fire Stick. Tailles relatives à l'écran, marges de sécurité,
+   et seulement des animations d'opacité ou de déplacement (les moins coûteuses). */
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; background: #07080d; color: #f3ecdd; cursor: none; }
+body { font-family: "Segoe UI", Roboto, "Amazon Ember", sans-serif; font-size: 1.5vw; }
+h1, h2, .face strong { font-family: Cinzel, Georgia, "Noto Serif", serif; font-weight: 700; }
+.hidden { display: none !important; }
+
+#awake { position: fixed; inset: 0; width: 100%; height: 100%; }
+.backdrop { position: fixed; inset: 0; overflow: hidden; }
+.backdrop img {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0;
+  transition: opacity 1.8s ease; animation: drift 70s ease-in-out infinite alternate; will-change: transform, opacity;
+}
+.backdrop img.on { opacity: 1; }
+@keyframes drift { from { transform: scale(1.02); } to { transform: scale(1.1) translate(-1.4%, -1%); } }
+#weather { position: fixed; inset: 0; width: 100%; height: 100%; }
+.mist {
+  position: fixed; left: -50%; bottom: 0; width: 200%; height: 55%; animation: mist 60s linear infinite alternate;
+  background: radial-gradient(ellipse 30% 45% at 25% 80%, #cfd8e444, transparent), radial-gradient(ellipse 35% 40% at 60% 90%, #cfd8e43d, transparent),
+    radial-gradient(ellipse 26% 38% at 85% 75%, #cfd8e433, transparent);
+}
+@keyframes mist { to { transform: translateX(22%); } }
+
+.place { position: fixed; top: 4.5vh; left: 4vw; max-width: 56vw; text-shadow: 0 0.2vw 0.9vw #000, 0 0 0.3vw #000; }
+.place h1 { font-size: 2.7vw; line-height: 1.15; color: #f8dca0; }
+.place p { margin-top: 0.6vh; font-size: 1.5vw; }
+
+.face { position: fixed; left: 5vw; bottom: 0; height: 80vh; animation: enter 0.45s ease-out; }
+.face img {
+  display: block; height: 100%; width: 36vw; object-fit: cover; object-position: top;
+  -webkit-mask-image: radial-gradient(ellipse 60% 74% at 50% 46%, #000 58%, transparent 100%);
+  mask-image: radial-gradient(ellipse 60% 74% at 50% 46%, #000 58%, transparent 100%);
+}
+.face figcaption { position: absolute; left: 37.5vw; bottom: 32vh; width: 50vw; text-shadow: 0 0.2vw 0.9vw #000, 0 0 0.4vw #000; }
+.face strong { display: block; font-size: 3.5vw; line-height: 1.1; color: #f8dca0; }
+.face span { font-size: 1.8vw; }
+@keyframes enter { from { opacity: 0; transform: translateX(-3vw); } }
+
+.words {
+  position: fixed; left: 10vw; right: 10vw; bottom: 6vh; padding: 2.2vh 2.4vw; border-radius: 1vw;
+  background: #090b12d9; font-size: 2.15vw; line-height: 1.42; text-align: center;
+}
+.speaking .words { left: 41vw; right: 5vw; text-align: left; border-left: 0.35vw solid var(--voice, #d9aa52); }
+
+.battle { position: fixed; inset: 13vh 4vw 4vh; display: grid; grid-template-columns: 1fr 24vw; gap: 2vw; }
+.battle-map { display: flex; align-items: center; justify-content: center; min-height: 0; }
+.battle-map > svg { max-width: 100%; max-height: 100%; width: 100%; height: 100%; }
+.bm-name { font-size: 24px; font-weight: 700; fill: #fff; stroke: #05060a; stroke-width: 6px; paint-order: stroke; }
+.battle aside { background: #090b12d9; border-radius: 1vw; padding: 2vh 1.4vw; overflow: hidden; }
+.battle h2 { font-size: 2vw; color: #f8dca0; margin-bottom: 1.4vh; }
+.battle ol { list-style: none; padding: 0; }
+.battle li { padding: 0.9vh 0.8vw; margin-bottom: 0.7vh; border-radius: 0.6vw; border: 0.16vw solid transparent; font-size: 1.45vw; }
+.battle li.now { border-color: #f5cf80; background: #f5cf8022; }
+.battle li.out { opacity: 0.42; text-decoration: line-through; }
+.battle li div { display: flex; justify-content: space-between; gap: 1vw; }
+.battle li div span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar { height: 0.7vh; margin-top: 0.6vh; border-radius: 1vw; background: #ffffff22; overflow: hidden; }
+.bar i { display: block; height: 100%; background: #62d39b; }
+.bar.mid i { background: #f0c25b; }
+.bar.low i { background: #f0746d; }
+
+/* Le lieu et l'heure tiennent sur une ligne au-dessus de la carte. */
+.fighting .place { top: 3.5vh; max-width: 66vw; display: flex; align-items: baseline; gap: 2vw; white-space: nowrap; }
+.fighting .place h1 { overflow: hidden; text-overflow: ellipsis; }
+
+/* Pendant un combat, la carte garde la place : le visage et ses paroles passent en bas à droite. */
+.fighting .face { left: auto; right: 4vw; bottom: 25vh; height: 31vh; }
+.fighting .face img { width: 24vw; }
+.fighting .face figcaption { left: 0; right: 0; bottom: 0.5vh; width: auto; text-align: center; }
+.fighting .face strong { font-size: 1.9vw; }
+.fighting .face span { display: none; }
+.fighting .words { left: auto; right: 4vw; bottom: 4vh; width: 24vw; font-size: 1.35vw; padding: 1.6vh 1.2vw; text-align: left; line-height: 1.35; }
+
+.dice { position: fixed; top: 4.5vh; right: 4vw; display: flex; flex-direction: column; gap: 1vh; align-items: flex-end; }
+.dice div { display: flex; align-items: center; gap: 1vw; padding: 0.8vh 1.2vw; border-radius: 0.8vw; background: #090b12e6; border: 0.16vw solid #98a2b8; animation: enter 0.3s; font-size: 1.4vw; max-width: 34vw; }
+.dice b { font-size: 2.6vw; line-height: 1; }
+.dice .good { border-color: #46b985; } .dice .good b { color: #7be0ae; }
+.dice .bad { border-color: #e05a54; } .dice .bad b { color: #ff938d; }
+
+.cover {
+  position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4vh;
+  text-align: center; background: radial-gradient(circle at 50% 40%, #262035, #07080d 72%); padding: 5vw;
+}
+.sigil { font-size: 5vw; color: #d9aa52; }
+.cover h1 { font-size: 5vw; letter-spacing: 0.5vw; color: #f5cf80; }
+.cover p { font-size: 2.1vw; max-width: 64vw; line-height: 1.45; }
+.cover .small { font-size: 1.6vw; color: #b9c1d2; }
+.code { font-size: 10vw; font-weight: 700; letter-spacing: 1.6vw; padding: 1vh 1vw 1vh 2.6vw; border: 0.3vw solid #d9aa52; border-radius: 1.4vw; color: #fff; }
+
+.start {
+  position: fixed; right: 4vw; top: 3.5vh; padding: 1.6vh 2vw; border-radius: 1vw; font: inherit; font-size: 1.7vw;
+  color: #1a1206; background: #f5cf80; border: 0.4vw solid #fff; white-space: nowrap;
+}
+.lost { position: fixed; bottom: 3vh; left: 50%; transform: translateX(-50%); padding: 1.2vh 1.8vw; border-radius: 0.8vw; background: #7a2621; font-size: 1.5vw; }

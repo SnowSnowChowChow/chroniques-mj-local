@@ -877,6 +877,7 @@ MÉCANIQUE : {facts_block}"""
                             "speaker_id": sp_id,
                             "speaker_name": sp_name,
                             "voice_speaker": q_speaker,
+                            "text": sentence_txt,
                             **pkt,
                         }
                     )
@@ -2092,6 +2093,7 @@ FAITS ÉTABLIS (FLAGS) : {', '.join(flags[-12:]) or 'Aucun'}
                     "speaker_id": "narrator",
                     "speaker_name": "Maître du Jeu",
                     "voice_speaker": q_speaker,
+                    "text": text,
                     **pkt,
                 }
             )

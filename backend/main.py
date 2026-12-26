@@ -18,6 +18,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from . import tv
 from .access import COOKIE_NAME, AccessMiddleware, table_key, valid_key
 from .config import (
     AUDIO_CACHE_DIR,
@@ -99,6 +100,8 @@ class ConnectionHub:
     async def connect(self, campaign_id: str, ws: WebSocket, meta: dict[str, Any]) -> None:
         await ws.accept()
         self._rooms[campaign_id][ws] = meta
+        if meta.get("role") == "host":
+            tv.screens.follow(campaign_id)
         await self.broadcast_presence(campaign_id)
 
     async def disconnect(self, campaign_id: str, ws: WebSocket) -> None:
@@ -118,6 +121,7 @@ class ConnectionHub:
         await self.broadcast(campaign_id, {"type": "presence", "clients": self.presence_list(campaign_id)})
 
     async def broadcast(self, campaign_id: str, payload: dict[str, Any]) -> None:
+        tv.screens.publish(campaign_id, payload)
         room = self._rooms.get(campaign_id)
         if not room:
             return
@@ -165,6 +169,11 @@ async def dialogue_error(_request, exc):
 
 
 app.add_middleware(AccessMiddleware)
+
+app.include_router(tv.router)
+tv.screens.snapshot = lambda cid: engine.get_snapshot(cid)
+tv.screens.latest = lambda: next((c["id"] for c in db.list_campaigns()), "")
+tv.screens.find_npc = lambda npc_id: db.get_npc(npc_id)
 
 
 def _is_gm(request: Request) -> bool:
@@ -1106,6 +1115,7 @@ async def speak_message(campaign_id: str, message_id: str) -> dict[str, Any]:
                 "speaker_id": msg["speaker_id"],
                 "speaker_name": msg["speaker_name"],
                 "voice_speaker": q_speaker,
+                "text": msg["text"],
                 **pkt,
             },
         )

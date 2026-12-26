@@ -56,6 +56,23 @@ Le serveur démarre deux accès simultanés :
 - **Sur le PC hôte (Table)** : `http://localhost:8000` (aucune alerte certificat, micro direct).
 - **Sur les téléphones en Wi-Fi (optionnel)** : cliquez sur **📱 Wi-Fi** et scannez le QR Code. Il contient la clé de la table : sans elle, l'accès est refusé. Acceptez une fois le certificat auto-signé local pour activer le micro sur iOS/Android. Les téléphones ne voient ni les secrets du scénario ni les commandes du MJ. L'accès Wi-Fi peut être coupé dans ⚙️.
 
+### Écran télé (Fire Stick)
+La télé montre le décor du lieu, le personnage qui parle avec ses paroles, les jets de dés, la carte pendant les combats, et joue la musique d'ambiance. Les voix restent sur le PC.
+
+1. Sur le PC, cliquez sur **📺 Télé** : la fenêtre donne l'adresse à taper, du type `192.168.1.16:8001`.
+2. Sur le Fire Stick, ouvrez le navigateur (**Internet**, aussi appelé Silk) et tapez cette adresse. Si une recherche s'ouvre à la place, ajoutez `http://` devant.
+3. La télé affiche un code à quatre chiffres. Autorisez-le sur le PC. Elle sera reconnue les fois suivantes.
+4. Appuyez sur **OK** de la télécommande pour lancer la musique et le plein écran (à chaque ouverture de la page : le navigateur l'exige).
+
+Si la télé se met en veille : Paramètres du Fire Stick, **Affichage et sons**, **Écran de veille**, puis **Jamais**.
+
+**Vos propres images et musiques** remplacent les dessins et morceaux fournis. Déposez-les dans `data/tele/` :
+- `portraits/Bram l'Aubergiste.png` : le nom du fichier est celui du PNJ.
+- `decors/La Forge des Pierres-Rouges.jpg` : le nom du fichier est celui du lieu (16:9 conseillé).
+- `musiques/combat 1.mp3`, `musiques/combat 2.mp3` : le premier mot est l'ambiance (`taverne`, `nature`, `mystere`, `ville`, `machine` ou `combat`). Plusieurs morceaux d'une même ambiance alternent.
+
+Cet écran n'utilise ni la carte graphique ni le modèle. Son port (`MJ_TV_PORT`, 8001 par défaut) ne sert que cette page : aucune fiche, aucune action et aucun secret du scénario n'y passent.
+
 ### Pendant la partie
 - **🎭 Action** : votre héros agit ou parle dans l'histoire. Maintenez le bouton (ou Espace) pour parler, ou écrivez puis **Agir** (Entrée).
 - **💬 Question** : vous parlez au MJ hors jeu (argent, points de vie, règles, rappel de l'histoire). Aucun PNJ ne répond et le temps n'avance pas. Maintenez le bouton, ou écrivez puis **Question** (Maj + Entrée). En mains-libres, commencez par « MJ, … ».

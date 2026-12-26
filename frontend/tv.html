@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chroniques — Écran télé</title>
+  <link rel="stylesheet" href="/static/tv.css" />
+</head>
+<body>
+  <!-- Fire OS met l'écran en veille sans vidéo en lecture : celle-ci est noire et muette. -->
+  <video id="awake" src="/static/ambiances/veille.mp4" loop playsinline></video>
+
+  <div class="backdrop" id="backdrop"></div>
+  <canvas id="weather" width="960" height="540"></canvas>
+  <div class="mist hidden" id="mist"></div>
+
+  <header class="place" id="place">
+    <h1 id="placeName"></h1>
+    <p id="clock"></p>
+  </header>
+  <div class="dice" id="dice"></div>
+
+  <section class="battle hidden" id="battle">
+    <div class="battle-map" id="battleMap"></div>
+    <aside>
+      <h2>Tour <span id="round">1</span></h2>
+      <ol id="order"></ol>
+    </aside>
+  </section>
+
+  <figure class="face hidden" id="face">
+    <img id="faceImg" alt="" />
+    <figcaption><strong id="faceName"></strong><span id="faceRole"></span></figcaption>
+  </figure>
+  <p class="words hidden" id="words"></p>
+
+  <div class="cover" id="cover">
+    <div class="sigil">✦</div>
+    <h1>CHRONIQUES</h1>
+    <p id="coverText">Connexion au PC de la table…</p>
+    <div class="code hidden" id="code"></div>
+    <p class="small" id="coverHelp"></p>
+  </div>
+  <button class="start hidden" id="start">Appuyez sur <b>OK</b> pour lancer la musique et le plein écran</button>
+  <div class="lost hidden" id="lost">Connexion au PC perdue, nouvel essai…</div>
+
+  <script src="/static/battle_map.js"></script>
+  <script src="/static/tv_art.js"></script>
+  <script src="/static/tv.js"></script>
+</body>
+</html>
