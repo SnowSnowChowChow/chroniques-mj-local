@@ -185,7 +185,9 @@
       const total = document.createElement("b");
       total.textContent = r.total;
       const verdict = r.is_critical_success ? "Critique !" : r.is_critical_failure ? "Échec critique" : good ? "Réussite" : bad ? "Échec" : "";
-      box.append(`${[r.label || r.expression, verdict].filter(Boolean).join(" · ")}`, total);
+      const label = document.createElement("span");
+      label.textContent = [verdict, r.label || r.expression].filter(Boolean).join(" · ");
+      box.append(label, total);
       $("dice").append(box);
       setTimeout(() => box.remove(), 7000);
     }
