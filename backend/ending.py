@@ -16,7 +16,7 @@ HEADLINES = {
     "reussite": "Quête accomplie", "echec": "La menace l'a emporté", "abandon": "Une autre route", "mort": "Les héros sont tombés",
 }
 WAIT = 3  # Tours laissés à une conversation avant l'épilogue.
-LOST_AFTER = 15  # Tours sans aucune découverte après une catastrophe : la quête est perdue pour de bon.
+LOST_AFTER = 30  # Tours sans aucune découverte après une catastrophe : la quête est perdue pour de bon.
 
 _ABANDON = re.compile(
     r"\b(?:abandonn\w*|laiss\w*\s+tomber|renonc\w*\s+à)\s+(?:définitivement\s+|pour\s+de\s+bon\s+)?(?:la|cette|notre)\s+(?:quête|mission|aventure|enquête|histoire)\b|"
@@ -73,7 +73,9 @@ def judge(engine: Any, campaign_id: str, text: str = "") -> str:
     nodes = db.list_story_nodes(campaign_id)
     finals = [n for n in nodes if n["node_type"] == "climax"]
     found = sum(bool(c.get("found")) for n in nodes for c in n.get("clues") or [] if isinstance(c, dict))
-    mark = [found, sum(n["status"] == "resolved" for n in nodes)]
+    # Visiter, rencontrer ou vaincre, c'est encore avancer : seule une vraie panne compte.
+    mark = [found, sum(n["status"] == "resolved" for n in nodes), sum(bool(l["discovered"]) for l in db.list_locations(campaign_id)),
+            sum(bool(n.get("met_by_party")) for n in db.list_npcs(campaign_id)), len(meta.get("encounters_won") or [])]
     if mark != meta.get("progress"):
         meta = {**copy.deepcopy(meta), "progress": mark, "progress_turn": turn}
         db.update_campaign(campaign_id, {"director_meta": meta})

@@ -228,6 +228,9 @@ def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, A
         if not going:
             continue
         found = _names_place(_LEAVING.sub(" ", clause), places)
+        if not found:  # Un passage que le MJ vient de nommer, même jamais visité.
+            found = _names_place(_LEAVING.sub(" ", clause), snapshot["locations"])
+            found = found if found and not found["discovered"] and int(here.get("danger_level") or 1) >= 2 else None
         if found and found["id"] != here["id"] and engine.can_travel(camp["id"], found["id"])[0]:
             return found
     ways = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and not l["discovered"]
