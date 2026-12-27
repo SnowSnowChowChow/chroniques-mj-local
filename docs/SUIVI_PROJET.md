@@ -8,6 +8,21 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 27 décembre 2026 — Liberté d'agir, contrôle du récit et fin de partie
+
+- **Verdict du jeu** (`backend/attempts.py`) : avant le récit, le jeu lit l'action et répond « impossible, parce que… », « réussi » ou « aux dés ». Vol, fouille,
+  serrure, escalade, eau, discrétion, mensonge, charme et persuasion sont toujours joués aux dés par le moteur. Ce qui est volé, ouvert, cassé ou brûlé le reste
+  (`director_meta` : `scars`, `opened`, `fires`, `ruined`). « Pas prévu dans le scénario » n'est jamais une raison de refuser.
+- **Cibles** (`combat_intent.py`) : « la tavernière » désigne l'aubergiste, « le mec devant moi » la seule personne possible. Si plusieurs conviennent, le jeu demande
+  « Qui visez-vous ? » sans coûter de tour. Un absent donne un refus raconté, pas une erreur.
+- **Contrôle avant affichage** (`control.py`) : une phrase contraire au résultat, ou un mort qui agit, n'est pas publiée. Le MJ reprend une seule fois.
+- **Mémoire des témoins** (`witness.py`) : le MJ reçoit la liste de ce que chaque présent ignore ; une parole qui le révèle est reprise.
+- **Pistes** (`story_director.lead`) : un indice dont la source est morte ou le lieu ravagé se trouve ailleurs. Des joueurs perdus reçoivent des pistes, jamais un ordre.
+- **Fin de partie** (`ending.py`) : quête réussie, perdue, abandonnée ou groupe mort, puis épilogue et bilan (PC, téléphones, télé). « Continuer librement » rouvre la partie.
+  La première défaite se paie, la seconde tue.
+- **Sévérité** (Réglages, `severity`) : douce, normale ou dure. Elle règle la rancune, l'arrivée des gardes, le feu et la mort du groupe.
+- **Mesurer** : `tools/examen.py` repose des phrases réelles au vrai modèle et les note ; `tools/partie.py` joue une partie d'essai par paquets. Leurs données restent dans `data/`.
+
 ### 27 décembre 2026 — Réflexion cachée, longueur selon la scène, coups et menaces
 
 - **Réflexion** : réglage `llm_think_tokens` (PC, Réglages). 0 = aucune, 150 par défaut, 300 = moyenne. Elle précède chaque récit et chaque dialogue, trois fois plus courte quand le résultat est déjà tranché. Jamais affichée, enregistrée ni lue (`llama_service`, `brevity.formatted`).
