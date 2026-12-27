@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketState
 
-from . import battle_map
+from . import battle_map, visible
 from .config import CERTS_DIR, DATA_DIR, FRONTEND_DIR, VOICE_SPEAKERS, get_lan_ip, settings
 from .voice_bank import voice_bank
 
@@ -123,7 +123,7 @@ def light_of(time_of_day: str) -> str:
 
 
 _SPECIES = (
-    ("gobelin", r"gobelins?|gobeline|kobold|lutin"), ("nain", r"nains?|naine"), ("elfe", r"elfes?|elfique"),
+    ("gobelin", r"gobelins?|gobeline|goblins?|kobold|lutin"), ("nain", r"nains?|naine|gnomes?"), ("elfe", r"elfes?|elfique"),
     ("geant", r"geante?s?|ogres?|ogresse|trolls?|orques?|orcs?"),
     ("spectre", r"spectr\w+|fantomes?|esprits?|revenant"),
     ("ondine", r"ondines?|sirenes?|nymphe"), ("robot", r"robots?|androides?|drones?|automate|golem"),
@@ -132,19 +132,19 @@ _SPECIES = (
 )
 _OUTFITS = (
     ("mage", r"mages?|magicien\w*|chamane?|sorcier\w*|mentor|kastromancien|cultiste|necromancien|oracle"),
-    ("pretre", r"pretres?|pretresse|pere|moine|soeur|inquisiteur"),
+    ("pretre", r"pretres?|pretresse|clercs?|pere|moine|soeur|inquisiteur"),
     ("pirate", r"pirates?|corsaires?|flibustier"),
-    ("forgeron", r"forgeron\w*|mecanicien\w*|docker|artisan"),
+    ("forgeron", r"forgeron\w*|mecanicien\w*|ingenieur\w*|artificier|docker|artisan"),
     ("tavernier", r"aubergiste|tenanci\w+|tavernier|serveu\w+|cuisini\w+"),
     ("soldat", r"gardes?|soldats?|capitaine|commandant|chevalier|mercenaire|guerri\w+|milice|marines?|armure|"
-               r"gladiat\w+|chef"),
+               r"gladiat\w+|chef|paladin\w*|barbare"),
     ("noble", r"dame|lady|seigneur|roi|reine|prince\w*|noble|emissaire|bourgmestre|baron\w*|comte\w*|maire"),
-    ("herboriste", r"herboriste|apothicaire|guerisseu\w+|druide\w*"),
-    ("ombre", r"voleu\w+|espion\w*|informateur|contact|assassin|eclaireu\w+|bandit\w*|brigand|contrebandi\w+"),
+    ("herboriste", r"herboriste|apothicaire|guerisseu\w+|druide\w*|rodeu\w+"),
+    ("ombre", r"voleu\w+|roublard\w*|espion\w*|informateur|contact|assassin|eclaireu\w+|bandit\w*|brigand|contrebandi\w+"),
     ("paysan", r"paysan\w*|fermi\w+|bergere?|pecheu\w+|villageoi\w+"),
     ("marchand", r"marchande?|courtier|negociant\w*|brocanteur|erudit\w*"),
 )
-_WOMAN = (r"dame|lady|reine|pretresse|sorciere|geante|gladiatrice|femme|fille|mere|soeur|ondines|baronne|comtesse|"
+_WOMAN = (r"humaine|naine|roublarde|magicienne|paladine|dame|lady|reine|pretresse|sorciere|geante|gladiatrice|femme|fille|mere|soeur|ondines|baronne|comtesse|"
           r"princesse|serveuse|voleuse|espionne|guerriere|marchande|fermiere|sirene|emissaire elfe|garde du corps de")
 
 
@@ -174,6 +174,32 @@ def look_of(name: str, role: str = "", personality: str = "", voice: str = "") -
 _FIGHTER = ("id", "name", "kind", "x", "y", "hp", "hp_max", "alive", "held_by", "fled", "fleeing", "yielded", "image")
 
 
+def person(pid: str, name: str, genre: str, title: str = "", *, color: str = "", personality: str = "", voice: str = "",
+           known: bool = True) -> dict[str, Any]:
+    """Fiche visuelle d'un personnage. Un inconnu de la table n'a que son titre : son nom viendra quand il parlera."""
+    return {
+        "id": pid or plain(name), "name": name if known else title or visible.NEUTRAL, "role": title if known else "",
+        "color": color or "#d4a853", "image": hero_url("portraits", pid) or face_url("portraits", name, genre),
+        "cutout": hero_url("silhouettes", pid) or face_url("silhouettes", name, genre),
+        # Le dessin suit le titre public : un vrai rôle encore caché se lirait sur le visage.
+        "look": look_of(name, title, personality, voice),
+    }
+
+
+def cast_of(snap: dict[str, Any], genre: str) -> dict[str, list[dict[str, Any]]]:
+    """Qui est dans la scène, d'après le moteur et jamais d'après le récit."""
+    heroes = [person(p["id"], p["name"], genre, f"{p.get('race', '')} {p.get('archetype', '')}".strip(),
+                     color=p.get("avatar_color", ""))
+              # Le portrait peint pour ce héros passe avant une image trouvée à son nom.
+              | {k: v for k, v in (("cutout", p.get("cutout")), ("image", p.get("portrait") or p.get("image"))) if v}
+              | {"out": int(p.get("hp", 1)) <= 0}
+              for p in snap.get("players") or []]
+    npcs = [person(n["id"], n["name"], genre, n.get("title") or visible.title(n), color=n.get("avatar_color", ""),
+                   personality=n.get("personality", ""), voice=n.get("voice_speaker", ""), known=bool(n.get("met_by_party")))
+            for n in snap.get("present_npcs") or [] if not visible.unnoticed(n)]
+    return {"heroes": heroes, "npcs": npcs}
+
+
 def view_of(snap: dict[str, Any]) -> dict[str, Any]:
     """Résumé envoyé à la télé. Liste blanche : aucun texte du scénario n'y entre par défaut."""
     camp = snap["campaign"]
@@ -190,6 +216,7 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
         "light": light,
         "weather": weather_of(camp.get("weather", "")),
         "music": "combat" if combat.get("active") else zone_of(here, scene),
+        "cast": cast_of(snap, genre),
         "combat": None,
     }
     if combat.get("active") and combat.get("map"):
@@ -207,11 +234,20 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
 # ===================== FICHIERS PERSONNELS =====================
 
 
+_listings: dict[Path, tuple[int, list[Path]]] = {}
+
+
 def _media_files(kind: str) -> list[Path]:
+    """Fichiers du dossier, relus seulement quand il change : chaque état de la partie cherche une quinzaine de visages."""
     folder = MEDIA_DIR / kind
-    if not folder.is_dir():
+    try:
+        stamp = folder.stat().st_mtime_ns
+    except OSError:
         return []
-    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in MEDIA_KINDS[kind])
+    if _listings.get(folder, (0, []))[0] != stamp:
+        _listings[folder] = (stamp, sorted(
+            p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in MEDIA_KINDS[kind]))
+    return _listings[folder][1]
 
 
 def _url(kind: str, path: Path) -> str:
@@ -460,6 +496,9 @@ class Screens:
             msg = evt.get("message") or {}
             if msg.get("text"):
                 out.append(self._speech(msg, str(msg.get("id")), self._reading_time(msg["text"])))
+        elif kind == "message" and (evt.get("message") or {}).get("role") == "player":
+            # Le héros qui vient d'agir passe au premier plan, face à celui qui lui répondra.
+            out.append({"type": "hero", "id": str(evt["message"].get("speaker_id") or "")})
         elif kind == "mechanics" and evt.get("rolls"):
             out.append({"type": "rolls", "rolls": [
                 {k: r.get(k) for k in ("label", "expression", "total", "dc", "success",
@@ -483,12 +522,8 @@ class Screens:
             return None
         npc = (self.find_npc(speaker_id) if speaker_id else None) or {}
         genre = self.genre(self.campaign_id or self.latest())
-        return {
-            "id": speaker_id or plain(name), "name": name, "role": npc.get("title", npc.get("role", "")),
-            "color": npc.get("avatar_color", "#d4a853"), "image": hero_url("portraits", speaker_id) or face_url("portraits", name, genre),
-            "cutout": hero_url("silhouettes", speaker_id) or face_url("silhouettes", name, genre),
-            "look": look_of(name, npc.get("role", ""), npc.get("personality", ""), npc.get("voice_speaker", "")),
-        }
+        return person(speaker_id, name, genre, npc.get("title", visible.title(npc)), color=npc.get("avatar_color", ""),
+                      personality=npc.get("personality", ""), voice=npc.get("voice_speaker", ""))
 
     find_npc: Callable[[str], dict[str, Any] | None] = staticmethod(lambda _id: None)
 

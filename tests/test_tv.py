@@ -227,7 +227,37 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(faces["Rat"], "")
         self.assertTrue(all("image" not in c for c in self.db.get_campaign(self.cid)["combat"]["combatants"]))
 
+    def test_everyone_in_the_scene_is_on_screen(self) -> None:
+        npcs = self.db.list_npcs(self.cid)
+        here = self.engine.get_snapshot(self.cid)["current_location"]["id"]
+        known, stranger, hidden = npcs[:3]
+        for npc in npcs:
+            self.db.update_npc(npc["id"], {"location_id": "ailleurs"})
+        self.db.update_npc(known["id"], {"location_id": here, "met_by_party": 1})
+        self.db.update_npc(stranger["id"], {"location_id": here, "met_by_party": 0, "role": "Marchand", "public_role": ""})
+        self.db.update_npc(hidden["id"], {"location_id": here, "met_by_party": 0, "role": "Espion du roi", "public_role": "Marin"})
+        snap = self.engine.get_snapshot(self.cid)
+        snap["players"][0].update(hp=0, cutout="/tv/media/silhouettes/peint.webp")
+        cast = tv.view_of(snap)["cast"]
+        self.assertEqual([p["name"] for p in cast["heroes"]], [p["name"] for p in snap["players"]])
+        self.assertEqual((cast["heroes"][0]["cutout"], cast["heroes"][0]["out"]), ("/tv/media/silhouettes/peint.webp", True))
+        # Un inconnu n'a que son titre ; celui dont la présence vendrait la mèche n'apparaît pas.
+        self.assertEqual({p["name"] for p in cast["npcs"]}, {known["name"], "Marchand"})
+        sent = json.dumps(cast, ensure_ascii=False)
+        self.assertNotIn("Espion", sent)
+        self.db.update_npc(hidden["id"], {"met_by_party": 1})
+        shown = next(p for p in tv.view_of(self.engine.get_snapshot(self.cid))["cast"]["npcs"] if p["id"] == hidden["id"])
+        self.assertEqual((shown["name"], shown["role"]), (hidden["name"], "Marin"))
+        self.assertNotEqual(shown["look"]["outfit"], "ombre")
+
     # ---------- Direct ----------
+    def test_the_acting_hero_steps_forward(self) -> None:
+        queue = self.listen()
+        tv.screens.publish(self.cid, {"type": "message", "message": {"role": "player", "speaker_id": "pj_1", "text": "Je parle."}})
+        self.assertEqual(queue.get_nowait(), {"type": "hero", "id": "pj_1"})
+        tv.screens.publish(self.cid, {"type": "message", "message": {"role": "system", "speaker_id": "x"}})
+        self.assertTrue(queue.empty())
+
     def listen(self) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=tv.QUEUE_SIZE)
         self.dropped = False

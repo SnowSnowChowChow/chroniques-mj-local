@@ -76,6 +76,8 @@ Le PC pilote tous les héros. **Libérer** rend un héros disponible si un joueu
 ### Écran télé (Fire Stick)
 La télé montre le décor du lieu, les personnages et les sous-titres, les jets de dés et la carte de combat. Elle joue la musique d'ambiance et les voix de synthèse du MJ et des PNJ.
 
+Tous les personnages présents restent à l'écran, héros à gauche et autres personnages à droite, d'après ce que le jeu sait de la scène. Celui qui parle avance et s'éclaire, avec le héros à qui il répond. Au-delà de 8 héros ou de 6 autres personnages, la télé garde ceux qui ont parlé en dernier et indique combien d'autres sont là. En combat, la carte prend la place et seul celui qui parle apparaît.
+
 1. Sur le PC, cliquez sur **📺 Télé** : la fenêtre donne l'adresse à taper, du type `192.168.1.16:8001`.
 2. Sur le Fire Stick, ouvrez le navigateur (**Internet**, aussi appelé Silk) et tapez cette adresse. Si une recherche s'ouvre à la place, ajoutez `http://` devant.
 3. La télé affiche un code à quatre chiffres. Autorisez-le sur le PC. Elle sera reconnue les fois suivantes.

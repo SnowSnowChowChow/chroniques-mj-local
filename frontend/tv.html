@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chroniques — Écran télé</title>
-  <link rel="stylesheet" href="/static/tv.css" />
+  <link rel="stylesheet" href="/static/tv.css?v=presents1" />
 </head>
 <body>
   <!-- Fire OS met l'écran en veille sans vidéo en lecture : celle-ci est noire et muette. -->
@@ -28,12 +28,13 @@
     </aside>
   </section>
 
-  <figure class="face hidden" id="face">
-    <img id="faceImg" alt="" />
-    <canvas id="faceBody" class="hidden"></canvas>
-    <figcaption><strong id="faceName"></strong><span id="faceRole"></span></figcaption>
-  </figure>
-  <p class="words hidden" id="words"></p>
+  <!-- Personnages présents : héros à gauche, les autres à droite. -->
+  <section class="stage" id="stage"></section>
+  <p class="more hidden" id="more"></p>
+  <div class="words hidden" id="words">
+    <p class="who hidden" id="who"><strong id="whoName"></strong><span id="whoRole"></span></p>
+    <p id="said"></p>
+  </div>
 
   <div class="cover" id="cover">
     <div class="sigil">✦</div>
@@ -48,7 +49,7 @@
   <script src="/static/battle_map.js"></script>
   <script src="/static/tv_art.js"></script>
   <script src="/static/voice.js"></script>
-  <script src="/static/tv.js?v=voix1"></script>
+  <script src="/static/tv.js?v=presents1"></script>
   <script src="/static/studio.js"></script>
 </body>
 </html>
