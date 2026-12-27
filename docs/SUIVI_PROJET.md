@@ -37,6 +37,7 @@ Détail et écarts avec les règles officielles : `docs/REGLES_DND.md`.
 - **Secours** : une peinture ratée ou trop longue ne bloque jamais la partie. Le héros prend le visage peint de son espèce (« Passe-partout héros elfe »).
 - **Écran de chargement** (`frontend/studio.js`, `GET /api/studio`) : même bloc sur la télé, les téléphones et le PC, avec les portraits qui apparaissent un à un. Un joueur qui remplit sa fiche n'est pas interrompu.
 - **État de partie** : chaque héros porte `image` (visage rond), `portrait`, `cutout` et `art` (`pret` ou `attente`). Les fichiers sont rangés à l'identifiant du héros, dans `data/tele`, hors du dépôt.
+- **Attente mesurée** (RTX 5070, trois héros validés en même temps) : 70 s de peinture, puis 10 s pour charger Qwen. Une image ratée (tête absente, fond non uni, cadre blanc) est refaite une fois.
 - **Peinture d'avance** : `python -m backend.hero_art --presets`, hors partie. `CHRONIQUES_PAINT=0` coupe l'atelier ; il l'est toujours pendant les tests.
 
 ### 27 décembre 2026 — Corrections après la première vraie partie
