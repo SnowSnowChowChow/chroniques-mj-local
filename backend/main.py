@@ -20,7 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import feedback, hero_sheet, tv
+from . import feedback, hero_sheet, tv, visible
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
     AUDIO_CACHE_DIR,
@@ -133,6 +133,10 @@ class ConnectionHub:
         await self.broadcast(campaign_id, {"type": "presence", "clients": self.presence_list(campaign_id)})
 
     async def broadcast(self, campaign_id: str, payload: dict[str, Any]) -> None:
+        if payload.get("type") == "mechanics":
+            payload = {**payload, "facts": visible.facts(payload.get("facts"))}
+            if not payload["facts"] and not payload.get("rolls"):
+                return  # Rien d'autre qu'une étape de scénario : ne rien annoncer du tout.
         routed = tv.screens.publish(campaign_id, payload)
         if routed and payload.get("type") == "voice_pcm_chunk" and settings.get("audio_broadcast_mode") != "all_clients":
             # Les autres micros doivent encore connaître la durée pour éviter de réagir au MJ.
@@ -214,7 +218,16 @@ app.add_middleware(AccessMiddleware)
 app.include_router(tv.router)
 tv.screens.snapshot = lambda cid: engine.get_snapshot(cid)
 tv.screens.latest = lambda: next((c["id"] for c in db.list_campaigns()), "")
-tv.screens.find_npc = lambda npc_id: db.get_npc(npc_id)
+
+def _shown_npc(npc_id: str) -> dict[str, Any] | None:
+    """Fiche d'un PNJ pour la télé, avec le titre que la table a le droit de lire."""
+    npc = db.get_npc(npc_id)
+    if not npc:
+        return None
+    return {**npc, "title": visible.title(npc, {f["flag_key"] for f in db.list_story_flags(npc["campaign_id"])})}
+
+
+tv.screens.find_npc = _shown_npc
 
 
 def _is_gm(request: Request) -> bool:
@@ -247,6 +260,8 @@ def _speaker(request: Request, campaign_id: str, player_id: str | None, name: st
 
 def _visible(request: Request, payload: dict[str, Any]) -> dict[str, Any]:
     """Retire les secrets du scénario de toute réponse destinée à un appareil joueur."""
+    if isinstance(payload.get("facts"), list):
+        payload = {**payload, "facts": visible.facts(payload["facts"])}
     if _is_gm(request) or not isinstance(payload.get("state"), dict):
         return payload
     return {**payload, "state": WorldEngine.redact_snapshot_for_player(payload["state"])}

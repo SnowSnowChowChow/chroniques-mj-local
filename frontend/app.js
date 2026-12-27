@@ -928,7 +928,7 @@
     const factsHtml = (facts || []).map((f) => `<div>${escapeHtml(f)}</div>`).join("");
     const rollsHtml = (rolls || []).length ? `<div class="roll-chips">${rolls.map(renderRollChip).join("")}</div>` : "";
     card.innerHTML = `
-      <div class="section-mini-title" style="margin-bottom:4px;">⚖️ World Engine — Résolution Impartiale</div>
+      <div class="section-mini-title" style="margin-bottom:4px;">🎲 Jets et résultats</div>
       ${factsHtml}
       ${rollsHtml}
     `;
@@ -1245,7 +1245,9 @@
 
     // 3. Graphe de Nœuds
     const nodes = dir.nodes || [];
-    const visibleNodes = nodes.filter((n) => showAll || n.status !== "locked");
+    const visibleNodes = nodes.filter((n) => showAll || ["active", "resolved"].includes(n.status));
+    // Le nom d'une étape à venir raconte déjà ce qui va s'y passer.
+    const nodeTitle = (n) => (showAll || n.status === "resolved" ? n.title : "Étape en cours");
     const statusLabels = { active: "En cours", available: "Ouvert", resolved: "Résolu", locked: "Verrouillé" };
     const statusCls = { active: "warn", available: "", resolved: "ok", locked: "err" };
     $("directorNodesContent").innerHTML =
@@ -1268,7 +1270,7 @@
           return `
             <div class="node-card ${escapeHtml(n.status)}">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                <strong>${n.status === "active" ? "▶ " : n.status === "resolved" ? "✓ " : ""}${escapeHtml(n.title)}</strong>
+                <strong>${n.status === "active" ? "▶ " : n.status === "resolved" ? "✓ " : ""}${escapeHtml(nodeTitle(n))}</strong>
                 <span class="pill ${statusCls[n.status] || ""}">${statusLabels[n.status] || n.status}</span>
               </div>
               ${gmBlock}
@@ -1281,7 +1283,7 @@
     $("directorNodesContent").querySelectorAll("[data-confirm-node]").forEach(btn => {
       btn.onclick = async () => {
         const node = nodes.find(n => n.id === btn.dataset.confirmNode);
-        if (!confirm("Cette étape est-elle terminée dans le récit ?\n" + node.title +
+        if (!confirm("Cette étape est-elle terminée dans le récit ?\n" + nodeTitle(node) +
                      "\nLa validation enregistrera ses conséquences dans la partie.")) return;
         try {
           btn.disabled = true;
@@ -1384,7 +1386,9 @@
       previewVoice($("narrSpeakerSel").value, narr.style, $("narrFxSel").value, "L'obscurité s'étend sur les terres anciennes, et votre destin bascule.");
 
     const presentIds = new Set((state.snapshot?.present_npcs || []).map((n) => n.id));
-    const npcs = [...(state.snapshot?.npcs || [])].sort((a, b) => Number(presentIds.has(b.id)) - Number(presentIds.has(a.id)));
+    const npcs = (state.snapshot?.npcs || [])
+      .filter((n) => state.showGmSpoilers || n.met_by_party || (presentIds.has(n.id) && (n.title ?? n.role) === n.role))
+      .sort((a, b) => Number(presentIds.has(b.id)) - Number(presentIds.has(a.id)));
 
     $("npcListContent").innerHTML = npcs
       .map((n) => {
@@ -1406,7 +1410,7 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
               <div>
                 <strong>${escapeHtml(n.name)}</strong> ${inScene ? '<span class="pill ok">Ici</span>' : ""}${secretBadge}
-                <div class="pj-sub">${escapeHtml(n.role)} · ${escapeHtml(n.mood)}</div>
+                <div class="pj-sub">${escapeHtml(state.showGmSpoilers ? n.role : n.title ?? n.role)} · ${escapeHtml(n.mood)}</div>
               </div>
               ${inScene ? `<button class="btn btn-sm btn-outline" data-talk="${escapeHtml(n.id)}" title="Adresser une réplique à ce PNJ">Parler</button>` : ""}
               <button class="btn-icon" data-preview-npc="${n.id}" title="Écouter la voix de ${escapeHtml(n.name)}">🔊</button>

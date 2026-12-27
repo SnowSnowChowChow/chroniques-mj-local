@@ -8,7 +8,7 @@ import re
 import unicodedata
 from typing import Any
 
-_LANDED = re.compile(r"^⚔️ (?:COUP CRITIQUE ! )?(.+?) touche (.+?) avec (.+?) \(jet .*?inflige \d+ dégâts( — VAINCU !)?")
+_LANDED = re.compile(r"^⚔️ (?:COUP CRITIQUE ! )?(.+?) touche (.+?) avec (.+?) \(jet .*?inflige \d+ dégâts( — VAINCU !| — TOMBE INCONSCIENT !)?")
 _PARRIED = re.compile(r"^(?:🛡️|💥 ÉCHEC CRITIQUE !) (.+?) attaque (.+?) avec (.+?) \((?:jet|d20=1)")
 _STRUCK = re.compile(r"^🩸 (.+?) frappe (.+?) \(jet .*?inflige \d+ dégâts( — TOMBE INCONSCIENT !)?")
 _DODGED = re.compile(r"^💨 (.+?) attaque (.+?) \(jet .*manque son coup")
@@ -20,11 +20,13 @@ _MISS = re.compile(
     r"\bévit\w*\s+(?:le\s+coup|la\s+lame|l['’]attaque|de\s+justesse)|\bpass\w*\s+(?:à\s+côté|au-dessus)|\bparv?e?n?\w*\s+à\s+(?:parer|esquiver)|"
     r"\bsans\s+laisser\s+la\s+moindre\b|\bn['’]entame\s+(?:pas|rien)|\bne\s+(?:touche|rencontre)\w*\s+(?:rien|que)\b", re.I)
 _WOUND = re.compile(
-    r"\b(?:s['’]enfonc\w*|entaill\w*|transperc\w*|bless(?:e|ent|é|ée|ure|ures)\b|ouvr\w*\s+(?:la|le|son|sa|une)|sang\b|saign\w*|chair\b|"
+    r"\b(?:s['’]enfonc\w*|enfonc\w*\s+(?:la|le|sa|son|ses|l['’])|entaill\w*|transperc\w*|bless(?:e|ent|é|ée|ure|ures)\b|ouvr\w*\s+(?:la|le|son|sa|une)|sang\b|saign\w*|chair\b|"
     r"éventr\w*|s['’]effondr\w*|s['’]écroul\w*|gicl\w*|mord\s+(?:la|dans)|att(?:eint|eignent))", re.I)
 _IMPACT = re.compile(
     r"\b(?:percut\w*|frapp(?:e|ent|ant)|heurt\w*|cogn\w*|fracass\w*|entaill\w*|transperc\w*|bless(?:e|ent)|lacèr\w*|mord(?:ent)?|"
     r"s['’]abat\w*\s+(?:sur|contre)|retomb\w*\s+.{0,30}?(?:sur|contre)|touch(?:e|ent)|attei\w+|s['’]enfonc\w*|encaiss\w*|ouvr(?:e|ent)\s+(?:la|le))\b", re.I)
+_SHORT = re.compile(r"^📏 (.+?) est encore à .+? de (.+?) : trop loin")
+_DEATH = re.compile(r"\b(?:meur(?:t|s|ent)|sans\s+vie|est\s+morte?|cadavre|rend\s+(?:son|le)\s+dernier\s+souffle|expire)\b", re.I)
 _NOT_DONE = re.compile(r"\b(?:ne|n['’]\w+|sans|prête?s?\s+à|va|vont|veut|menac\w*|avant\s+de|pour|comme\s+si|manqu\w*|vide|esquiv\w*|évit\w*|faillit|"
                        r"pourrai\w*|cherch\w*\s+à|essa\w*|tent\w*)\b", re.I)
 _FOREIGN = re.compile(r"[\u0400-\u04ff\u0590-\u06ff\u0900-\u0dff\u0e00-\u0e7f\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]+")
@@ -65,8 +67,21 @@ def read(facts: list[str]) -> list[dict[str, Any]]:
         for pattern, hero, hit in ((_LANDED, True, True), (_PARRIED, True, False), (_STRUCK, False, True), (_DODGED, False, False)):
             m = pattern.match(fact)
             if m:
-                found.append({"by": m[1], "on": m[2], "hero": hero, "hit": hit, "down": bool(hit and m.groups()[-1])})
+                found.append({"by": m[1], "on": m[2], "hero": hero, "hit": hit, "down": bool(hit and m.groups()[-1]),
+                              "out": bool(hit and "INCONSCIENT" in (m.groups()[-1] or ""))})
     return found
+
+
+def short(facts: list[str]) -> list[tuple[str, str]]:
+    """(cible, héros) : le héros s'est approché sans pouvoir frapper."""
+    return [(m[1], m[2]) for f in facts if (m := _SHORT.match(f))]
+
+
+def false_death(sentence: str, living: list[str]) -> bool:
+    """« Marthe s'effondre, sans vie » alors que personne ne l'a tuée."""
+    m = _DEATH.search(sentence)
+    return bool(m) and not _NOT_DONE.search(sentence[:m.start()] + sentence[m.end():]) and "?" not in sentence and any(
+        _spoken(n, sentence[:m.start()]) for n in living)
 
 
 def orders(facts: list[str]) -> str:
@@ -76,10 +91,11 @@ def orders(facts: list[str]) -> str:
         if not b["hit"]:
             result = "MANQUE : aucune blessure"
         elif b["down"]:
-            result = "TOUCHE : " + ("mort sur le coup" if b["hero"] else "tombe inconscient")
+            result = "TOUCHE : " + ("tombe inconscient, mais vivant" if b["out"] else "mort sur le coup")
         else:
             result = "TOUCHE : le coup entre, blesse, et laisse la cible debout"
         lines.append(f"{b['by']} frappe {b['on']} → {result}")
+    lines += [f"{hero} avance vers {foe} mais reste trop loin : aucun coup n'est porté" for foe, hero in short(facts)]
     return "\nCOUPS DE CE TOUR, à raconter tous et dans cet ordre : " + " ; ".join(lines) + "." if lines else ""
 
 
@@ -97,7 +113,8 @@ def _truth(blow: dict[str, Any]) -> str:
 
 def describe(facts: list[str]) -> str:
     """Récit de secours si le MJ n'a produit aucune phrase."""
-    return " ".join(_truth(b) for b in read(facts))
+    return " ".join([*(_truth(b) for b in read(facts)),
+                     *(f"{hero} s'approche de {foe}, encore trop loin pour frapper." for foe, hero in short(facts))])
 
 
 class Watch:
@@ -130,7 +147,9 @@ class Watch:
             blow = self._about(sentence, False)
             if blow and _spoken(blow["by"], sentence) and _spoken(blow["on"], sentence):
                 return self._replace(blow, sentence)
-        if not any(b["hit"] and not b["hero"] for b in self.blows) and self._foe_strikes(sentence):
+        if not any(b["hit"] and not b["hero"] for b in self.blows) and self._strikes(sentence, self.foes, self.heroes):
+            return ""
+        if not any(b["hero"] for b in self.blows) and self._strikes(sentence, self.heroes, self.foes):
             return ""
         return sentence
 
@@ -143,13 +162,14 @@ class Watch:
         self.told.add(index)
         return _truth(blow)
 
-    def _foe_strikes(self, sentence: str) -> bool:
-        """« La massue du roux percute l'épaule de Thorin » alors que personne n'a frappé les héros."""
+    @staticmethod
+    def _strikes(sentence: str, attackers: list[str], targets: list[str]) -> bool:
+        """« La massue du roux percute l'épaule de Thorin » alors que ce camp n'a frappé personne."""
         m = _IMPACT.search(sentence)
         if not m or _NOT_DONE.search(sentence):
             return False
         before, after = sentence[:m.start()], sentence[m.end():]
         if m[0].casefold().startswith("encaiss"):
-            return any(_spoken(h, before) for h in self.heroes)
-        return (any(_spoken(f, before) for f in self.foes) and any(_spoken(h, after) for h in self.heroes)
-                and not any(_spoken(h, before) for h in self.heroes))
+            return any(_spoken(t, before) for t in targets)
+        return (any(_spoken(a, before) for a in attackers) and any(_spoken(t, after) for t in targets)
+                and not any(_spoken(t, before) for t in targets))

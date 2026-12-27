@@ -1,12 +1,28 @@
 # Suivi du Projet — Chroniques (MJ IA Local)
 
-**Dernière mise à jour :** 26 décembre 2026  
+**Dernière mise à jour :** 27 décembre 2026  
 **Dépôt GitHub :** https://github.com/SnowSnowChowChow/chroniques-mj-local  
 **Machine cible :** NVIDIA RTX 5070 (12 Go VRAM) · AMD Ryzen 7 9800X3D · 32 Go DDR5 RAM
 
 ---
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
+
+### 27 décembre 2026 — Corrections après la première vraie partie
+
+Les 112 actions d'une soirée à six héros ont été relues une par une avec les remarques vocales. Le bilan détaillé dévoile l'intrigue : il reste dans `data/remarques/`, hors du dépôt.
+
+- **Coups** : une attaque dite librement passe toujours par les dés, sur la bonne cible, même si le modèle ne demande qu'un simple jet. Une menace n'est plus un coup. Un héros peut en frapper un autre : c'est sa vraie fiche qui baisse, il tombe inconscient et se relève après trois tours. Aucun ennemi ne porte plus le nom d'un héros.
+- **Personnages** : un absent ne répond plus. S'il est dans la pièce voisine et déjà rencontré, il arrive et répond.
+- **Trajets** : le lieu nommé est atteint même si le modèle oublie de l'écrire. « Retourner en ville » ramène au lieu sûr le plus proche. Devant plusieurs passages inconnus, le MJ les montre et laisse choisir.
+- **Or et objets** : dons, prises et destructions entre héros changent les fiches (`backend/party.py`). Une bourse devient de l'or.
+- **Fin** : le dénouement se valide aussi quand le coupable meurt ailleurs que prévu.
+- **Écrans** (`backend/visible.py`) : seuls les jets et leurs effets sont affichés, sans indice ni horloge. Les titres restent neutres jusqu'à la découverte : champs `public_role` et `role_reveal` des PNJ, dans les scénarios.
+- **Longueur** (`backend/brevity.py`) : une ou deux phrases pour une action simple, davantage pour une arrivée ou un moment fort. Les phrases en trop sont retirées entières.
+
+Vérifications : 233 tests Python (dont `tests/test_table.py`), les deux tests Node, puis 19 phrases de la soirée rejouées avec Qwen. Récit moyen par tour : 35 mots, contre 65 par bloc pendant la partie.
+
+À surveiller : Qwen contredit encore parfois un détail du moteur (un feu qui « ne prend pas », une bourse déjà vide). Les consignes ont été renforcées après l'essai, sans nouvel essai.
 
 ### 26 décembre 2026 — Voix du MJ et des PNJ sur la télé
 

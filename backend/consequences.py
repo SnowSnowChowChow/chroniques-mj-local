@@ -37,7 +37,9 @@ _THEFT = re.compile(r"\b(?:vol(?:e|er|ons)(?!\s+(?:au|à|vers|en)\b)|dérob\w+|c
 _THREAT = re.compile(r"\bmenac\w+|\bintimid\w+", re.I)
 _RUDE = re.compile(r"\bgifl\w+|\bcrach\w+\s+(?:sur|au|à)|\bbouscul\w+|\b(?:le|la|l['’]|lui|je)\s*pouss\w+\s+(?!la\s+porte)", re.I)
 _POISON = re.compile(r"\bempoisonn\w+|\bpoison\s+dans\b", re.I)
-_ARSON = re.compile(r"\bincendi\w+|\b(?:mets|met|boute)\s+le\s+feu\b", re.I)
+_ARSON = re.compile(r"\bincendi\w+|\b(?:mets|met|mettre|boute|fous|fout|foutre)\s+(?:le\s+)?feu\b|"
+                    r"\b(?:br[ûu]l|cram)\w*\s+(?:l['’]|la\s+|le\s+|cette\s+|ce\s+)\s*(?:auberge|maison|grange|taverne|b[âa]timent|"
+                    r"village|ferme|moulin|hospice|march[ée]|entrep[ôo]t)", re.I)
 _KIND = re.compile(r"\b(?:donn|offr|tend)\w*\s+(?!un\s+coup|une\s+(?:gifle|claque)|des\s+coups)(?:\w+\s+){0,2}"
                    r"(?:pièces?|or|repas|verre|chope|bière|potion|couverture|pain|cadeau|soins?)\b|\b(?:soign|sauv|secour)\w*\b", re.I)
 _TRIVIAL = re.compile(
@@ -194,7 +196,8 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
         victim = aimed(present, text)
     if gesture in ("attack", "seize") and not victim:
         return [], [], ""  # Un adversaire anonyme : le combat et le moral suffisent.
-    if combat_before.get("active") and not combat_before.get("opened_by") and gesture != "execute":
+    aside = bool(victim) and victim["id"] not in {c["id"] for c in combat_before.get("combatants") or []}
+    if combat_before.get("active") and not combat_before.get("opened_by") and gesture != "execute" and not aside:
         return [], [], ""  # Les héros se défendent : ce n'est pas un crime.
 
     level, kind = weigh(text, victim, gesture, bool(dead))
@@ -311,9 +314,11 @@ def spread(engine: Any, campaign_id: str) -> list[str]:
     meta = copy.deepcopy(camp.get("director_meta") or {})
     facts, changed = [], False
     fighting = bool((camp.get("combat") or {}).get("active"))
+    # Personne ne va chercher la garde au fond d'une grotte : elle attend que le groupe revienne parmi les gens.
+    remote = int((db.get_location(camp.get("current_location_id", "")) or {}).get("danger_level") or 1) >= 3
     for deed in meta.get("deeds") or []:
         age = _now(camp) - int(deed["at"])
-        if deed.get("guards") and age >= GUARDS_AFTER and not fighting:
+        if deed.get("guards") and age >= GUARDS_AFTER and not fighting and not remote:
             deed["guards"], deed["arrest"], changed = False, True, True
             spec = ", ".join(f"{g['name']}:16:14:4:1d8+1" for g in _guards(camp, 2))
             meta["pending_events"] = (list(meta.get("pending_events") or []) + [

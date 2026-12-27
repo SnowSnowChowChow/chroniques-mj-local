@@ -194,6 +194,41 @@ class StoryDirector:
 
         return facts
 
+    def pass_scene(self, campaign_id: str, left_id: str, reached_id: str) -> list[str]:
+        """Une scène d'ouverture est jouée dès que le groupe part vers celle qu'elle annonce."""
+        nodes = self.db.list_story_nodes(campaign_id)
+        flags = {f["flag_key"] for f in self.db.list_story_flags(campaign_id)}
+        gate = {f for n in nodes if n["node_type"] == "climax" for f in n.get("required_flags") or []} - flags
+        there = {n["node_key"] for n in nodes if n["location_id"] == reached_id}
+        facts: list[str] = []
+        for n in nodes:
+            if (n["location_id"] == left_id and n["node_type"] == "scene" and n["status"] in ("active", "available")
+                    and not (n.get("encounter") or {}).get("enemies") and there & set(n.get("connected_nodes") or [])
+                    and not gate & set(n.get("unlock_flags") or [])):
+                facts.extend(self.resolve_node(campaign_id, n["id"])[1])
+        return facts
+
+    def close_settled_finale(self, campaign_id: str) -> tuple[list[str], list[str]]:
+        """L'adversaire du dénouement est mort ailleurs : l'histoire se conclut au lieu d'attendre un mort."""
+        camp = self.db.get_campaign(campaign_id) or {}
+        npcs = {n["name"].casefold(): n for n in self.db.list_npcs(campaign_id)}
+        facts: list[str] = []
+        events: list[str] = []
+        for node in self.db.list_story_nodes(campaign_id):
+            foes = (node.get("encounter") or {}).get("enemies") or []
+            names = [str(e.get("name") if isinstance(e, dict) else e).casefold() for e in foes]
+            culprits = [npcs[n] for n in names if n in npcs]
+            if (node["node_type"] != "climax" or node["status"] not in ("available", "active") or not culprits
+                    or node["location_id"] == camp.get("current_location_id") or any(n["is_alive"] for n in culprits)):
+                continue
+            facts.extend(self.resolve_node(campaign_id, node["id"])[1])
+            facts.extend(self._complete_main_quest(campaign_id))
+            events.append(
+                f"[ÉPILOGUE] {', '.join(n['name'] for n in culprits)} est mort : la confrontation finale n'aura pas lieu, l'affaire est "
+                "réglée. Raconte la conclusion en quelques phrases : ce que deviennent les gens touchés, ce que les actes du groupe "
+                "ont changé, puis demande aux joueurs ce qu'ils font de ce qui reste.")
+        return facts, events
+
     def is_sealed(self, campaign_id: str, location: dict[str, Any]) -> bool:
         """Le lieu du dénouement reste introuvable tant que les découvertes qui y mènent manquent.
 
@@ -717,6 +752,9 @@ class StoryDirector:
 
         if not in_combat:
             facts.extend(self._finish_explored_scenes(campaign_id))
+            end_facts, end_events = self.close_settled_finale(campaign_id)
+            facts.extend(end_facts)
+            queued.extend(end_events)
         total = self._clock_total(campaign_id)
         meta["quiet_turns"] = 0 if total != known else int(meta.get("quiet_turns", 0)) + 1
         meta["clock_total"] = total
@@ -898,7 +936,7 @@ class StoryDirector:
         for npc in snapshot.get("present_npcs") or []:
             if not npc.get("secret_revealed") and npc.get("crack_condition"):
                 leads.append(
-                    f"Approche avec {npc['name']} ({npc['role']}) : {npc['crack_condition']} (ce qu'il cherche : {npc.get('motivations', '')})"
+                    f"Approche avec {npc['name']} ({npc.get('title', npc['role'])}) : {npc['crack_condition']} (ce qu'il cherche : {npc.get('motivations', '')})"
                 )
 
         # 3. PNJ importants dans d'autres lieux découverts non encore rencontrés
@@ -907,7 +945,7 @@ class StoryDirector:
                 lname = loc_map.get(npc.get("location_id", ""), "")
                 loc_obj = next((l for l in (snapshot.get("locations") or []) if l["id"] == npc.get("location_id")), None)
                 if loc_obj and loc_obj.get("discovered") and lname:
-                    leads.append(f"Aller rencontrer {npc['name']} ({npc['role']}) à : {lname}")
+                    leads.append(f"Aller rencontrer {npc['name']} ({npc.get('title', npc['role'])}) à : {lname}")
 
         # 4. Objectifs de quêtes actives
         for q in snapshot.get("quests") or []:
@@ -1007,6 +1045,10 @@ class StoryDirector:
             *(l["name"] for l in self.db.list_locations(campaign_id)),
         ]))
 
+        # Celui qui fouille et trouve n'a pas à entendre l'indice mot pour mot.
+        searching = any(re.search(r"\b(?:fouill|cherch|explor|ouvr|examin|inspect|soul[èe]v|lis\b|lire)\w*", c, re.I)
+                        for c in affirmed_clauses(player_text))
+
         def _reveals(secret: str, told: set[str], ratio: float) -> bool:
             toks = _sig_tokens(secret)
             own = toks - known
@@ -1035,10 +1077,12 @@ class StoryDirector:
                 asked = any(_RE_MOTION.search(c) and _names_room(c, cand_loc["name"]) for c in affirmed_clauses(player_text))
                 if ((asked_and_told and (arrivals or not had_failed_roll)) or (asked and arrivals)
                         or any(_names_room(s, cand_loc["name"]) for s in arrivals)):
+                    left_id = cur_loc_id
                     self.db.update_campaign(campaign_id, {"current_location_id": cand_loc["id"]})
                     self.db.upsert_location(campaign_id, {**cand_loc, "discovered": True})
                     cur_loc_id = cand_loc["id"]
                     facts.append(f"🗺️ Le groupe se rend à : {cand_loc['name']}.")
+                    facts.extend(self.pass_scene(campaign_id, left_id, cand_loc["id"]))
                     facts.extend(self.track_numbered_room_move(campaign_id, cand_loc["id"]))
                     facts.extend(self.sync_graph(campaign_id))
                     made_progress = True
@@ -1079,7 +1123,7 @@ class StoryDirector:
                 for clue in node.get("clues") or []:
                     if not isinstance(clue, dict) or clue.get("found"):
                         continue
-                    if _reveals(clue.get("text") or "", n_toks, 0.62):
+                    if _reveals(clue.get("text") or "", n_toks, 0.4 if searching else 0.62):
                         _, c_facts = self.discover_clue(campaign_id, clue["id"])
                         if c_facts:
                             facts.extend(c_facts)

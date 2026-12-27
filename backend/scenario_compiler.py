@@ -954,6 +954,8 @@ def normalize_scenario_pack(
                 "key": slugify_key(n.get("key") or f"npc_{i + 1}_{n['name']}"),
                 "name": str(n["name"]).strip(),
                 "role": str(n.get("role") or "Personnage").strip(),
+                "public_role": str(n.get("public_role") or "").strip(),  # titre montré aux joueurs
+                "role_reveal": slugify_key(str(n.get("role_reveal") or "")) if n.get("role_reveal") else "",
                 "location_key": lkey,
                 "personality": str(n.get("personality") or "").strip(),
                 "motivations": str(n.get("motivations") or n.get("ce_qu_il_veut") or "").strip(),
@@ -1327,6 +1329,8 @@ def instantiate_scenario_pack(
             {
                 "name": npc["name"],
                 "role": npc["role"],
+                "public_role": npc["public_role"],
+                "role_reveal": npc["role_reveal"],
                 "location_id": lid,
                 "personality": npc["personality"],
                 "motivations": npc["motivations"],

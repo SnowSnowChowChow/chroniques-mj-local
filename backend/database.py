@@ -344,6 +344,8 @@ class Database:
                 ("secret_revealed", "INTEGER NOT NULL DEFAULT 0"),
                 ("inventory_json", "TEXT NOT NULL DEFAULT '[]'"),
                 ("gold", "INTEGER NOT NULL DEFAULT 0"),
+                ("public_role", "TEXT NOT NULL DEFAULT ''"),
+                ("role_reveal", "TEXT NOT NULL DEFAULT ''"),
             ],
             "messages": [
                 ("audio_urls_json", "TEXT NOT NULL DEFAULT '[]'"),
@@ -666,8 +668,9 @@ class Database:
                     id, campaign_id, name, role, location_id, personality, motivations, knows, secrets,
                     crack_condition, secret_revealed,
                     relation, mood, hp, hp_max, ac, attack_bonus, damage_dice, is_alive, met_by_party,
-                    voice_speaker, voice_style, voice_fx, voice_ref_audio, avatar_color, inventory_json, gold
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    voice_speaker, voice_style, voice_fx, voice_ref_audio, avatar_color, inventory_json, gold,
+                    public_role, role_reveal
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     role=excluded.role,
@@ -693,7 +696,9 @@ class Database:
                     voice_ref_audio=excluded.voice_ref_audio,
                     avatar_color=excluded.avatar_color,
                     inventory_json=excluded.inventory_json,
-                    gold=excluded.gold
+                    gold=excluded.gold,
+                    public_role=excluded.public_role,
+                    role_reveal=excluded.role_reveal
                 """,
                 (
                     nid,
@@ -723,6 +728,8 @@ class Database:
                     data.get("avatar_color", "#7b9acc"),
                     _jdump(data.get("inventory") or []),
                     max(0, int(data.get("gold") or 0)),
+                    data.get("public_role") or "",
+                    data.get("role_reveal") or "",
                 ),
             )
         return self.get_npc(nid)  # type: ignore[return-value]
@@ -754,6 +761,8 @@ class Database:
             "avatar_color",
             "inventory",
             "gold",
+            "public_role",
+            "role_reveal",
         }
         sets: list[str] = []
         vals: list[Any] = []

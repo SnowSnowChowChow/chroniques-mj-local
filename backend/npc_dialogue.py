@@ -9,6 +9,16 @@ class DialogueError(ValueError):
     """Le joueur doit choisir un interlocuteur présent."""
 
 
+def _bare(text):
+    return " ".join(re.findall(r"\w+", (text or "").casefold()))
+
+
+def echoes(sentence, heard):
+    """Le PNJ répète la phrase du joueur au lieu d'y répondre."""
+    said = _bare(sentence)
+    return len(said.split()) >= 3 and said in _bare(heard) or bool(said) and said == _bare(heard)
+
+
 def spoken_line(answer, question="", keep=3):
     line = re.sub(r"^\[PNJ:[^]]+\]\s*", "", answer.strip(), flags=re.I)
     line = line.split("[", 1)[0].strip()
@@ -22,7 +32,7 @@ def spoken_line(answer, question="", keep=3):
         line = " ".join(quoted)
     sentences = re.findall(r"[^.!?…]+[.!?…]+", line)
     result = "".join(sentences[:keep]).strip() if sentences else line
-    if question and result.casefold() == question.strip().casefold():
+    if question and echoes(result, question):
         return "Je ne sais pas quoi vous répondre."
     return result
 

@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any
 
-from . import battle_map, belongings, consequences, tv
+from . import battle_map, belongings, consequences, tv, visible
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -129,8 +129,10 @@ class WorldEngine:
         camp["world_minutes"] = int(camp.get("world_minutes", 1110))
         camp["time_formatted"] = format_world_clock(camp["world_minutes"])
 
+        flags = {fl["flag_key"] for fl in director["flags"]}
         for n in npcs:
             n["relation_label"] = relation_label(int(n.get("relation", 0)))
+            n["title"] = visible.title(n, flags)
 
         loc_map = {l["id"]: l for l in locations}
         current_loc = loc_map.get(camp["current_location_id"]) or (locations[0] if locations else None)
@@ -177,8 +179,12 @@ class WorldEngine:
         if isinstance(out.get("campaign"), dict):
             out["campaign"]["gm_secret_plot"] = ""
             out["campaign"]["director_meta"] = {}
+        titles = {n["id"]: n.get("title", "") for n in out.get("npcs") or []}
         for owner in (out, out.get("campaign") or {}):
             (owner.get("combat") or {}).pop("encounter_key", None)
+            for c in (owner.get("combat") or {}).get("combatants") or []:
+                if c["kind"] == "enemy":
+                    c["role"] = titles.get(c["id"], visible.title({"role": c.get("role", "")}))
         # Un lieu jamais vu n'existe pas encore pour le joueur, sauf s'il s'agit d'une sortie visible.
         out["locations"] = [
             l for l in (out.get("locations") or [])
@@ -186,10 +192,14 @@ class WorldEngine:
         ]
         out["npcs"] = [
             n for n in (out.get("npcs") or [])
-            if n.get("met_by_party") or n.get("location_id") == here.get("id")
+            if n.get("met_by_party") or (n.get("location_id") == here.get("id") and not visible.unnoticed(n))
         ]
+        out["present_npcs"] = [n for n in out.get("present_npcs") or [] if not visible.unnoticed(n)]
 
         def _clean_npc(n: dict[str, Any]) -> dict[str, Any]:
+            n["role"] = n.get("title", n.get("role", ""))
+            n["role_reveal"] = n["public_role"] = ""
+            n["personality"] = ""
             n["crack_condition"] = ""
             n["knows"] = ""
             n["motivations"] = ""
@@ -216,6 +226,8 @@ class WorldEngine:
                 clean_nodes.append(
                     {
                         **n,
+                        # Le nom d'une étape à venir raconte déjà ce qui va s'y passer.
+                        "title": n["title"] if n.get("status") == "resolved" else "Étape en cours",
                         "summary": "",
                         "gm_notes": "",
                         "encounter": {},
@@ -346,6 +358,61 @@ class WorldEngine:
         return roll_dict, summary
 
     # ---------- Gestion du combat ----------
+    def _is_hero(self, campaign_id: str, name: Any) -> bool:
+        """Un héros ne devient jamais un ennemi à son nom, même si le récit le dit."""
+        low = " ".join(str(name or "").split()).casefold()
+        return any(low in (p["name"].casefold(), p["name"].split()[0].casefold()) for p in self.db.list_players(campaign_id))
+
+    def strike_hero(self, campaign_id: str, player: dict[str, Any], victim: dict[str, Any], weapon_name: str = "",
+                    improvised: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+        """Un héros en frappe un autre : vrai jet, vrais dégâts, sur la vraie fiche. À 0 PV, il est à terre, pas mort."""
+        victim = self.db.get_player(victim["id"]) or victim
+        if int(victim["hp"]) <= 0:
+            return [], [f"✋ {victim['name']} est déjà à terre, inconscient : aucun coup n'est porté."]
+        weapon = improvised or self._find_weapon(player, weapon_name)
+        combat = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("combat") or {})
+        rolls: list[dict[str, Any]] = []
+        notes: list[str] = []
+        if combat.get("active"):
+            self.let_act(campaign_id, player["id"])
+            combat = copy.deepcopy(self.db.get_campaign(campaign_id)["combat"])
+            fighter = self.current_fighter(campaign_id)
+            if fighter and fighter["id"] != player["id"]:
+                return [], [f"⏳ Ce n'est pas encore son tour : c'est à {fighter['name']} d'agir."]
+            self._sync_combat_player_hp(campaign_id, combat)
+            pair = {c["id"]: c for c in combat["combatants"]}
+            me, him = pair.get(player["id"]), pair.get(victim["id"])
+            if me and him and me is not him and "x" in me and "x" in him:
+                near, rolls, notes = self._close_in(campaign_id, combat, me, him, battle_map.weapon_range(weapon))
+                if not near:
+                    e_rolls, notes = self._end_turn(campaign_id, combat, notes)
+                    return rolls + e_rolls, notes
+        stat = int((player.get("stats") or {}).get((weapon.get("stat") or "FOR").upper(), 12))
+        bonus = stat_modifier(stat) + proficiency_bonus(int(player.get("level", 1)))
+        attack = roll_expression(f"1d20{bonus:+d}", label=f"Attaque ({weapon['name']}) — {player['name']} → {victim['name']}",
+                                 dc=int(victim["ac"]), rng=self.rng)
+        rolls.append(attack.to_dict())
+        if attack.is_critical_failure or not attack.success:
+            notes.append(f"🛡️ {player['name']} attaque {victim['name']} avec {weapon['name']} "
+                         f"(jet {attack.total} vs CA {victim['ac']}) mais le coup est paré ou esquivé.")
+        else:
+            hurt = roll_expression(weapon.get("damage") or "1d6", label=f"Dégâts ({weapon['name']})", rng=self.rng)
+            total = max(1, hurt.total * (2 if attack.is_critical_success else 1) + max(0, stat_modifier(stat)))
+            rolls.append({**hurt.to_dict(), "total": total})
+            left = max(0, int(victim["hp"]) - total)
+            conditions = [c for c in victim.get("conditions") or [] if c != "Inconscient"] + (["Inconscient"] if left == 0 else [])
+            self.db.update_player(victim["id"], {"hp": left, "conditions": conditions})
+            notes.append(f"⚔️ {'COUP CRITIQUE ! ' if attack.is_critical_success else ''}{player['name']} touche {victim['name']} avec "
+                         f"{weapon['name']} (jet {attack.total} vs CA {victim['ac']}) et inflige {total} dégâts"
+                         + (" — TOMBE INCONSCIENT !" if left == 0 else f" ({left}/{victim['hp_max']} PV restants)."))
+            if left == 0:
+                notes.extend(self.free_captives(campaign_id, holder_id=victim["id"]))
+        if combat.get("active"):
+            self._sync_combat_player_hp(campaign_id, combat)
+            e_rolls, notes = self._end_turn(campaign_id, combat, notes)
+            rolls += e_rolls
+        return rolls, notes
+
     def start_combat(
         self,
         campaign_id: str,
@@ -369,9 +436,11 @@ class WorldEngine:
         valid = []
         captives = self.captives(campaign_id)
         for enemy in enemies or []:
-            if not isinstance(enemy, dict):
+            if not isinstance(enemy, dict) or self._is_hero(campaign_id, enemy.get("name")):
                 continue
             name = str(enemy.get("name") or "").strip().casefold()
+            if name in ("", "none", "null", "inconnu", "nomdupnj") and not enemy.get("npc_id"):
+                continue  # Le modèle n'a nommé personne : pas d'adversaire fantôme.
             if enemy.get("npc_id"):
                 npc = next((n for n in known if n["id"] == enemy["npc_id"]), None)
             else:
@@ -666,6 +735,17 @@ class WorldEngine:
                 notes.append(f"🛏️ {p['name']} récupère {gained} PV ({new_hp}/{hp_max}).")
         return notes or ["🛏️ Le groupe se repose. Personne n'était blessé."]
 
+    def _healthy(self, campaign_id: str, player: dict[str, Any], item_hint: str = "", target_hint: str | None = None) -> str:
+        """Message si la potion serait bue pour rien, sinon ''."""
+        low, hint = (target_hint or "").casefold().strip(), (item_hint or "").casefold().strip()
+        patient = next((p for p in self.db.list_players(campaign_id) if low and low in (p["id"].casefold(), p["name"].casefold())),
+                       None) or self.db.get_player(player["id"]) or player
+        item = next((i for i in player.get("inventory") or [] if i.get("kind") == "consumable" and int(i.get("quantity", 1)) > 0
+                     and (not hint or hint in str(i.get("name", "")).casefold())), None)
+        if not item or not item.get("heal") or int(patient["hp"]) < int(patient["hp_max"]):
+            return ""
+        return f"✋ {patient['name']} a déjà tous ses PV ({patient['hp']}/{patient['hp_max']}) : {item['name']} reste dans le sac."
+
     # ---------- Otages ----------
     def captives(self, campaign_id: str) -> dict[str, dict[str, Any]]:
         """Adversaires maîtrisés ici : {id: {name, by, by_name}}. Ils ne peuvent ni agir ni esquiver."""
@@ -865,6 +945,8 @@ class WorldEngine:
                 if c["id"] == player["id"]:
                     c["defending"] = True
             notes.append(f"🛡️ {player['name']} adopte une posture défensive (+2 CA jusqu'au prochain tour).")
+        elif action == "item" and (idle := self._healthy(campaign_id, player, weapon_or_item, target_hint)):
+            return [], [idle]  # Rien n'est bu : le tour n'est pas perdu non plus.
         elif action == "item":
             r_list, n_list = self.use_consumable(campaign_id, player["id"], weapon_or_item, target_hint)
             rolls.extend(r_list)
@@ -1156,7 +1238,7 @@ class WorldEngine:
         present = {c["id"] for c in combat["combatants"]} | {c["name"] for c in combat["combatants"]}
         notes = []
         for foe in foes:
-            if foe.get("npc_id") in present or foe["name"] in present:
+            if foe.get("npc_id") in present or foe["name"] in present or self._is_hero(campaign_id, foe["name"]):
                 continue
             npc = self.db.get_npc(foe.get("npc_id", "")) or {}
             speaker, fx = npc.get("voice_speaker", ""), npc.get("voice_fx", "none")
@@ -1186,7 +1268,7 @@ class WorldEngine:
         foes = []
         for raw in names if isinstance(names, list) else []:
             name = " ".join(str(raw.get("name") if isinstance(raw, dict) else raw or "").split())[:60]
-            if (len(name) >= 4 and name.casefold() in (narration or "").casefold()
+            if (len(name) >= 4 and name.casefold() in (narration or "").casefold() and not self._is_hero(campaign_id, name)
                     and not any(name.casefold() in k for k in known) and len(foes) < limit):
                 foes.append({"name": name[0].upper() + name[1:], "hp_max": 9, "ac": 12, "attack_bonus": 3, "damage_dice": "1d6+1"})
         return self.enlist(campaign_id, foes, "Les complices ripostent", opened_by) if foes else ([], [])
@@ -1203,7 +1285,7 @@ class WorldEngine:
         for raw in names:
             name = " ".join(str(raw.get("name") if isinstance(raw, dict) else raw or "").split())[:60]
             standing = sum(c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0 for c in order)
-            if (len(name) < 4 or standing >= limit or name.casefold() not in (narration or "").casefold()
+            if (len(name) < 4 or standing >= limit or self._is_hero(campaign_id, name) or name.casefold() not in (narration or "").casefold()
                     or any(name.casefold() in c["name"].casefold() or c["name"].casefold() in name.casefold() for c in order)
                     or any(name.casefold() in n["name"].casefold() for n in npcs)):
                 continue
@@ -1381,6 +1463,8 @@ class WorldEngine:
         player = self.db.get_player(player_id)
         if not player:
             return [], []
+        if idle := self._healthy(campaign_id, player, item_hint, target_hint):
+            return [], [idle]
         patient = player
         if target_hint:
             low_t = target_hint.lower().strip()
@@ -1428,6 +1512,7 @@ class WorldEngine:
         elapsed_minutes: int,
         *,
         in_combat: bool = False,
+        longest: int = 720,
     ) -> tuple[int, int, list[str]]:
         """Avance l'horloge du monde selon la durée fictionnelle de l'action.
 
@@ -1441,7 +1526,7 @@ class WorldEngine:
             return 0, 0, []
 
         raw_m = max(0, int(elapsed_minutes or 0))
-        applied = min(1, raw_m) if in_combat else min(720, raw_m)
+        applied = min(1, raw_m) if in_combat else min(longest, raw_m)
         if applied <= 0:
             return 0, 0, []
 
@@ -1486,7 +1571,7 @@ class WorldEngine:
         if not target:
             return False, "Lieu introuvable."
         if self.director.is_sealed(campaign_id, target):
-            return False, f"Le passage vers {target['name']} est encore fermé : il manque une découverte."
+            return False, "Aucun passage ouvert ne mène là pour l'instant."
         links: dict[str, set[str]] = {lid: set() for lid in places}
         for lid, place in places.items():
             for other in place.get("connections") or []:
@@ -1503,7 +1588,7 @@ class WorldEngine:
                 seen.add(nxt)
                 if places[nxt]["discovered"]:
                     queue.append(nxt)
-        return False, f"Aucun chemin connu ne mène à {target['name']} depuis {here['name']}."
+        return False, f"Aucun chemin connu ne part de {here['name']} vers cet endroit."
 
     def find_location(self, campaign_id: str, hint: str) -> dict[str, Any] | None:
         """Retrouve un lieu par identifiant, nom exact, puis morceau de nom sans ambiguïté."""
@@ -1544,7 +1629,7 @@ class WorldEngine:
                 skill=chk.get("skill", ""),
                 dc=_to_int(chk.get("dc"), 12),
                 mode=chk.get("mode", "normal"),
-                reason=chk.get("reason", ""),
+                reason="",  # Écrit par le modèle, il dévoilait parfois ce que le jet devait révéler.
             )
             rolls.append(r)
             facts.append(txt)
@@ -1604,6 +1689,7 @@ class WorldEngine:
                 self.db.update_campaign(campaign_id, {"current_location_id": found["id"]})
                 self.db.upsert_location(campaign_id, {**found, "discovered": True})
                 facts.append(f"🗺️ Le groupe se rend à : {found['name']}.")
+                facts.extend(self.director.pass_scene(campaign_id, camp.get("current_location_id", ""), found["id"]))
                 facts.extend(self.director.track_numbered_room_move(campaign_id, found["id"]))
                 facts.extend(self.director.sync_graph(campaign_id))
 

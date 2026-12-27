@@ -16,14 +16,20 @@ from .story_director import affirmed_clauses as _affirmed
 _KILL = (r"d[ée]capit\w*|[ée]gorg\w*|ach[eè]v\w*|ex[ée]cut\w*|tu(?:e|er|ons)\b|"
          r"(?:tranch|coup)\w*\s+(?:la|sa)\s+(?:gorge|t[êe]te)|(?:bris|romp|tord)\w*\s+(?:la|sa)\s+nuque")
 _HIT = (r"(?:donn|met[st]?|mets|envoi|coll|ass[èe]n|port|flanqu)\w*\s+(?:\w+\s+){0,3}?coups?\b(?!\s+d(?:e\s+(?:main|pouce|fil|chance|balai)|['’]\s*(?:œil|oeil)))|"
-        r"(?:lanc|balanc|jet)\w*\b(?!.{0,20}\b(?:regard|œil|oeil|sourire|mot|d[ée]s?)\b).{0,40}?\b(?:sur|dans|contre|au\s+visage|[àa]\s+la\s+(?:t[êe]te|figure))|"
+        r"(?:lanc|balanc|jet)\w*\b(?!.{0,20}\b(?:un|une|mon|des|les|le|quelques)\s+(?:\w+\s+)?(?:regard|œil|oeil|sourire|mot|dés?)s?\b)(?!.{0,20}\bcoups?\s+d['’]\s*(?:œil|oeil)).{0,40}?\b(?:sur|dans|contre|au\s+visage|[àa]\s+la\s+(?:t[êe]te|figure))|"
         r"[ée]trangl\w*|taillad\w*|foudroi\w*|fracass\w*|charcut\w*|attaqu\w*|frapp\w*|poignard\w*|transperc\w*|embroch\w*|cogn\w*|bless\w*|assomm\w*|"
-        r"tir\w*\b.{0,40}?\b(?:sur|dans|dessus)|plant\w*\b.{0,40}?\bdans|jett\w*\s+sur|me\s+bats?\b.{0,40}?\bcontre")
+        r"tir\w*\b.{0,40}?\b(?:sur|dans|dessus)|plant\w*\b.{0,40}?\bdans|jett\w*\s+sur|me\s+bats?\b.{0,40}?\bcontre|"
+        r"enfonc\w*\b.{0,40}?\bdans|d[ée]coup\w*|[ée]ventr\w*|empal\w*|lac[èe]r\w*|viss\w*\s+(?:sa|la|son|le)\s+(?:t[êe]te|cr[âa]ne|gueule)")
 _GRAB = (r"attrap\w*|empoign\w*|agripp\w*|saisi\w*|captur\w*|immobilis\w*|ma[iî]tris\w*|ceintur\w*|"
          r"plaqu\w*|ligot\w*|coinc\w*\b(?=.{1,40}\bcontre\b)")
 _HOSTAGE = r"\b(?:en\s+otage|prisonni[eè]re?|captifs?|captive)\b"
 _FREE = r"rel[âa]ch\w*|lib[eè]r\w*|l[âa]ch\w*"
 _PRONOUN = r"\b(?:l[ea]s?\s+|l['’]|lui\s+|te\s+|t['’])(?:\w+\s+)?"
+# « Je visse sa tête », « dans l'œil » : le corps de celui dont on vient de parler.
+_BODY = r".{0,40}?\b(?:sa|son|ses|l['’]|la|le|les)\s*(?:t[êe]te|cr[âa]ne|gueule|gorge|œil|oeil|yeux|ventre|dos|c[œo]e?ur|jambes?|bras|torse|poitrine|cou|visage|couilles)\b"
+# « Dis-moi tout ou je l'égorge » : une menace, pas un coup.
+_THREAT_TAIL = re.compile(r"[,\s]*\b(?:ou(?:\s+(?:bien|alors|sinon))?|sinon)\s*,?\s+(?:je|on|nous)\b[^.!?;]*", re.I)
+_THREATENS = re.compile(r"\b(?:menac|intimid)\w*", re.I)
 _ACTS = re.compile(r"\b(?:je|on|nous)\b|\bj['’]|^(?:de|d['’]|le|la|l['’]|lui)\b", re.I)
 # « un autre gobelin », « un des deux » : ce n'est pas celui qui vient de parler.
 _ANOTHER = re.compile(r"\bl['’]autre\b|\bun\w*\s+(?:des|autre)\b|\bles\b", re.I)
@@ -195,7 +201,8 @@ def _target(clause: str, verb: str, candidates: list[dict[str, Any]], speaker_id
             held: set[str], context: str = "") -> dict[str, Any] | None:
     another = bool(_ANOTHER.search(clause))
     found = _best(clause, candidates)
-    pronoun = re.search(_PRONOUN + rf"(?:{verb})", clause, re.I)
+    pronoun = re.search(_PRONOUN + rf"(?:{verb})", clause, re.I) or re.search(rf"\b(?:{verb})" + _BODY, clause, re.I)
+    pronoun = pronoun or re.search(r"\b(?:sa|son)\s+(?:t[êe]te|cr[âa]ne|gueule|gorge|nuque)", clause, re.I)
     if not found and pronoun and context:
         found = _best(context, candidates)
     if not found:
@@ -213,8 +220,11 @@ def read(text: str, candidates: list[dict[str, Any]], speaker_id: str = "",
          held: set[str] | None = None, *, fighting: bool = False) -> tuple[str, dict[str, Any] | None]:
     """Renvoie (geste, cible) : 'seize', 'execute', 'attack', 'release', ou ('', None) si rien n'est sûr."""
     held = held or set()
-    clauses = [c for c in affirmed_clauses(text) if _ACTS.search(c)
-               and not re.search(r"\bnous\s+(?:attaqu|frapp|tir|charg)\w*ent\b", c, re.I)]
+    text = _THREAT_TAIL.sub("", text or "")
+    spoken = affirmed_clauses(text)
+    # « Attaque Marthe », « Planter ma dague… » : un ordre donné à son propre héros, en tête de phrase seulement.
+    clauses = [c for i, c in enumerate(spoken) if (_ACTS.search(c) or (i == 0 and re.match(rf"(?:{_KILL}|{_HIT})", c, re.I)))
+               and not _THREATENS.search(c) and not re.search(r"\bnous\s+(?:attaqu|frapp|tir|charg)\w*ent\b", c, re.I)]
     hostage = any(re.search(_HOSTAGE, c, re.I) for c in clauses)
     if hostage:
         for clause in clauses:

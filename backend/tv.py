@@ -438,7 +438,7 @@ class Screens:
             return None
         npc = (self.find_npc(speaker_id) if speaker_id else None) or {}
         return {
-            "id": speaker_id or plain(name), "name": name, "role": npc.get("role", ""),
+            "id": speaker_id or plain(name), "name": name, "role": npc.get("title", npc.get("role", "")),
             "color": npc.get("avatar_color", "#d4a853"), "image": media_url("portraits", name),
             "cutout": media_url("silhouettes", name),
             "look": look_of(name, npc.get("role", ""), npc.get("personality", ""), npc.get("voice_speaker", "")),

@@ -1,0 +1,349 @@
+"""Ce qui se passe entre les héros et autour d'eux : échanges, coups entre joueurs, arrivées, portes, vaincus.
+
+Ces gestes étaient laissés au récit : l'or donné disparaissait, un héros visé devenait un ennemi à son nom,
+et un personnage appelé restait muet parce que le moteur le croyait ailleurs.
+"""
+from __future__ import annotations
+
+import copy
+import re
+from typing import Any
+
+from . import combat_intent
+from .database import new_id
+from .story_director import affirmed_clauses
+
+_GIVE = r"(?:re)?donn\w*|fil(?:e|er|ons)\b|pass(?:e|er|ons)\b|tend(?:s|re|ons)?\b|offr\w*|confi(?:e|er|ons)\b|remet\w*|l[èe]gu\w*|pr[êe]t(?:e|er|ons)\b|ren(?:ds|dre)\b"
+_TAKE = r"pren(?:ds|dre|d|ons)\b|r[ée]cup[èe]r\w*|arrach\w*|piqu\w*|vol(?:e|er|ons)\b|subtilis\w*"
+_NOT_A_GIFT = re.compile(r"\b(?:coups?|gifles?|claques?|baisers?|bisous?|ordres?|rendez-vous|raison|le\s+signal|la\s+parole)\b", re.I)
+_ALL_GOLD = re.compile(r"\btou(?:te?s?)\b[^.!?]*\b(?:argent|or|pi[èe]ces?|bourse|sous|thunes?|po)\b|\b(?:ma\s+bourse|mon\s+(?:argent|or))\b", re.I)
+_ALL_GEAR = re.compile(r"\btou(?:t|s|tes?)\s+(?:mon|mes|son|ses|le|les|l['’])\s*(?:stuff|[ée]quipement|mat[ée]riel|affaires|inventaire)\b", re.I)
+_NUMBERS = {**combat_intent._NUMBERS, "une": 1, "onze": 11, "douze": 12, "quinze": 15, "vingt": 20, "trente": 30,
+            "quarante": 40, "cinquante": 50, "cent": 100}
+_COINS = re.compile(r"\b(\d+|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + r")\s*(?:pi[èe]ces?|po\b|d['’]or|or\b|sous)", re.I)
+_BOOK = re.compile(r"\b(?:livres?|bouquins?|grimoires?|carnets?|journal|registres?|parchemins?|lettres?)\b", re.I)
+_BURN = re.compile(r"\b(?:br[ûu]l|cram|incin[èe]r|d[ée]chir|d[ée]tru|jett?)\w*\b(?P<what>[^.!?,]*)", re.I)
+_LOOT = re.compile(r"\b(?:lou?t\w*|fouill\w*|d[ée]pouill\w*|d[ée]trouss\w*|pren\w*\s+(?:tout|les?\s+(?:affaires|stuff)))\b", re.I)
+
+
+def _first(name: str) -> str:
+    return name.split()[0] if name.split() else name
+
+
+def _pattern(heroes: list[dict[str, Any]]) -> str:
+    names = {n for h in heroes for n in (h["name"], _first(h["name"])) if len(n) >= 3}
+    return "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) or r"(?!)"
+
+
+def _named(heroes: list[dict[str, Any]], said: str) -> dict[str, Any] | None:
+    low = said.casefold()
+    return next((h for h in heroes if low in (h["name"].casefold(), _first(h["name"]).casefold())), None)
+
+
+def heard(text: str, people: list[str]) -> str:
+    """La dictée écrit « tu es Robert » pour « tue Robert ». Une vraie question garde son point d'interrogation."""
+    names = "|".join(re.escape(_first(n)) for n in people if len(_first(n)) >= 3)
+    if not names or "?" in (text or ""):
+        return text
+    return re.sub(rf"([,!]\s*)tu\s+es\s+(?=(?:{names})\b)", r"\1tue ", text or "", flags=re.I)
+
+
+# ===================== ÉCHANGES ENTRE HÉROS =====================
+
+
+def _items_named(inventory: list[dict[str, Any]], said: str) -> list[dict[str, Any]]:
+    if _ALL_GEAR.search(said):
+        return list(inventory)
+    words = {w[:6] for w in re.findall(r"\w{4,}", said.casefold())}
+    found = [i for i in inventory if words & {w[:6] for w in re.findall(r"\w{4,}", str(i.get("name", "")).casefold())}]
+    if not found and _BOOK.search(said):
+        found = [i for i in inventory if _BOOK.search(str(i.get("name", "")))][:1]
+    return found[:1]
+
+
+def _hand_over(db: Any, src: dict[str, Any], dst: dict[str, Any], said: str, verb: str) -> list[str]:
+    """Passe or et objets d'une fiche à l'autre. Vide si rien de la phrase n'est sur la fiche."""
+    src, dst = db.get_player(src["id"]), db.get_player(dst["id"])
+    facts, gold = [], 0
+    coins = _COINS.search(said)
+    if coins:
+        word = coins[1].casefold()
+        gold = _NUMBERS.get(word) or int(word)
+        if gold > int(src["gold"]):
+            return [f"🪙 {src['name']} n'a que {src['gold']} pièces d'or : rien ne change de mains."]
+    elif _ALL_GOLD.search(said):
+        gold = int(src["gold"])
+        if not gold:
+            return [f"🪙 {src['name']} n'a pas une pièce."]
+    mine, theirs = copy.deepcopy(src.get("inventory") or []), copy.deepcopy(dst.get("inventory") or [])
+    moved = [] if gold else _items_named(mine, said)
+    everything = len(moved) > 1
+    for item in moved:
+        count = int(item.get("quantity", 1)) if everything else 1
+        item["quantity"] = int(item.get("quantity", 1)) - count
+        same = next((i for i in theirs if i.get("name") == item["name"] and i.get("kind") == item.get("kind")), None)
+        if same:
+            same["quantity"] = int(same.get("quantity", 1)) + count
+        else:
+            theirs.append({**item, "id": new_id("item"), "quantity": count, "equipped": False})
+    if gold:
+        facts.append(f"🪙 {src['name']} {verb} {gold} pièces d'or à {dst['name']}." if verb == "donne"
+                     else f"🪙 {dst['name']} prend {gold} pièces d'or à {src['name']}.")
+    if moved:
+        names = ", ".join(str(i["name"]) for i in moved)
+        facts.append(f"🎒 {src['name']} donne à {dst['name']} : {names}." if verb == "donne"
+                     else f"🎒 {dst['name']} prend à {src['name']} : {names}.")
+    if facts:
+        db.update_player(src["id"], {"gold": int(src["gold"]) - gold, "inventory": [i for i in mine if int(i.get("quantity", 1)) > 0]})
+        db.update_player(dst["id"], {"gold": int(dst["gold"]) + gold, "inventory": theirs})
+    return facts
+
+
+def exchange(db: Any, me: dict[str, Any], heroes: list[dict[str, Any]], text: str) -> list[str]:
+    """« Je donne tout mon argent à Robert », « je prends le livre des mains de Robert »."""
+    others = [h for h in heroes if h["id"] != me["id"]]
+    names = _pattern(others)
+    for sentence in re.split(r"[.!?;]+", text or ""):
+        clauses = affirmed_clauses(sentence)
+        give = (re.search(rf"\b(?:{_GIVE})(?P<what>[^.]*?)\b(?:à|au|pour)\s+(?P<who>{names})\b", sentence, re.I)
+                or re.search(rf"\b(?:{_GIVE})\s+à\s+(?P<who>{names})\b(?P<what>.*)", sentence, re.I))
+        if give and any(re.search(rf"\b(?:{_GIVE})", c, re.I) for c in clauses) and not _NOT_A_GIFT.search(give["what"]):
+            return _hand_over(db, me, _named(others, give["who"]), give["what"], "donne")
+        take = re.search(rf"\b(?:{_TAKE})(?P<what>[^.]*?)\b(?:des\s+mains\s+d[e'’]|de|d['’]|à)\s*(?P<who>{names})\b", sentence, re.I)
+        if take and any(re.search(rf"\b(?:{_TAKE})", c, re.I) for c in clauses):
+            return _hand_over(db, _named(others, take["who"]), me, take["what"], "prend")
+        body = next((h for h in others if int(h["hp"]) <= 0 and re.search(rf"\b(?:{_pattern([h])})\b", sentence, re.I)), None)
+        if body and any(_LOOT.search(c) for c in clauses):
+            got = [f for said in ("tout l'argent", "tout son équipement") if int(body["gold"]) or "argent" not in said
+                   for f in _hand_over(db, body, me, said, "prend")]
+            return got or [f"🎒 {body['name']} n'a plus rien sur lui."]
+    return []
+
+
+def destroy(db: Any, heroes: list[dict[str, Any]], me: dict[str, Any], text: str) -> list[str]:
+    """« Crame le livre » : l'objet quitte la fiche de celui qui le porte."""
+    for clause in affirmed_clauses(text):
+        m = _BURN.search(clause)
+        if not m:
+            continue
+        said = re.split(r"\b(?:avec|sur|dans|à\s+l['’]aide|grâce)\b", m["what"], maxsplit=1)[0]
+        throwing = m[0].casefold().startswith("jet")
+        if throwing and not re.search(r"\b(?:au|dans\s+le)\s+feu\b|\bflammes?\b", clause, re.I):
+            continue
+        for hero in [me, *(h for h in heroes if h["id"] != me["id"])]:
+            hero = db.get_player(hero["id"])
+            inventory = copy.deepcopy(hero.get("inventory") or [])
+            found = [i for i in _items_named(inventory, said) if i.get("kind") not in ("weapon", "armor")]
+            if not found or (hero["id"] != me["id"] and not _BOOK.search(said)):
+                continue
+            found[0]["quantity"] = int(found[0].get("quantity", 1)) - 1
+            db.update_player(hero["id"], {"inventory": [i for i in inventory if int(i.get("quantity", 1)) > 0]})
+            return [f"🔥 {me['name']} détruit : {found[0]['name']}. Il n'en reste rien."]
+    return []
+
+
+# ===================== HÉROS CONTRE HÉROS =====================
+
+_ASIDE = re.compile(r"\b(?:avec|pour|afin|comme|d[ée]fend\w*|prot[ée]g\w*|aid\w*|sauv\w*|devant|derri[èe]re|qui|apr[èe]s)\b|[(]", re.I)
+
+
+def struck_hero(text: str, me: dict[str, Any], heroes: list[dict[str, Any]], others: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Le héros que ce joueur frappe en le nommant. Un ennemi cité dans le même geste passe avant."""
+    for clause in affirmed_clauses(text):
+        m = re.search(rf"\b(?:{combat_intent._KILL}|{combat_intent._HIT})", clause, re.I)
+        if not m or not combat_intent._ACTS.search(clause):
+            continue
+        aim = _ASIDE.split(clause[m.start():], maxsplit=1)[0]
+        if any(combat_intent._score(aim, c["name"]) for c in others):
+            continue
+        said = re.search(rf"\b(?:{_pattern(heroes)})\b", aim, re.I)
+        if said:
+            return _named(heroes, said[0])
+        if re.search(r"\bje\s+me\s+(?:donn|poignard|frapp|plant|bless|cogn|tranch|[ée]gorg|tir)\w*", clause, re.I):
+            return me
+    return None
+
+
+# ===================== ARRIVÉES =====================
+
+
+_TALKS = re.compile(
+    r"\b(?:interrog\w*|demand\w*|questionn\w*|parl\w*|dis\b|dire|dit|accus\w*|montr\w*|menac\w*|intimid\w*|appel\w*|"
+    r"convoqu\w*|r[ée]pon\w*|expliqu\w*|salu\w*)", re.I)
+
+
+def called(engine: Any, snapshot: dict[str, Any], text: str) -> list[dict[str, Any]]:
+    """PNJ rencontrés, dans la pièce voisine, à qui le joueur s'adresse : ils peuvent venir répondre."""
+    camp = snapshot["campaign"]
+    here = camp.get("current_location_id")
+    held = engine.captives(camp["id"])
+    places = {l["id"]: l for l in snapshot["locations"]}
+    near = set((places.get(here) or {}).get("connections") or []) | {
+        l["id"] for l in places.values() if here in (l.get("connections") or [])}
+    if not _TALKS.search(text or ""):
+        return []
+    return [n for n in snapshot["npcs"]
+            if n["is_alive"] and n["met_by_party"] and n["location_id"] in near and n["id"] not in held
+            and not engine.director.is_sealed(camp["id"], places[n["location_id"]])
+            and any(re.search(rf"\b{re.escape(w)}\b", text.casefold()) for w in _own_words(n["name"])[:1])]
+
+
+def _own_words(name: str) -> list[str]:
+    return [w for w in re.findall(r"\w{4,}", name.casefold())
+            if w not in ("dame", "sire", "vieux", "mère", "père", "sœur", "frère", "capitaine", "sergent")]
+
+
+# ===================== TRAJETS =====================
+
+_GOING = re.compile(
+    r"\b(?:je|on|nous)\s+(?:me\s+|m['’]|se\s+|s['’]|nous\s+|y\s+)*(?:en\s+)?(?:vais|va|allons|rend\w*|par[st]\w*|rentr\w+|retourn\w+|"
+    r"revien\w+|rejoin\w+|dirig\w+|descen\w+|mont\w+|entr\w+|sor[st]\w*|quitt\w+|remont\w+)\b|\ballons\b|"
+    r"^\W*(?:aller|se\s+(?:diriger|rendre)|retourner|rejoindre|rentrer|revenir|entrer|descendre|remonter|quitter|sortir|parler\s+à)\b", re.I)
+_LEAVING = re.compile(r"\b(?:quitt\w*|sor(?:s|t|tons|tir)\b|par(?:s|t|tons|tir)\b|revien\w*)\s+(?:de\s+)?(?:du\s+|la\s+|le\s+|l['’])\w+", re.I)
+_OUTSIDE = re.compile(r"\b(?:ville|village|bourg|dehors)\b|\b(?:sor(?:s|t|tons|tir)|s['’]en\s+va)\b.*\b(?:grotte|caverne|antre|donjon|crypte|l[àa])\b", re.I)
+
+
+def _names_place(clause: str, places: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Le lieu cité par un mot qui n'appartient qu'à lui : « l'auberge », « la salle d'invocation »."""
+    said = set(re.findall(r"\w{5,}", clause.casefold()))
+    words = {l["id"]: set(re.findall(r"\w{5,}", l["name"].casefold())) for l in places}
+    found = [l for l in places
+             if any(sum(w in ws for ws in words.values()) == 1 for w in said & words[l["id"]])]
+    return found[0] if len(found) == 1 else None
+
+
+def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, Any] | None:
+    """Où le joueur emmène le groupe, quand il le dit clairement et que le chemin est connu."""
+    camp, here = snapshot["campaign"], snapshot.get("current_location") or {}
+    if any("Prisonnier" in (p.get("conditions") or []) for p in snapshot["players"]) or not here:
+        return None
+    places = [l for l in snapshot["locations"] if l["discovered"]]
+    going = False
+    for clause in affirmed_clauses(text):
+        going = going or bool(_GOING.search(clause))
+        if not going:
+            continue
+        found = _names_place(_LEAVING.sub(" ", clause), places)
+        if found and found["id"] != here["id"] and engine.can_travel(camp["id"], found["id"])[0]:
+            return found
+    if int(here.get("danger_level") or 1) >= 2 and going and any(_OUTSIDE.search(c) for c in affirmed_clauses(text)):
+        links = {l["id"]: l.get("connections") or [] for l in places}
+        seen, queue = {here["id"]}, [here["id"]]
+        while queue:
+            for nxt in links.get(queue.pop(0), []):
+                place = next((l for l in places if l["id"] == nxt and nxt not in seen), None)
+                if place:
+                    if int(place.get("danger_level") or 1) <= 1:
+                        return place
+                    seen.add(nxt)
+                    queue.append(nxt)
+    return None
+
+
+def crossroads(engine: Any, snapshot: dict[str, Any], text: str) -> list[dict[str, Any]]:
+    """Plusieurs passages encore inconnus et aucun choix du joueur : le MJ les montre, il ne choisit pas."""
+    here = snapshot.get("current_location") or {}
+    if not (combat_intent.moves(text) or re.search(r"\bexplor\w*", text or "", re.I)):
+        return []
+    ways = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and not l["discovered"]
+            and not engine.director.is_sealed(snapshot["campaign"]["id"], l)]
+    named = any(_names_place(c, snapshot["locations"]) for c in affirmed_clauses(text))
+    return ways if len(ways) >= 2 and not named else []
+
+
+def settle(engine: Any, campaign_id: str, people: list[dict[str, Any]], messages: list[dict[str, Any]], *, moved: bool) -> list[str]:
+    """Celui que le récit vient de faire parler ici y est pour de bon."""
+    if moved:
+        return []
+    here = (engine.db.get_campaign(campaign_id) or {}).get("current_location_id", "")
+    spoke = {m.get("speaker_id") for m in messages if m.get("role") == "npc"}
+    facts = []
+    for n in people:
+        if n["id"] in spoke and (engine.db.get_npc(n["id"]) or {}).get("location_id") != here:
+            engine.db.update_npc(n["id"], {"location_id": here, "met_by_party": True})
+            facts.append(f"🚶 {n['name']} est là.")
+    return facts
+
+
+# ===================== PORTES ET VAINCUS =====================
+
+_DOOR = r"porte|cage|grille|cellule|coffre|trappe|portail|cadenas|serrure|cachot"
+_OPENING = re.compile(
+    rf"\b(?P<verb>r?ouvr\w*|d[ée]verrouill\w*|crochet\w*|forc\w*|d[ée]fonc\w*|enfonc\w*|lib[èe]r\w*|referm\w*|ferm\w*|verrouill\w*)\s+"
+    rf"(?P<what>(?:la|le|les|l['’]|une?|sa|son|cette|ce)\s*(?:\w+\s+)?(?:{_DOOR})s?\b[^,.;!?]{{0,40}})", re.I)
+_OPENED = re.compile(r"\b(?:s?['’]?ouvr\w*|ouverte?s?|c[èe]d\w*|pivot\w*|d[ée]verrouill\w*|bascul\w*|saut\w*)\b", re.I)
+_STUCK = re.compile(r"\b(?:ne\s+(?:s['’]ouvre|cède|bouge)|résist\w+|reste\w*\s+(?:ferm|clos|bloqu)\w*|refuse\b)", re.I)
+
+
+def doors(engine: Any, campaign_id: str, text: str, story: str, *, failed: bool) -> None:
+    """Retient ce qui vient d'être ouvert ou refermé dans ce lieu."""
+    camp = engine.db.get_campaign(campaign_id) or {}
+    here = camp.get("current_location_id", "")
+    said = next((m for c in affirmed_clauses(text) if (m := _OPENING.search(c))), None)
+    if not said or not here:
+        return
+    label = re.sub(r"\s+(?:et|puis|avec|à\s+l['’]aide)\b.*$", "", " ".join(said["what"].split()), flags=re.I)
+    closing = re.match(r"re?ferm|ferm|verrouill", said["verb"], re.I)
+    if not closing and (failed or _STUCK.search(story) or not _OPENED.search(story)):
+        return
+    if not re.search(r"\b(?:de|du|d['’]|pour)\b", label):
+        owner = next((n["name"] for n in engine.db.list_npcs(campaign_id) if n["location_id"] == here
+                      and re.search(rf"\b(?:de|d['’])\s*{re.escape(_first(n['name']))}\b", story)), "")
+        label += f" (celle de {owner})" if owner else ""
+    meta = copy.deepcopy(camp.get("director_meta") or {})
+    opened = meta.setdefault("opened", {}).setdefault(here, [])
+    if closing:
+        noun = re.search(_DOOR, label, re.I)
+        opened[:] = [o for o in opened if noun and noun[0].casefold() not in o.casefold()]
+    elif label.casefold() not in [o.casefold() for o in opened]:
+        opened.append(label)
+    meta["opened"][here] = opened[-6:]
+    engine.db.update_campaign(campaign_id, {"director_meta": meta})
+
+
+def remember_fallen(engine: Any, campaign_id: str) -> None:
+    """Les vaincus sans fiche restent à terre dans la pièce où ils sont tombés."""
+    camp = engine.db.get_campaign(campaign_id) or {}
+    combat = camp.get("combat") or {}
+    gone = [c for c in combat.get("combatants") or [] if c["kind"] == "enemy" and not c.get("fled")
+            and (not c.get("alive", True) or int(c["hp"]) <= 0) and not engine.db.get_npc(c["id"])]
+    if not gone:
+        return
+    meta = copy.deepcopy(camp.get("director_meta") or {})
+    book = meta.setdefault("fallen", {})
+    before = copy.deepcopy(book)
+    for c in gone:
+        names = book.setdefault(c.get("location_id") or camp.get("current_location_id", ""), [])
+        if c["name"] not in names:
+            names.append(c["name"])
+    if book != before:
+        engine.db.update_campaign(campaign_id, {"director_meta": meta})
+
+
+def scene_state(snapshot: dict[str, Any]) -> str:
+    """Rappel de ce qui a changé dans ce lieu, à opposer à sa description d'origine."""
+    camp = snapshot["campaign"]
+    meta, here = camp.get("director_meta") or {}, camp.get("current_location_id", "")
+    opened = (meta.get("opened") or {}).get(here) or []
+    fallen = (meta.get("fallen") or {}).get(here) or []
+    lines = ""
+    if opened:
+        lines += (f"\nDÉJÀ OUVERT ICI : {' ; '.join(opened)}. Cela reste ouvert. Toute autre porte, cage ou grille reste fermée "
+                  "tant qu'un héros ne l'ouvre pas : dis laquelle s'il y en a plusieurs.")
+    if fallen:
+        lines += f"\nDÉJÀ VAINCUS ICI : {', '.join(fallen)}. Ce sont des corps au sol, ils ne bougent plus jamais."
+    return lines
+
+
+def come_round(engine: Any, campaign_id: str) -> list[str]:
+    """Hors combat, un héros à terre se relève au bout de trois tours : personne ne quitte la table pour autant."""
+    camp = engine.db.get_campaign(campaign_id) or {}
+    meta = copy.deepcopy(camp.get("director_meta") or {})
+    down = not (camp.get("combat") or {}).get("active") and any(int(p["hp"]) <= 0 for p in engine.db.list_players(campaign_id))
+    turns = int(meta.get("down_turns", 0)) + 1 if down else 0
+    facts = engine.revive_downed(campaign_id) if turns > 3 else []
+    turns = 0 if facts else turns
+    if turns != int(meta.get("down_turns", 0)):
+        meta["down_turns"] = turns
+        engine.db.update_campaign(campaign_id, {"director_meta": meta})
+    return facts

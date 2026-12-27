@@ -26,7 +26,8 @@ from .database import Database, new_id
 from .llama_service import llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
-from . import battle_map, belongings, blows, combat_intent, consequences, npc_dialogue, off_game, social_memory, topics, tv
+from . import (battle_map, belongings, blows, brevity, combat_intent, consequences, npc_dialogue, off_game, party,
+               social_memory, topics, tv)
 from .story_director import affirmed_clauses
 from .voice_bank import voice_bank
 from .world_engine import WorldEngine, _to_int
@@ -329,6 +330,9 @@ def _reality_notes(player: dict[str, Any] | None, text: str) -> list[str]:
         # « ma clé », « je sors un pistolet » : possession affirmée. « je prends la chope » : objet de la scène.
         if mine or re.search(r"\b(?:sors|d[ée]gaine|utilise|brandis|bois)\s+(?:une?|des)\s", text, re.IGNORECASE):
             notes.append(f"« {thing} » n'est pas sur la fiche de {player['name']}")
+    if _RE_WHOLE_DAY.search(text or "") and affirmed_clauses(text):
+        notes.append("le joueur veut y passer la journée : fais passer ce temps en une ou deux phrases, montre ce que ça donne, "
+                     "elapsed_minutes vaut 480")
     if re.search(r"\bt[ée]l[ée]port", text or "", re.IGNORECASE):
         notes.append("personne ici ne peut se téléporter : le groupe reste où il est")
     if re.search(r"\b(?:ramass|pren|trouv|empoch|r[ée]cup[èe]r)\w*\b[^.!?]{0,40}\b(?:pi[èe]ces?|or|tr[ée]sor|joyaux|fortune)\b",
@@ -378,12 +382,15 @@ def _picked_up(player: dict[str, Any] | None, player_text: str, story: str, sour
     for words in _CARRIED.values():
         noun = re.compile(r"\b(?:" + words + r")\b", re.IGNORECASE)
         said = noun.search(player_text)
-        if not said or re.search(rf"\b{said.group(0)}\b", owned, re.IGNORECASE) or not any(noun.search(src) for src in sources):
+        if not said or not any(noun.search(src) for src in sources):
             continue
         for sentence in re.split(r"(?<=[.!?…])\s+|\n", story):
             if noun.search(sentence) and _RE_HELD.search(sentence) and not _RE_NOT_HELD.search(sentence):
                 name = re.split(r"[,.;:!?»\"]|\s(?:pour|et|qui|que|sur|dans|avant|afin|puis|pendant|des?\s+(?:sa|son|ses|mains?|doigts?)|"
-                                r"à|au|du\s+(?:sol|doigt|tonneau))\b", player_text[said.start():], maxsplit=1)[0]
+                                r"à(?!\s+t[êe]te)|au|du\s+(?:sol|doigt|tonneau))\b", player_text[said.start():], maxsplit=1)[0]
+                # « La dague à tête de mort » n'est pas la « Double dague » déjà sur la fiche.
+                if all(re.search(rf"\b{re.escape(w)}", owned, re.IGNORECASE) for w in re.findall(r"\w{4,}", name)):
+                    return ""
                 return " ".join(name.split()[:5]).strip()
     return ""
 
@@ -396,6 +403,18 @@ _COMMON_FIRST = re.compile(
 _RE_ESCAPE = re.compile(r"\b(?:m['’]évad|m['’]échapp|m['’]enfui|me\s+(?:libèr|libér|détach|sauv)|crochet|fauss\w+\s+compagnie|"
                         r"(?:romp|coup|sci|tranch|bris|défai|forc)\w*\s+(?:mes|les|ma|la)\s+(?:liens?|cordes?|chaînes?|menottes?|barreaux|serrure|porte))", re.I)
 _RE_OBEY = re.compile(r"\bsui(?:s|vre|vons)\b|\baccompagn\w*|\bobéi\w*", re.I)
+
+
+_ENGLISH = re.compile(r"\b(?:the|and|with|of|to|is|are|was|his|her|you|your|they|from|into|that|this|for|it)\b", re.I)
+_RE_FIGHT_SKILL = re.compile(r"m[êe]l[ée]e|attaque|combat|\btir\b|\barmes?\b|lancer", re.I)
+_RE_WHOLE_DAY = re.compile(r"\b(?:toute\s+la\s+journ[ée]e|jusqu['’](?:au|à\s+ce)\s+(?:soir|lendemain)|revien\w*\s+(?:le\s+lendemain|demain|ce\s+soir))\b", re.I)
+_RE_PURSE = re.compile(r"\bbourse\s+de\s+(\d{1,3})\b", re.I)
+
+
+def _not_french(sentence: str) -> bool:
+    """« He opens the trapdoor and… » : Qwen change parfois de langue au milieu du récit."""
+    words = re.findall(r"[^\W\d_]+", sentence)
+    return len(_ENGLISH.findall(sentence)) >= 3 and len(_ENGLISH.findall(sentence)) * 5 >= len(words)
 
 
 def _same_person(asked: str, names: list[str]) -> int:
@@ -411,7 +430,7 @@ def _same_person(asked: str, names: list[str]) -> int:
     return -1
 
 
-def _absent_gestures(snapshot: dict[str, Any]) -> re.Pattern[str] | None:
+def _absent_gestures(snapshot: dict[str, Any], called: frozenset[str] = frozenset()) -> re.Pattern[str] | None:
     """Un témoignage peut citer quelqu'un resté ailleurs, sans le faire agir ici."""
     here = snapshot["campaign"].get("current_location_id")
     npcs = snapshot.get("npcs") or []
@@ -420,7 +439,7 @@ def _absent_gestures(snapshot: dict[str, Any]) -> re.Pattern[str] | None:
     taken = {p["name"].split()[0].casefold() for p in present if p.get("name")}
     names = set()
     for npc in npcs:
-        if npc.get("location_id") == here or not npc.get("name"):
+        if npc.get("location_id") == here or not npc.get("name") or npc["id"] in called:
             continue
         name = npc["name"].strip()
         first = name.split()[0]
@@ -487,11 +506,11 @@ TRAME SECRÈTE MJ (ne jamais divulguer directement) : {camp['gm_secret_plot']}
 2. Sinon (ou si le Rapport Mécanique est fourni), narre directement avec ces balises (1 par ligne, SÉPARATION VOCALE ABSOLUE) :
    [NARRATEUR] Toute action, geste, regard, mouvement ou décor (voix du MJ, sans *astérisques* ni emojis).
    [PNJ:NomExact|émotion] UNIQUEMENT les paroles prononcées à voix haute par ce PNJ (1re personne, ZÉRO geste/action/description dans [PNJ:...], pas même entre deux phrases : si le PNJ fait un geste au milieu de sa réplique, reviens à la ligne avec [NARRATEUR] puis [PNJ:...]).
-Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. Décris les conséquences et laisse la décision ouverte. Ne crée ni équipement ni richesse sans source. Ne fais pas parler les morts, les absents ou un PNJ resté à distance quand le groupe s'éloigne dans un recoin (ruisseau, étage, arrière-cour).
+Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. Décris les conséquences et laisse la décision ouverte. Ne crée ni équipement ni richesse sans source. Le joueur décide de son héros : n'annule jamais son action et ne la remplace pas par une autre, montre ce qu'elle produit. Si sa phrase est incompréhensible (dictée ratée), dis en une phrase que tu n'as pas compris, demande de répéter, et rien ne se passe. Ne fais pas parler les morts, les absents ou un PNJ resté à distance quand le groupe s'éloigne dans un recoin (ruisseau, étage, arrière-cour).
 3. ANTI-RÉPÉTITION & COHÉRENCE PHYSIQUE :
    - INTERDIT de répéter la météo (ex: brume), la même phrase d'ouverture ou une réplique déjà dite par un PNJ : chaque tour DOIT apporter une information neuve ou faire progresser concrètement la situation.
    - Hors OTAGES listés, les postures temporaires (arme sous la gorge, main levée, accroupi) cessent dès que le personnage change d'action ou se déplace : ne les répète jamais aux tours suivants.
-   - 2 à 3 répliques courtes max, 50–120 mots au total, aucun anglicisme, termine par une accroche claire. Respecte strictement les jets, PV, le DIRECTEUR D'HISTOIRE et les secrets PNJ : ne révèle JAMAIS [CACHE] tant que [CRAQUAGE] n'est pas satisfait. Si un ⚠️ ÉVÉNEMENT OBLIGATOIRE est donné, mets-le en scène immédiatement !
+   - Réponse à la mesure de l'action : une ou deux phrases pour un geste simple, jamais de tirade ni de question finale rituelle. Aucun anglicisme, aucun mot anglais. Respecte strictement les jets, PV, le DIRECTEUR D'HISTOIRE et les secrets PNJ : ne révèle JAMAIS [CACHE] tant que [CRAQUAGE] n'est pas satisfait. Si un ⚠️ ÉVÉNEMENT OBLIGATOIRE est donné, mets-le en scène immédiatement !
    INTERDIT absolu d'écrire une réflexion, analyse ou note interne (jamais de [réflexion], [analyse], [note], <think>).
 4. En toute fin (APRÈS les répliques) :
    - Mets l'id `[clue_...]` dans `clues_found` dès qu'un indice est repéré, le nom du PNJ dans `secrets_cracked` dès que son secret craque, et `[node_...]` dans `nodes_resolved` si l'étape est conclue.
@@ -514,6 +533,10 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         allow_roll: bool,
         director_events: list[str] | None = None,
         weight: str = "",
+        budget: brevity.Budget | None = None,
+        called: list[dict[str, Any]] | None = None,
+        goal: dict[str, Any] | None = None,
+        choices: list[dict[str, Any]] | None = None,
     ) -> str:
         """Ordonné du PLUS STABLE (début -> KV cache hit) au PLUS DYNAMIQUE (fin -> seul delta préfillé)."""
         camp = snapshot["campaign"]
@@ -552,6 +575,8 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                         else ", blessé, il en porte la marque et la douleur")
             npcs_lines.append(
                 f"- {n['name']} ({n['role']}, rel {n['relation']}, {n['mood']}{hurt}) : {n['personality']}. "
+                + ("" if n.get("title", n["role"]) == n["role"] else
+                   f"Les joueurs le prennent pour : {n['title']}. Ne le désigne pas autrement. ") +
                 f"Veut: {n['motivations']}.{knows_part}{secret_part}{soc_part}"
                 + (f" Porte: {belongings.listing(n)}." if belongings.listing(n) else "")
             )
@@ -612,7 +637,8 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             history_lines.append(f"{earlier}{who}: {m['text'][:600]}{roll_tag}")
         history = "\n".join(history_lines)
         absent = [n["name"] for n in snapshot["npcs"] if n.get("location_id") != cur_loc_id
-                  and n.get("name") and n["name"].casefold() in history.casefold()]
+                  and n.get("name") and n["name"].casefold() in history.casefold()
+                  and n["id"] not in {c["id"] for c in called or []}]
 
         # Détecter les tics lexicaux / images trop répétés sur les 6 derniers messages MJ/PNJ
         recent_gm_texts = [
@@ -700,7 +726,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             )
         if not allow_roll:
             if any(f.startswith("Jet de ") and "ÉCHEC" in f for f in facts):
-                facts_block += "\nÉCHEC : montre le blocage. L'objectif de cette tentative n'est pas atteint."
+                facts_block += "\nÉCHEC : montre le blocage. L'objectif de cette tentative n'est pas atteint. Aucun objet important n'est détruit ni perdu."
             facts_block += "\nDécision définitive. Raconte maintenant la conséquence en commençant par [NARRATEUR]."
         captives = self.engine.captives(camp["id"])
         captives_line = "".join(
@@ -716,7 +742,12 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             if director_events
             else ""
         )
+        if director_events:
+            events_line += (" (Si le lieu de cet événement n'est pas celui où se trouve le groupe, il n'en perçoit qu'un signe lointain, "
+                            "en une phrase, ou rien. Personne n'apparaît par magie dans un lieu fermé.)")
         events_line += topics.prompt(self.engine, snapshot, facts)
+        if weight and consequences.read_words(player_text)[1] == "incendie":
+            weight += " Le feu PREND réellement et laisse des traces : montre où il brûle et qui réagit, jamais qu'il ne prend pas."
         events_line += (f"\n⚖️ {weight}" if weight else "") + consequences.reputation_line(camp)
         clock_str = camp.get("time_formatted") or ""
         clock_label = f"J{camp['day']} {clock_str} ({camp['time_of_day']})" if clock_str else f"J{camp['day']} {camp['time_of_day']}"
@@ -725,7 +756,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         owned += f" ; {int((actor or {}).get('gold') or 0)} pièces d'or"
         notes = _reality_notes(actor, player_text)
         ways = [f"{l['id']} = {l['name']}" for l in snapshot["locations"]
-                if l["id"] != loc.get("id") and self.engine.can_travel(camp["id"], l["id"])[0]]
+                if l["id"] != loc.get("id") and not choices and self.engine.can_travel(camp["id"], l["id"])[0]]
         sealed = [l["name"] for l in snapshot["locations"]
                   if l["id"] != loc.get("id") and self.engine.director.is_sealed(camp["id"], l)]
         frame = (
@@ -734,7 +765,13 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             "le geste échoue ou tombe à vide, et personne n'y croit."
             + "\nSeuls les PNJ PRÉSENTS et les combattants peuvent agir ici. Un ancien interlocuteur ne suit pas le groupe."
             + (f"\nABSENTS cités dans le journal : {', '.join(absent)}. Ils ne sont pas ici. "
-               "Aucun geste, aucune parole, aucun déplacement de leur part ce tour." if absent else "")
+               "Aucun geste, aucune parole, aucun déplacement de leur part ce tour. Si le joueur s'adresse à l'un d'eux, dis "
+               "d'emblée qu'il n'est pas là." if absent else "")
+            + "".join(f"\nTOUT PRÈS : {c['name']} ({c.get('title', c['role'])}) peut arriver maintenant et répondre, avec "
+                      f"[PNJ:{c['name']}|émotion]. Montre son arrivée, puis fais-le parler." for c in called or [])
+            + party.scene_state(snapshot)
+            + "".join(f"\nÀ TERRE : {p['name']} est inconscient, VIVANT, et peut être soigné ou se relever."
+                      for p in snapshot["players"] if int(p["hp"]) <= 0)
             + (f"\n⛔ À CORRIGER DANS CE TOUR : {' ; '.join(notes)}. Montre-le dès la première phrase." if notes else "")
             + f"\nLIEU ENREGISTRÉ : {loc.get('name', 'inconnu')}. Si ce tour fait entrer le groupe ailleurs, écris dans [STATE] "
               f"move_to_location avec l'un de ces identifiants : {' ; '.join(ways) or 'aucun'}. "
@@ -747,7 +784,14 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             + ("\nDÉPLACEMENT : le trajet prend du temps et se voit. Les gens hostiles ou de garde réagissent avant l'arrivée "
                "(cri, poursuite, passage barré) ; passer devant eux demande un [ROLL] si aucun résultat n'est fourni."
                if combat_intent.moves(player_text) else "")
-            + "\nLONGUEUR : 3 blocs et 120 mots au maximum, puis [STATE], [MEMORY], [SUGGESTIONS]."
+            + (f"\n🧭 TRAJET : le groupe va à {goal['name']}, chemin connu et libre. Il y ARRIVE ce tour : décris l'arrivée et écris "
+               f"move_to_location={goal['id']}." if goal else "")
+            + (f"\n🚪 PASSAGES : {' ; '.join(c['name'] for c in choices)}. Le joueur n'a pas dit lequel : montre chacun en quelques "
+               "mots, sans dire ce qui s'y cache, et arrête-toi là. Le groupe ne bouge pas." if choices else "")
+            + (f"\n✨ {actual_pname} sait lancer des sorts : c'est possible. Demande un [ROLL: stat=INT skill=Arcanes] si rien n'est encore "
+               "tranché, puis montre l'effet." if combat_intent.spell(player_text) and actor
+               and _RE_CASTER.search(f"{actor['archetype']} {actor['race']}") else "")
+            + "\n" + (budget or brevity.Budget()).order() + " Ensuite [STATE], [MEMORY], [SUGGESTIONS]."
         )
         weather_hint = f", {camp['weather']}" if len(history_lines) <= 2 else ""
 
@@ -945,6 +989,9 @@ MÉCANIQUE : {facts_block}"""
         t_turn_start: float,
         interlocutor: dict | None = None,
         facts: list[str] | None = None,
+        budget: brevity.Budget | None = None,
+        called: frozenset[str] = frozenset(),
+        heard: str = "",
     ) -> dict[str, Any]:
         """Exécute une passe LLM streamée couplée en parallèle au worker FasterQwen3TTS sub-seconde."""
         loc_id = snapshot["campaign"].get("current_location_id", "")
@@ -960,7 +1007,11 @@ MÉCANIQUE : {facts_block}"""
         }
 
         fight = snapshot.get("combat") or {}
-        absent_gestures = _absent_gestures(snapshot)
+        absent_gestures = _absent_gestures(snapshot, called)
+        budget = budget or brevity.Budget()
+        down = {b["on"] for b in blows.read(facts or []) if b["down"]}
+        living = [n["name"] for n in [*snapshot["players"], *snapshot["npcs"]]
+                  if n.get("is_alive", True) and n["name"] not in down]
         omitted_gesture = False
         watch = blows.Watch(facts or [], [p["name"] for p in snapshot["players"]],
                             [c["name"] for c in fight.get("combatants") or [] if c["kind"] == "enemy"], bool(fight.get("active")))
@@ -1243,6 +1294,18 @@ MÉCANIQUE : {facts_block}"""
                         txt = m_inline.group(2).strip().strip('"«»')
                         if not txt:
                             return
+                    elif re.match(r"(?:premi|deuxi|troisi|quatri)\w+\s+\w+$|garde\b", m_inline[1], re.I):
+                        role_in, id_in, name_in = self._resolve_speaker_identity(snapshot, m_inline[1])
+                        declared_speaker.update(role=role_in, speaker_id=id_in, speaker_name=name_in, emotion="expressif")
+                        txt = m_inline[2].strip().strip('"«»')
+                    elif _same_person(m_inline[1], [n["name"] for n in snapshot["npcs"]]) >= 0:
+                        return  # Un absent ne parle pas, et le MJ ne lit pas sa réplique à sa place.
+            # « Marthe:TerrifiéFatiguée » : une balise écrite sans crochets.
+            m_tag = re.match(r"^([A-ZÀ-Ÿ][\wÀ-ÿ'’ -]{1,38}?)\s*[:|]\s*([\wÀ-ÿ]+)[.!]?\s*$", txt)
+            if m_tag and _same_person(m_tag[1], [n["name"] for n in snapshot["npcs"]]) >= 0:
+                return
+            if _not_french(txt):
+                return
 
             if npc_dialogue.overrides_player(txt, snapshot["players"]):
                 return
@@ -1258,6 +1321,10 @@ MÉCANIQUE : {facts_block}"""
                 if _is_npc_stage_narration(txt, declared_speaker["speaker_name"], role) or (
                         not _RE_SPEECH.search(txt) and blows.names_itself(txt, declared_speaker["speaker_name"])):
                     use_narrator = True
+            if not use_narrator and heard and npc_dialogue.echoes(txt, heard):
+                return
+            if blows.false_death(txt, living) and use_narrator:
+                return
             if use_narrator:
                 if absent_gestures and absent_gestures.search(txt):
                     omitted_gesture = True
@@ -1265,6 +1332,8 @@ MÉCANIQUE : {facts_block}"""
                 txt = watch.fix(txt)
                 if not txt:
                     return
+            if not budget.allow("narrator" if use_narrator else "npc", txt):
+                return
 
             if use_narrator:
                 await _activate_voice("narrator", "narrator", "Maître du Jeu", "grave et immersif")
@@ -1452,7 +1521,7 @@ MÉCANIQUE : {facts_block}"""
                 gone = any(c["id"] == sp_id and (not c.get("alive", True) or int(c["hp"]) <= 0)
                            for c in (snapshot.get("combat") or {}).get("combatants") or [])
                 if role == "npc" and (gone or any(n["id"] == sp_id and (not n["is_alive"] or
-                        n["location_id"] != loc_id) for n in snapshot["npcs"])):
+                        n["location_id"] != loc_id and sp_id not in called) for n in snapshot["npcs"])):
                     await _finish_current_speaker()
                     in_meta_mode = "" if is_complete_line else "ignore"
                     return False
@@ -1697,11 +1766,37 @@ MÉCANIQUE : {facts_block}"""
                   any(re.search(rf"\b{re.escape(part)}\b", text, re.I) for part in n["name"].split()
                       if len(part) >= 3 and not _COMMON_FIRST.match(part))]
         gesture, target = combat_intent.read(text, candidates + absent, speaker, set(held), fighting=bool(combat.get("active")))
+        if target and gesture == "attack" and target["id"] in npcs:
+            return gesture, target  # Présent mais hors de la mêlée : il y entre malgré lui.
         if target and target["id"] not in ids:
             raise npc_dialogue.DialogueError("Cette cible est absente ou hors de la mêlée. Aucun coup n'a été porté.")
         if target and target.get("encounter_key") and gesture != "attack" and target["id"] not in npcs:
             return "", None
         return gesture, target
+
+    def _violent_roll(self, snapshot: dict[str, Any], plan: dict[str, Any], text: str) -> dict[str, Any] | None:
+        """Le modèle demande un simple jet pour un coup : sans cette lecture, il touche sans jamais blesser."""
+        check = next((c for c in plan.get("skill_checks") or [] if isinstance(c, dict)), None)
+        if not check or consequences.read_words(text)[1] in ("menace", "vol"):
+            return None
+        reason = str(check.get("reason") or "")
+        hit = rf"\b(?:{combat_intent._KILL}|{combat_intent._HIT})"
+        said = " ".join(combat_intent.affirmed_clauses(combat_intent._THREAT_TAIL.sub("", text)))
+        if not (re.search(hit, reason, re.I) or re.search(hit, said, re.I) or _RE_FIGHT_SKILL.search(str(check.get("skill") or ""))):
+            return None
+        combat = snapshot.get("combat") or {}
+        npcs = {n["id"]: n for n in snapshot["present_npcs"]}
+        if combat.get("active"):
+            pool = [c for c in combat.get("combatants") or [] if c["kind"] == "enemy" and c.get("alive", True) and int(c["hp"]) > 0]
+        else:
+            ready = self._encounter_targets(snapshot)
+            pool = [{**n, **ready.get(n["id"], {})} for n in npcs.values()] + [c for k, c in ready.items() if k not in npcs]
+        for words in (reason, said):
+            for field in ("name", "role"):
+                found = combat_intent._best(words, pool, field)
+                if len(found) == 1:
+                    return found[0]
+        return None
 
     def _improvised_place(self, campaign_id: str, patch: dict[str, Any]) -> list[dict[str, Any]]:
         """Lieu ordinaire que le MJ ouvre pour suivre le joueur : un seul, et jamais l'entrée d'un lieu fermé."""
@@ -1762,14 +1857,21 @@ MÉCANIQUE : {facts_block}"""
         if gesture == "release":
             return [], self.engine.free_captives(campaign_id, target_id=target["id"])
         if ((self.db.get_campaign(campaign_id) or {}).get("combat") or {}).get("active"):
+            joined: list[str] = []
+            if gesture == "attack" and target and target["id"] not in {
+                    c["id"] for c in self.db.get_campaign(campaign_id)["combat"]["combatants"]}:
+                foe = {k: target.get(k) for k in ("name", "role", "ac", "attack_bonus", "damage_dice")}
+                _, joined = self.engine.enlist(campaign_id, [{**foe, "npc_id": target["id"], "innocent": consequences.is_innocent(target)}],
+                                               f"{player['name']} attaque {target['name']}", player["id"])
             self.engine.let_act(campaign_id, player["id"])
-            return self.engine.execute_player_combat_action(
+            a_rolls, a_notes = self.engine.execute_player_combat_action(
                 campaign_id, player["id"], action=gesture, target_hint=(target or {}).get("id"),
                 goal=(self._goal(campaign_id, player["id"], text) if gesture == "act"
                       else combat_intent.yields(text) if gesture == "yield" else ""),
                 meters=combat_intent.meters_said(text) if gesture == "act" else None,
                 improvised=self._improvised(player, text) if gesture == "attack" else None,
                 weapon_or_item=weapon or combat_intent.weapon_named(text, player.get("inventory") or []))
+            return a_rolls, joined + a_notes
         if gesture == "execute":
             return [], self.engine.execute_captive(campaign_id, player, target)
         return self.engine.seize(campaign_id, player, target)
@@ -1796,6 +1898,8 @@ MÉCANIQUE : {facts_block}"""
         snapshot = self.engine.get_snapshot(campaign_id)
         camp = snapshot["campaign"]
         loc_id = camp.get("current_location_id", "")
+        if action_type == "narrative":
+            player_text = party.heard(player_text, [p["name"] for p in [*snapshot["players"], *snapshot["present_npcs"]]])
 
         player = self.db.get_player(player_id) if player_id else None
         if player and player["campaign_id"] != campaign_id:
@@ -1829,7 +1933,11 @@ MÉCANIQUE : {facts_block}"""
 
         started_in_combat = bool((snapshot.get("combat") or {}).get("active"))
         gesture, target = "", None
-        if action_type in ("narrative", "combat_attack") and player and not interlocutor:
+        friend_hit = None
+        if action_type == "narrative" and player and not interlocutor and int(player["hp"]) > 0:
+            friend_hit = party.struck_hero(player_text, player, snapshot["players"], [
+                *snapshot["present_npcs"], *(c for c in snapshot["combat"].get("combatants") or [] if c["kind"] == "enemy")])
+        if action_type in ("narrative", "combat_attack") and player and not interlocutor and not friend_hit:
             if action_type == "combat_attack" and int(player["hp"]) <= 0:
                 raise npc_dialogue.DialogueError("Ce héros doit reprendre connaissance avant d'attaquer.")
             if action_type == "narrative" and not started_in_combat and len(snapshot["players"]) > 1 and any(
@@ -1933,6 +2041,17 @@ MÉCANIQUE : {facts_block}"""
                 n for n in snapshot["npcs"] if n["location_id"] == loc_id and belongings.has_sheet(n)
                 and (not n["is_alive"] or n["id"] in held)])
         scene_before, weight, weighed, victim = snapshot, "", False, None
+        shared: list[str] = []
+        if action_type == "narrative" and player and int(player["hp"]) > 0 and not (
+                gesture or friend_hit or looting or interlocutor or quotes or started_in_combat):
+            shared = (party.exchange(self.db, player, snapshot["players"], player_text)
+                      or party.destroy(self.db, snapshot["players"], player, player_text))
+        called = goal = None
+        choices: list[dict[str, Any]] = []
+        if action_type == "narrative" and not (gesture or friend_hit or interlocutor or quotes or started_in_combat):
+            called = party.called(self.engine, snapshot, player_text)
+            goal = party.destination(self.engine, snapshot, player_text)
+            choices = [] if goal else party.crossroads(self.engine, snapshot, player_text)
         # 3. Si action de combat explicite via bouton UI → exécution déterministe immédiate (0 ms LLM)
         if action_type in ("combat_attack", "combat_item", "combat_defend", "combat_flee") and (snapshot.get("combat") or {}).get("active"):
             old_round = int((snapshot.get("combat") or {}).get("round", 1))
@@ -1964,6 +2083,22 @@ MÉCANIQUE : {facts_block}"""
             snapshot = self.engine.get_snapshot(campaign_id)
             if rolls or facts:
                 await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
+            await _emit({"type": "state_update", "state": snapshot})
+
+        elif friend_hit:
+            # Un héros en frappe un autre : vrais dés et vraie fiche, jamais un ennemi à son nom.
+            rolls, facts = self.engine.strike_hero(
+                campaign_id, player, friend_hit, combat_intent.weapon_named(player_text, player.get("inventory") or []),
+                self._improvised(player, player_text))
+            allow_roll = False
+            snapshot = self.engine.get_snapshot(campaign_id)
+            await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
+            await _emit({"type": "state_update", "state": snapshot})
+
+        elif shared:
+            facts, allow_roll = shared, False
+            snapshot = self.engine.get_snapshot(campaign_id)
+            await _emit({"type": "mechanics", "rolls": [], "facts": facts})
             await _emit({"type": "state_update", "state": snapshot})
 
         elif gesture == "item":
@@ -2018,7 +2153,7 @@ MÉCANIQUE : {facts_block}"""
 
         # Peser les actes sans combat : « je prends un café » ne vaut pas « je mets le feu à la grange ».
         speaking_only = bool(interlocutor or quotes)
-        if player and not weighed and not speaking_only and not started_in_combat and action_type == "narrative":
+        if player and not weighed and not speaking_only and not started_in_combat and not friend_hit and action_type == "narrative":
             present = snapshot["present_npcs"]
             victim = consequences.aimed(present, player_text)
             level, kind = consequences.weigh(player_text, victim)
@@ -2054,6 +2189,15 @@ MÉCANIQUE : {facts_block}"""
         # Qui a encore quelque chose à apprendre au joueur, et qui doit conclure ?
         talks = {} if quotes else {n["id"]: topics.plan(self.engine, snapshot, n, facts) for n in snapshot["present_npcs"]}
 
+        def sized() -> brevity.Budget:
+            """Longueur permise, recalculée quand le moteur a parlé."""
+            return brevity.plan(player_text, facts, fighting=bool((snapshot.get("combat") or {}).get("active")) or started_in_combat,
+                                events=bool(turn_director_events), arriving=bool(goal or choices))
+
+        budget = sized()
+        if interlocutor and talks.get(interlocutor["id"], {}).get("end"):
+            budget.npc_words = 60  # Il prend congé : une phrase de plus.
+        near = frozenset(c["id"] for c in called or [])
         # 4. Passe principale streamée (1 passe si pas de jet ; 2e passe ultra-rapide sur KV-cache si [ROLL:])
         if interlocutor:
             allow_roll = False
@@ -2089,6 +2233,10 @@ MÉCANIQUE : {facts_block}"""
                 allow_roll=allow_roll,
                 director_events=turn_director_events,
                 weight=weight,
+                budget=budget,
+                called=called,
+                goal=goal,
+                choices=choices,
             )
 
         pass_res = await self._run_streamed_pass(
@@ -2103,6 +2251,9 @@ MÉCANIQUE : {facts_block}"""
             emit=_emit,
             t_turn_start=t_turn_start,
             facts=facts,
+            budget=budget,
+            called=near,
+            heard=player_text,
         )
 
         # Si le LLM a demandé un [ROLL:] / [COMBAT_START:] en ligne 1 (~0,35 s) :
@@ -2116,7 +2267,18 @@ MÉCANIQUE : {facts_block}"""
                 if fighter and fighter["id"] != actual_pid:
                     plan = {"combat_action": {"player_id": actual_pid, "type": "act"}}  # refusé : pas son tour
                     acting = False
-            p_rolls, p_facts = self.engine.apply_gm_intents(campaign_id, actual_pid, plan)
+            if goal:
+                plan.pop("start_combat", None)  # Un simple trajet connu n'est pas une embuscade.
+            struck = self._violent_roll(snapshot, plan, player_text) if player and action_type == "narrative" else None
+            if struck:
+                # Un coup décrit librement vaut le bouton « Attaquer » : jet d'attaque, dégâts, conséquences.
+                acting, gesture, target = False, "attack", struck
+                p_rolls, p_facts = self._resolve_gesture(campaign_id, player, "attack", struck, player_text)
+                c_rolls, c_facts, weight = consequences.apply(
+                    self.engine, campaign_id, scene_before, player, player_text, gesture="attack", target=struck, rolls=p_rolls)
+                p_rolls, p_facts, weighed = p_rolls + c_rolls, p_facts + c_facts, True
+            else:
+                p_rolls, p_facts = self.engine.apply_gm_intents(campaign_id, actual_pid, plan)
             if acting:
                 # Une tentative en plein combat prend le tour : les ennemis ne restent pas à regarder.
                 o_rolls, o_facts = self.engine.execute_player_combat_action(campaign_id, actual_pid, "act")
@@ -2146,6 +2308,7 @@ MÉCANIQUE : {facts_block}"""
                 await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
             await _emit({"type": "state_update", "state": snapshot})
 
+            budget = sized()
             user_prompt_p2 = self._build_dynamic_user_prompt(
                 snapshot=snapshot,
                 recalled_memories=recalled,
@@ -2156,6 +2319,10 @@ MÉCANIQUE : {facts_block}"""
                 allow_roll=False,
                 director_events=turn_director_events,
                 weight=weight,
+                budget=budget,
+                called=called,
+                goal=goal,
+                choices=choices,
             )
             pass_res = await self._run_streamed_pass(
                 campaign_id=campaign_id,
@@ -2168,6 +2335,9 @@ MÉCANIQUE : {facts_block}"""
                 emit=_emit,
                 t_turn_start=t_turn_start,
                 facts=facts,
+                budget=budget,
+                called=near,
+                heard=player_text,
             )
 
         if not pass_res["messages"] and rolls and not interlocutor and not quotes:
@@ -2179,7 +2349,8 @@ MÉCANIQUE : {facts_block}"""
                 user_prompt=f"{actual_pname} tente ceci : {player_text}\nRésultat définitif : "
                             + (blows.describe(facts) or " ".join(f for f in facts if f.startswith("Jet de "))
                                or next(iter(facts), "Aucun effet confirmé.")),
-                rolls_for_first_msg=rolls, allow_roll=False, emit=_emit, t_turn_start=t_turn_start, facts=facts)
+                rolls_for_first_msg=rolls, allow_roll=False, emit=_emit, t_turn_start=t_turn_start, facts=facts,
+                budget=sized())
             pass_res["messages"] = retry["messages"]
             pass_res["timings"] = {**(retry.get("timings") or {}), "narration_retry": True}
         saved_messages = pass_res["messages"]
@@ -2258,7 +2429,15 @@ MÉCANIQUE : {facts_block}"""
             self.engine.director.drop_unproven_claims(
                 campaign_id, state_patch, player_text, had_failed_roll=had_failed)
             # Une destination proposée par le modèle doit être joignable, et on ne voyage pas en plein combat.
+            wanted = goal
             goal = self.engine.find_location(campaign_id, str(state_patch.get("move_to_location") or ""))
+            if goal and goal["id"] in {c["id"] for c in choices}:
+                goal = None  # Le MJ a choisi un passage à la place du joueur.
+                state_patch.pop("move_to_location", None)
+            if wanted and not had_failed and not re.search(
+                    r"\b(?:barr\w+|bloqu\w+|ne\s+pouvez\s+pas|impossible)\b", narrated_turn_text, re.I):
+                goal = wanted  # Le trajet demandé a bien lieu, même si le modèle a oublié de l'écrire.
+                state_patch["move_to_location"] = wanted["id"]
             fighting = bool(((self.db.get_campaign(campaign_id) or camp).get("combat") or {}).get("active"))
             held = self.db.get_player(actual_pid) if actual_pid else None
             prisoner = bool(held and "Prisonnier" in (held.get("conditions") or []))
@@ -2299,9 +2478,11 @@ MÉCANIQUE : {facts_block}"""
                                  "L'argent et les objets ne changent pas de mains.")
                 pass_res["memory_note"] = ""
             for update in updates:
-                if looting or refused:
+                if looting or refused or shared:
                     update.pop("gold_delta", None)
                     update.pop("add_item", None)
+                    if shared:
+                        update.pop("remove_item", None)
                 if not money_shown:
                     update.pop("gold_delta", None)  # De l'or que personne n'a vu passer.
                 item = update.get("add_item")
@@ -2318,7 +2499,17 @@ MÉCANIQUE : {facts_block}"""
                         or re.search(r"\b(ne|pas|jamais|sans)\b", player_text, re.I)):
                     update.pop("remove_item", None)
             # Le modèle raconte souvent « il prend la clé » sans l'écrire dans [STATE] : le moteur l'inscrit.
-            taken = "" if had_failed or looting or refused or any(u.get("add_item") for u in updates) else _picked_up(
+            purse = _RE_PURSE.search(player_text)
+            if purse and not had_failed and not (looting or refused or shared) and any(
+                    _RE_TAKE.search(c) for c in affirmed_clauses(player_text)):
+                # Une bourse devient de l'or, pas un objet de plus dans le sac. Elle doit avoir été décrite.
+                seen = any("bourse" in src.casefold() for src in sources)
+                updates[:] = [{**{k: v for k, v in u.items() if k not in ("gold_delta", "add_item")}} for u in updates]
+                if seen and not _RE_NOT_HELD.search(" ".join(
+                        s for s in _SENTENCE_SPLIT_RE.split(narrated_turn_text) if "bourse" in s.casefold())):
+                    updates.append({"player_id": actual_pid, "gold_delta": int(purse[1])})
+                state_patch["player_updates"] = updates
+            taken = "" if had_failed or looting or refused or shared or purse or any(u.get("add_item") for u in updates) else _picked_up(
                 player, player_text, narrated_turn_text, sources)
             if taken:
                 state_patch["player_updates"] = [
@@ -2328,6 +2519,10 @@ MÉCANIQUE : {facts_block}"""
             # Extraire elapsed_minutes / advance_time pour gérer horloge + ticks temporels proprement
             raw_elapsed = state_patch.pop("elapsed_minutes", None)
             raw_adv_flag = bool(state_patch.pop("advance_time", False))
+            if _RE_WHOLE_DAY.search(player_text) and affirmed_clauses(player_text) and not was_in_combat:
+                raw_elapsed = max(480, _to_int(raw_elapsed))
+                if re.search(r"\b(?:lendemain|demain)\b", player_text, re.I):
+                    raw_elapsed = 1440 + 480 - int(self.db.get_campaign(campaign_id)["world_minutes"]) % 1440
 
             extra_rolls, extra_facts = self.engine.apply_gm_intents(campaign_id, actual_pid, state_patch)
             end_rolls.extend(extra_rolls)
@@ -2351,7 +2546,8 @@ MÉCANIQUE : {facts_block}"""
 
             if mins_to_apply > 0:
                 _, time_hour_ticks, t_facts = self.engine.advance_world_minutes(
-                    campaign_id, mins_to_apply, in_combat=in_combat_mid or was_in_combat
+                    campaign_id, mins_to_apply, in_combat=in_combat_mid or was_in_combat,
+                    longest=1920 if _RE_WHOLE_DAY.search(player_text) else 720,
                 )
                 end_facts.extend(t_facts)
                 if (mins_to_apply >= 60 and not (in_combat_mid or was_in_combat)
@@ -2372,6 +2568,16 @@ MÉCANIQUE : {facts_block}"""
                 )
                 end_facts.extend(t_facts)
                 end_director_events.extend(t_events)
+
+        for m in saved_messages:
+            npc_said = self.db.get_npc(m.get("speaker_id") or "") if m.get("role") == "npc" else None
+            if npc_said and not npc_said["met_by_party"]:
+                self.db.update_npc(npc_said["id"], {"met_by_party": True})
+        end_facts.extend(party.settle(self.engine, campaign_id, called or [], saved_messages, moved=moved_loc))
+        if player and not quotes:
+            party.doors(self.engine, campaign_id, player_text, narrated_turn_text, failed=had_failed)
+        party.remember_fallen(self.engine, campaign_id)
+        end_facts.extend(party.come_round(self.engine, campaign_id))
 
         fresh_camp = self.db.get_campaign(campaign_id) or camp
         in_combat_now = bool((fresh_camp.get("combat") or {}).get("active"))
@@ -2708,12 +2914,12 @@ FAITS ÉTABLIS (FLAGS) : {', '.join(flags[-12:]) or 'Aucun'}
             for p in (snapshot.get("players") or [])
         ) or "Aucun personnage créé"
         met_npcs = [
-            f"{n['name']} ({n['role']})"
+            f"{n['name']} ({n.get('title', n['role'])})"
             + (f" — secret découvert : {n['secrets']}" if n.get("secret_revealed") and n.get("secrets") else "")
             for n in (snapshot.get("npcs") or [])
             if n.get("met_by_party") or n.get("location_id") == loc.get("id")
         ]
-        present_names = ", ".join(f"{n['name']} ({n['role']})" for n in (snapshot.get("present_npcs") or [])) or "Personne"
+        present_names = ", ".join(f"{n['name']} ({n.get('title', n['role'])})" for n in (snapshot.get("present_npcs") or [])) or "Personne"
         quests_desc = " ; ".join(
             f"{q['title']} ({q['description']})"
             for q in (snapshot.get("quests") or [])

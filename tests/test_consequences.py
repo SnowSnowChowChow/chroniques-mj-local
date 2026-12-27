@@ -471,6 +471,7 @@ class UnderstandingTests(FightScene):
             self.db.update_campaign(self.cid, {"combat": {"active": False}})
             self.fight({"name": "Brute", "hp_max": 60})
             self.db.update_player(self.friend["id"], {"hp": 5})
+            self.db.update_player(self.hero["id"], {"hp": 9})
             result = await self.says(text)
             self.assertTrue(any(sign in r["label"] for r in result["rolls"]), (text, result["facts"]))
             self.assertEqual(self.engine.current_fighter(self.cid)["id"], self.friend["id"], text)
