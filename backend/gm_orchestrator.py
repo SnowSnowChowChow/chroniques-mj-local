@@ -2224,9 +2224,11 @@ MÉCANIQUE : {facts_block}"""
         # Le jeu rend son verdict avant le récit : impossible, réussi, ou joué aux dés.
         attempt = attempts.Attempt("impossible", why_not=f"{missing['name']} n'est pas ici") if missing else None
         if not attempt and action_type == "narrative" and player and int(player["hp"]) > 0 and not (
-                gesture or friend_hit or looting or shared or interlocutor or quotes or started_in_combat or facts
+                gesture or friend_hit or looting or shared or interlocutor or quotes or facts
                 or combat_intent.threatens(player_text) or _drunk_potion(player, player_text)):
             attempt = attempts.read(player_text, snapshot, moving=bool(goal or choices or combat_intent.moves(player_text)))
+            if started_in_combat and attempt and attempt.kind not in attempts.MID_FIGHT:
+                attempt = None
         # 3. Si action de combat explicite via bouton UI → exécution déterministe immédiate (0 ms LLM)
         if not friend_hit and action_type in ("combat_attack", "combat_item", "combat_defend", "combat_flee") and (snapshot.get("combat") or {}).get("active"):
             old_round = int((snapshot.get("combat") or {}).get("round", 1))

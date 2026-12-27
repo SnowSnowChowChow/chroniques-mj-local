@@ -38,12 +38,12 @@ def begin(folder: Path, base: Path, pack: str) -> str:
     copy = folder / "anciens.db"
     shutil.copy2(base, copy)
     old = Database(copy)
-    heroes = [p for c in old.list_campaigns() for p in old.list_players(c["id"], everyone=True) if p.get("owner")]
+    heroes = [p for c in old.list_campaigns() for p in old.list_players(c["id"], everyone=True) if p.get("claimed")]
     db = Database(folder / "partie.db")
     cid = instantiate_scenario_pack(db, WorldEngine(db), load_scenario_pack_by_id(pack))["campaign"]["id"]
     for p in heroes:
-        db.create_player(cid, {**p, "id": new_id("pj"), "hp": p["hp_max"], "conditions": []})
-        db.update_player(db.list_players(cid, everyone=True)[-1]["id"], {"owner": f"essai-{p['name']}"})
+        db.create_player(cid, {**p, "id": (pid := new_id("pj")), "hp": p["hp_max"], "conditions": []})
+        db.claim_player(cid, pid, f"essai-{p['name']}")
     (folder / "campagne.txt").write_text(cid, encoding="utf8")
     return cid
 

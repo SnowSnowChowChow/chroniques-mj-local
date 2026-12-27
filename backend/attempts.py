@@ -32,6 +32,9 @@ class Attempt:
     extra: dict[str, Any] = field(default_factory=dict)
 
 
+MID_FIGHT = ("vol", "saccage", "impossible", "agression grave", "détresse")  # Le reste d'une mêlée suit ses propres règles.
+
+
 # ===================== LECTURE DE LA PHRASE =====================
 
 _ME = re.compile(r"\b(?:je|on|nous)\b|\bj['’]|\b(?:m['’]|me)\b", re.I)

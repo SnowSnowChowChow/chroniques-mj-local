@@ -122,7 +122,7 @@ async def formatted(tokens: AsyncIterator[str], budget: Budget) -> AsyncIterator
         yield held
 
 
-_TINY = re.compile(r"\s+(?:de|d['’])\s*(?:un|une|deux|trois|quatre|cinq|dix|quelques|\d+)\s+(?:cm|mm|centimètres?|millimètres?)\b", re.IGNORECASE)
+_TINY = re.compile(r"\s+(?:de|d['’]|sur)\s*(?:un|une|deux|trois|quatre|cinq|dix|quelques|\d+)\s+(?:cm|mm|centimètres?|millimètres?)\b", re.IGNORECASE)
 _STEP = re.compile(r"(\b(?:recul|avanc|rapproch|approch)\w*)\s+d['’]un\s+(?:demi-)?pas(?=\s*[,.;:!?—]|\s+(?:et|vers|en|pour|comme|sans|dans|sur|derrière)\b)", re.IGNORECASE)
 
 
@@ -187,6 +187,6 @@ def plan(text: str, facts: list[str], *, fighting: bool = False, events: bool = 
     elif _TELL.search(said):
         budget.npc_sentences, budget.npc_words = 5, 90
     if trivial and not (why or facts or fighting or arriving):
-        return Budget(2, 24, 1, 16, "")  # « Je finis mon verre » : deux phrases courtes, et on rend la main.
+        return Budget(2, 20, 1, 14, "")  # « Je finis mon verre » : deux phrases courtes, et on rend la main.
     budget.free = not (why or fighting or hits or arriving)
     return budget
