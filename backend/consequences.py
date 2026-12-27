@@ -25,6 +25,7 @@ _MONSTER = re.compile(r"\b(?:gobelin\w*|géante?s?|ogres?|orques?|orcs?|trolls?|
                       r"squelettes?|zombies?|goules?|loups?|araignées?|dragons?|esprit)\b", re.I)
 _FIGHTER = re.compile(r"\b(?:gardes?|milic\w+|soldats?|capitaine|sergent|chevalier|guerri\w+|mercenaire|gladiat\w+|commandant|"
                       r"paladin|chasseur|vétéran|agent de sécurité|brute)\b", re.I)
+_HOTHEAD = re.compile(r"\b(?:violente?|col[ée]ri\w+|bagarreu\w+|sanguin\w*|brutale?|impulsi\w+|belliqueu\w+|sang\s+chaud)\b", re.I)
 _COWARD = re.compile(r"\b(?:lâche|peureu\w+|craintif|craintive|couard\w*|trouillard\w*|nerveu\w+|timide)\b", re.I)
 
 _VILLAIN = re.compile(r"\b(?:bandits?|brigands?|cultistes?|assassins?|tueu\w+|nécromancien\w*|pirates?|pillards?|esclavagistes?|"
@@ -35,7 +36,7 @@ _INSULT = re.compile(r"\b(?:connards?|connasse|salauds?|salope|enculés?|abrutie
 _THEFT = re.compile(r"\b(?:vol(?:e|er|ons)(?!\s+(?:au|à|vers|en)\b)|dérob\w+|cambriol\w+|détrouss\w+|chaparde\w*|"
                     r"fai[st]\s+les\s+poches)\b", re.I)
 _THREAT = re.compile(r"\bmenac\w+|\bintimid\w+", re.I)
-_RUDE = re.compile(r"\bgifl\w+|\bcrach\w+\s+(?:sur|au|à)|\bbouscul\w+|\b(?:le|la|l['’]|lui|je)\s*pouss\w+\s+(?!la\s+porte)", re.I)
+_RUDE = re.compile(r"\bgifl\w+|\b(?:donn|met[st]?|mets|coll|envoi|balanc|flanqu)\w*\s+(?:lui\s+)?(?:une?|des)\s+(?:\w+\s+)?(?:gifle|claque|baffe)s?\b|\bcrach\w+\s+(?:sur|au|à)|\bbouscul\w+|\b(?:le|la|l['’]|lui|je)\s*pouss\w+\s+(?!la\s+porte)", re.I)
 _POISON = re.compile(r"\bempoisonn\w+|\bpoison\s+dans\b", re.I)
 _ARSON = re.compile(r"\bincendi\w+|\b(?:mets|met|mettre|boute|fous|fout|foutre)\s+(?:le\s+)?feu\b|"
                     r"\b(?:br[ûu]l|cram)\w*\s+(?:l['’]|la\s+|le\s+|cette\s+|ce\s+)\s*(?:auberge|maison|grange|taverne|b[âa]timent|"
@@ -75,6 +76,10 @@ def is_innocent(npc: dict[str, Any]) -> bool:
 def read_words(text: str) -> tuple[int, str]:
     """Gravité lisible dans les mots seuls : (niveau, nature). (-1, '') si rien n'est reconnu."""
     done = affirmed_clauses(text, social_memory._RE_NOT_DONE)
+    # Une menace garde son « sinon » et son « si tu ne parles pas » : les propositions seules les perdent.
+    if combat_intent.threatens(text) and any(re.search(r"\b(?:je|on|nous|ma|mon)\b|\bj['’]", c, re.I) for c in
+                                             affirmed_clauses(text, social_memory._RE_NOT_DONE)):
+        return 2, "menace"
     for level, kind, pattern in ((3, "incendie", _ARSON), (3, "poison", _POISON), (2, "vol", _THEFT),
                                  (2, "menace", _THREAT), (2, "brutalité", _RUDE)):
         if any(pattern.search(c) and re.search(r"\b(?:je|on|nous)\b|\bj['’]", text, re.I) for c in done):
@@ -130,6 +135,32 @@ def hint(text: str, victim: dict[str, Any] | None) -> str:
             "bascule). Les réactions sont proportionnées, et personne ne reste inerte face à un acte grave.")
 
 
+def _hardy(npc: dict[str, Any]) -> bool:
+    """Il répond par les armes : combattant, brigand, monstre ou caractère violent."""
+    about = f"{_about(npc)} {npc.get('personality', '')}"
+    return not _COWARD.search(about) and (
+        is_monster(npc) or bool(_FIGHTER.search(about) or _VILLAIN.search(about) or _HOTHEAD.search(about))
+        or int(npc.get("attack_bonus") or 0) >= 4)
+
+
+def threat_dc(npc: dict[str, Any]) -> int:
+    """Difficulté pour faire plier quelqu'un : un lâche cède vite, un guerrier ou un seigneur rarement."""
+    about = f"{_about(npc)} {npc.get('personality', '')}"
+    return 8 if _COWARD.search(about) else 15 if _hardy(npc) or is_notable(npc) else 12
+
+
+def answer(victim: dict[str, Any], kind: str, success: bool) -> str:
+    """Ce que fait la personne menacée ou malmenée : yield, attack, flee, alert ou refuse."""
+    if kind == "menace" and success:
+        return "yield"
+    about = f"{_about(victim)} {victim.get('personality', '')}"
+    if _COWARD.search(about):
+        return "flee"
+    if _hardy(victim):
+        return "attack"
+    return "refuse" if kind == "menace" and int(victim.get("relation", 0)) >= 20 else "alert"
+
+
 def reaction(npc: dict[str, Any], victim: dict[str, Any] | None, level: int) -> str:
     """Ce que fait un témoin : attack, flee, alert, protest, block, cold ou watch."""
     about = f"{_about(npc)} {npc.get('personality', '')}"
@@ -150,6 +181,10 @@ def reaction(npc: dict[str, Any], victim: dict[str, Any] | None, level: int) -> 
     return "flee" if level >= 4 else "alert"
 
 
+_ANSWER = {
+    "yield": "{} cède : la peur le fait parler ou obéir", "attack": "{} riposte aussitôt, le combat s'engage",
+    "flee": "{} prend peur et s'enfuit", "alert": "{} refuse et appelle à l'aide", "refuse": "{} encaisse, blessé, et refuse",
+}
 _TOLD = {
     "attack": "{} attaque pour de bon", "flee": "{} s'enfuit", "alert": "{} recule et appelle à l'aide",
     "protest": "{} reste, horrifié, et exige des explications", "block": "{} s'interpose et somme d'arrêter",
@@ -221,6 +256,8 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
         return [], [], f"POIDS DE L'ACTION : {level}/5, suite de : {title}. Ceux qui sont là continuent de réagir."
 
     facts = [f"⚖️ Gravité {level}/5 : {title}."]
+    if kind == "incendie":
+        facts.append("🔥 Le feu prend vraiment : on voit les flammes, quelqu'un doit les éteindre ou fuir.")
     if covert:
         return [], facts + ["🤫 Personne n'a rien vu."], (
             f"POIDS DE L'ACTION : {level}/5, {title}, mais personne ne l'a vu : aucun PNJ ne réagit pour l'instant.")
@@ -231,6 +268,17 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
         db.update_npc(vid, {"relation": int(now[vid]["relation"]) - _VICTIM_LOSS[level],
                             **({"mood": "Furieux" if _FIGHTER.search(_about(victim)) else "Choqué et blessé"
                                 if int(now[vid]["hp"]) < int(now[vid]["hp_max"]) else "Choqué"} if level >= 3 else {})})
+    if kind in ("menace", "brutalité") and victim and vid in now and not dead and vid not in fighting and vid not in captives:
+        act = answer(now[vid], kind, any(r.get("success") for r in rolls or []))
+        line = _ANSWER[act].format(vname)
+        if act == "attack":
+            fighters.append(now[vid])
+        elif act == "flee":
+            refuge = _run_away(engine, campaign_id, now[vid])
+            line += f" vers {refuge}" if refuge else ""
+        elif act == "yield":
+            db.update_npc(vid, {"mood": "Effrayé"})
+        told.append(line)
     for n in witnesses:
         act = reaction(n, victim, level)
         if act != "watch":
@@ -259,15 +307,15 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
             seen = [n for n in witnesses if reaction(n, victim, level) != "watch"]
             deeds.append({"victim": vid, "name": vname, "actor": hero["name"], "level": level, "what": title, "fact": fact_id,
                           "source": seen[0]["name"] if seen else "", "monster": bool(victim and is_monster(victim)),
-                          "at": _now(camp), "news": bool(seen),
-                          "guards": bool(callers) and (level >= 4 or kind == "agression")})
+                          "at": _now(camp), "news": bool(seen) and not is_remote(db, camp),
+                          "guards": bool(callers) and not is_remote(db, camp) and (level >= 4 or kind == "agression")})
             meta["deeds"] = deeds[-12:]
             db.update_campaign(campaign_id, {"director_meta": meta})
 
     foes = [{"name": n["name"], "npc_id": n["id"], "ac": n["ac"], "attack_bonus": n["attack_bonus"],
              "damage_dice": n["damage_dice"], "role": n["role"],
-             "innocent": not is_monster(n)} for n in fighters]
-    if level == 5 and dead and not is_monster(dead):
+             "innocent": is_innocent(n) if n["id"] == vid else not is_monster(n)} for n in fighters]
+    if level == 5 and dead and not is_monster(dead) and not is_remote(db, camp):
         guards = _guards(camp, min(4, len(db.list_players(campaign_id)) + 1))
         foes += guards
         told.append(f"{len(guards)} gardes accourent, arme au poing")
@@ -307,6 +355,11 @@ def _kindness(engine: Any, campaign_id: str, camp: dict[str, Any], npc: dict[str
     return [f"🤝 {npc['name']} apprécie le geste."]
 
 
+def is_remote(db: Any, camp: dict[str, Any]) -> bool:
+    """Loin des gens : ni garde, ni voisin, ni rumeur ne peut y venir de lui-même."""
+    return int((db.get_location(camp.get("current_location_id", "")) or {}).get("danger_level") or 1) >= 2
+
+
 def spread(engine: Any, campaign_id: str) -> list[str]:
     """Avec le temps, les gardes arrivent et la nouvelle atteint ceux qui n'étaient pas là."""
     db = engine.db
@@ -315,7 +368,7 @@ def spread(engine: Any, campaign_id: str) -> list[str]:
     facts, changed = [], False
     fighting = bool((camp.get("combat") or {}).get("active"))
     # Personne ne va chercher la garde au fond d'une grotte : elle attend que le groupe revienne parmi les gens.
-    remote = int((db.get_location(camp.get("current_location_id", "")) or {}).get("danger_level") or 1) >= 3
+    remote = is_remote(db, camp)
     for deed in meta.get("deeds") or []:
         age = _now(camp) - int(deed["at"])
         if deed.get("guards") and age >= GUARDS_AFTER and not fighting and not remote:

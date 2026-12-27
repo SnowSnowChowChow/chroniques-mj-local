@@ -243,12 +243,26 @@ def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, A
 def crossroads(engine: Any, snapshot: dict[str, Any], text: str) -> list[dict[str, Any]]:
     """Plusieurs passages encore inconnus et aucun choix du joueur : le MJ les montre, il ne choisit pas."""
     here = snapshot.get("current_location") or {}
-    if not (combat_intent.moves(text) or re.search(r"\bexplor\w*", text or "", re.I)):
+    if not (combat_intent.moves(text) or re.search(r"\b(?:explor|avanc|continu|poursuiv|suiv)\w*", text or "", re.I)):
         return []
+    if here.get("id") in ((snapshot["campaign"].get("director_meta") or {}).get("ways_shown") or []):
+        return []  # Déjà montrés : la suite est le choix des joueurs, même s'il est risqué.
     ways = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and not l["discovered"]
             and not engine.director.is_sealed(snapshot["campaign"]["id"], l)]
     named = any(_names_place(c, snapshot["locations"]) for c in affirmed_clauses(text))
     return ways if len(ways) >= 2 and not named else []
+
+
+def perilous(here: dict[str, Any], place: dict[str, Any]) -> bool:
+    """Un lieu encore inconnu, nettement plus dangereux que celui où l'on se trouve."""
+    danger = int(place.get("danger_level") or 1)
+    return not place.get("discovered") and danger >= 4 and danger >= int(here.get("danger_level") or 1) + 1
+
+
+def show_ways(db: Any, campaign_id: str, location_id: str) -> None:
+    meta = copy.deepcopy((db.get_campaign(campaign_id) or {}).get("director_meta") or {})
+    meta["ways_shown"] = [*(meta.get("ways_shown") or []), location_id]
+    db.update_campaign(campaign_id, {"director_meta": meta})
 
 
 def settle(engine: Any, campaign_id: str, people: list[dict[str, Any]], messages: list[dict[str, Any]], *, moved: bool) -> list[str]:
@@ -347,3 +361,17 @@ def come_round(engine: Any, campaign_id: str) -> list[str]:
         meta["down_turns"] = turns
         engine.db.update_campaign(campaign_id, {"director_meta": meta})
     return facts
+
+
+_LIGHT = re.compile(r"\ballum\w*\s+(?:l['’]|la\s+|une\s+|ma\s+|notre\s+|sa\s+)(torche|lanterne|lampe|bougie)\b", re.IGNORECASE)
+
+
+def light(players: list[dict[str, Any]], text: str) -> list[str]:
+    """« J'allume la torche » : elle est peut-être dans le sac d'un compagnon, le MJ n'a pas à la refuser."""
+    asked = _LIGHT.search(text)
+    if not asked:
+        return []
+    thing = asked[1].casefold()
+    owner = next((p for p in players for i in p.get("inventory") or []
+                  if thing in str(i.get("name", "")).casefold() and int(i.get("quantity") or 1) > 0), None)
+    return [f"🔥 La {thing} de {owner['name']} s'allume et éclaire les alentours."] if owner else []

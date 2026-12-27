@@ -487,7 +487,7 @@ class GMOrchestrator:
 
     def _build_stable_system_prompt(self, camp: dict[str, Any], *, resolved: bool = False) -> str:
         """Préfixe système compact et 100 % stable → ~90 %+ de réutilisation du KV cache GPU !"""
-        mechanics = """1. Le moteur a déjà tranché. Aucun jet ni ordre mécanique. Commence par [NARRATEUR].""" if resolved else """
+        mechanics = """1. Le moteur a déjà tranché. Aucun jet ni ordre mécanique. Commence par le résultat, ou par la parole du PNJ interpellé.""" if resolved else """
 1. Si le joueur frappe un adversaire vivant, ouvre le combat hors combat ou attaque pendant le combat :
    [COMBAT_START: reason=Agression | enemies=NomDuPNJ:18:12:3:1d6+1]
    [COMBAT_ACTION: type=attack target=Nom]
@@ -509,7 +509,8 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
 3. ANTI-RÉPÉTITION & COHÉRENCE PHYSIQUE :
    - INTERDIT de répéter la météo (ex: brume), la même phrase d'ouverture ou une réplique déjà dite par un PNJ : chaque tour DOIT apporter une information neuve ou faire progresser concrètement la situation.
    - Hors OTAGES listés, les postures temporaires (arme sous la gorge, main levée, accroupi) cessent dès que le personnage change d'action ou se déplace : ne les répète jamais aux tours suivants.
-   - Réponse à la mesure de l'action : une ou deux phrases pour un geste simple, jamais de tirade ni de question finale rituelle. Aucun anglicisme, aucun mot anglais. Respecte strictement les jets, PV, le DIRECTEUR D'HISTOIRE et les secrets PNJ : ne révèle JAMAIS [CACHE] tant que [CRAQUAGE] n'est pas satisfait. Si un ⚠️ ÉVÉNEMENT OBLIGATOIRE est donné, mets-le en scène immédiatement !
+   - Une porte n'est fermée à clé que si le lieu ou un fait le dit. Si `move_to_location` est rempli, le récit montre le groupe arrivé ; si le passage est bloqué, laisse-le vide.
+   - Pas de mesure inutile (centimètres, demi-pas) ni de détail déjà donné. Réponse à la mesure de l'action, sans question finale rituelle. Aucun anglicisme, aucun mot anglais. Respecte strictement les jets, PV, le DIRECTEUR D'HISTOIRE et les secrets PNJ : ne révèle JAMAIS [CACHE] tant que [CRAQUAGE] n'est pas satisfait. Si un ⚠️ ÉVÉNEMENT OBLIGATOIRE est donné, mets-le en scène immédiatement !
    INTERDIT absolu d'écrire une réflexion, analyse ou note interne (jamais de [réflexion], [analyse], [note], <think>).
 4. En toute fin (APRÈS les répliques) :
    - Mets l'id `[clue_...]` dans `clues_found` dès qu'un indice est repéré, le nom du PNJ dans `secrets_cracked` dès que son secret craque, et `[node_...]` dans `nodes_resolved` si l'étape est conclue.
@@ -541,7 +542,10 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         camp = snapshot["campaign"]
         loc = snapshot.get("current_location") or {}
         loc_map = {l["id"]: l["name"] for l in snapshot["locations"]}
-        connected_names = [f"{loc_map.get(cid, cid)} ({cid})" for cid in (loc.get("connections") or [])]
+        places = {l["id"]: l for l in snapshot["locations"]}
+        perilous = {cid for cid in (loc.get("connections") or []) if cid in places and party.perilous(loc, places[cid])}
+        connected_names = [f"{loc_map.get(cid, cid)} ({cid})" + (" [GRAND DANGER : montre-en un signe avant qu'on y entre]" if cid in perilous else "")
+                           for cid in (loc.get("connections") or [])]
         revealed = [
             f"{npc['name']} : {npc['secrets']}" for npc in snapshot.get("npcs", [])
             if npc.get("secret_revealed") and npc.get("secrets")
@@ -652,7 +656,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             for tok in re.findall(r"[a-zàâçéèêëîïôûùüÿñæœ]{4,}", (item.get("name") or "").lower())
         }
         watch_motifs = [
-            "brume", "obsidienne", "deux centimètres", "quarante-deux", "éponge",
+            "brume", "obsidienne", "quarante-deux", "éponge",
             "tablier", "cernés", "voile gris", "collante", "tonne",
         ]
         overused: list[str] = []
@@ -675,6 +679,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                 overused.append(w)
                 if len(overused) >= 6:
                     break
+        overused += [g for g in brevity.refrains(recent_gm_texts, protected_names) if g not in overused]
         anti_rep_line = (
             f"\nANTI-RÉPÉTITION : N'utilise PAS ces termes/détails déjà répétés récemment ({', '.join(overused)}) ; "
             "varie ton ouverture, ne répète aucune phrase déjà dite et fais avancer l'action."
@@ -786,8 +791,13 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                if combat_intent.moves(player_text) else "")
             + (f"\n🧭 TRAJET : le groupe va à {goal['name']}, chemin connu et libre. Il y ARRIVE ce tour : décris l'arrivée et écris "
                f"move_to_location={goal['id']}." if goal else "")
-            + (f"\n🚪 PASSAGES : {' ; '.join(c['name'] for c in choices)}. Le joueur n'a pas dit lequel : montre chacun en quelques "
-               "mots, sans dire ce qui s'y cache, et arrête-toi là. Le groupe ne bouge pas." if choices else "")
+            + (f"\n🚪 PASSAGES : {' ; '.join(c['name'] + (' (de loin le plus dangereux)' if c['id'] in perilous else '') for c in choices)}. "
+               "Le joueur n'a pas dit lequel : montre chacun en quelques mots, sans dire ce qui s'y cache, et arrête-toi là. "
+               "Pour le plus dangereux, donne un signe d'alarme net (bruit, odeur, lueur). Le groupe ne bouge pas." if choices else "")
+            + ("\n🚪 Les passages ont déjà été montrés. Si le joueur en désigne un, même par une description, emmène le groupe ; "
+               "s'il ne dit pas lequel, demande-le en une phrase."
+               if not choices and not goal and combat_intent.moves(player_text)
+               and loc.get("id") in ((camp.get("director_meta") or {}).get("ways_shown") or []) else "")
             + ("\n✨ MAGIE : le moteur a déjà lancé le sort et tout décidé (dégâts, soins, états, emplacements). Montre exactement cet "
                "effet, rien de plus, et n'invente aucun autre sort." if any(f.startswith("✨") and re.search(r" (?:lance|utilise) ", f)
                                                                              for f in facts) else "")
@@ -992,6 +1002,7 @@ MÉCANIQUE : {facts_block}"""
         budget: brevity.Budget | None = None,
         called: frozenset[str] = frozenset(),
         heard: str = "",
+        thought: int = 1,
     ) -> dict[str, Any]:
         """Exécute une passe LLM streamée couplée en parallèle au worker FasterQwen3TTS sub-seconde."""
         loc_id = snapshot["campaign"].get("current_location_id", "")
@@ -1012,7 +1023,8 @@ MÉCANIQUE : {facts_block}"""
         down = {b["on"] for b in blows.read(facts or []) if b["down"]}
         living = [n["name"] for n in [*snapshot["players"], *snapshot["npcs"]]
                   if n.get("is_alive", True) and n["name"] not in down]
-        omitted_gesture = False
+        omitted_gesture = opened = False
+        held_intro = ""
         watch = blows.Watch(facts or [], [p["name"] for p in snapshot["players"]],
                             [c["name"] for c in fight.get("combatants") or [] if c["kind"] == "enemy"], bool(fight.get("active")))
         saved_messages: list[dict[str, Any]] = []
@@ -1254,7 +1266,7 @@ MÉCANIQUE : {facts_block}"""
             return None
 
         async def _emit_routed_sentence(piece: str, force_narrator: bool = False) -> None:
-            nonlocal omitted_gesture
+            nonlocal omitted_gesture, opened, held_intro
             # « L'horloge [clk_rituel] passe de 5/6 » : cuisine interne, pas du récit.
             if re.search(r"\b(?:clk|clue|node|npc|loc)_\w+", piece or ""):
                 return
@@ -1332,6 +1344,11 @@ MÉCANIQUE : {facts_block}"""
                 txt = watch.fix(txt)
                 if not txt:
                     return
+                txt = brevity.tidy(txt)
+                if not opened and not watch.active and brevity.idle_opening(txt, [p["name"] for p in snapshot["players"]]):
+                    opened, held_intro = True, txt  # Gardée seulement si rien d'autre ne suit.
+                    return
+            opened = True
             if not budget.allow("narrator" if use_narrator else "npc", txt):
                 return
 
@@ -1349,6 +1366,13 @@ MÉCANIQUE : {facts_block}"""
             if len(norm_cur) >= 34:
                 recent_sentences_norm.add(norm_cur)
             await _publish_delta(txt + " ")
+
+        async def _unhold() -> None:
+            """Le récit se résumait à sa phrase d'ouverture : elle est la réponse."""
+            nonlocal held_intro
+            if held_intro and budget.empty:
+                line, held_intro = held_intro, ""
+                await _emit_routed_sentence(line, force_narrator=True)
 
         async def _drain_pending_line(flush: bool = False) -> None:
             nonlocal pending_line, npc_quote_open, npc_block_said, npc_citing
@@ -1571,25 +1595,29 @@ MÉCANIQUE : {facts_block}"""
         line_started_with_bracket = False
         header_resolved = False
 
+        # `thought` : la seconde passe raconte un résultat déjà tranché, elle réfléchit trois fois moins.
+        think = max(0, int(settings.get("llm_think_tokens", 0) or 0)) // thought
+
         async def tokens():
             if interlocutor:
                 answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
-                                                  max_tokens=128, temperature=0.55)
+                                                  max_tokens=60 + 2 * budget.npc_words, temperature=0.55, think=think)
                 line = npc_dialogue.spoken_line(blows.latin_only(answer), json.loads(user_prompt)["paroles"],
-                                                keep=3)
+                                                keep=budget.npc_sentences)
                 if not line or npc_dialogue.overrides_player(line, snapshot["players"]):
                     line = "Je préfère ne pas me prononcer."
                 await _set_declared_speaker("npc", interlocutor["id"], interlocutor["name"], interlocutor["mood"])
                 await _append_spoken_delta(" ".join(line.split()), flush=True)
                 timings["t_first_token"] = round(time.perf_counter() - t_turn_start, 3)
                 return
-            async for token in llama_service.stream_chat(
+            async for token in brevity.formatted(llama_service.stream_chat(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 temperature=float(settings.get("llm_temperature", 0.78)),
                 # Assez long pour que [STATE], [MEMORY] et [SUGGESTIONS] ne soient pas coupés.
-                max_tokens=700,
-            ):
+                max_tokens=700 if budget.words <= 60 and not budget.free else 900,
+                think=think,
+            ), budget):
                 yield blows.latin_only(token)
 
         try:
@@ -1674,6 +1702,8 @@ MÉCANIQUE : {facts_block}"""
             if intercept_plan is None and line_buf.strip():
                 await _process_line_header(line_buf, True)
             if intercept_plan is None:
+                await _finish_current_speaker()
+                await _unhold()
                 await _finish_current_speaker()
         except Exception as exc:
             logger.exception("Erreur pendant le stream LLM: %s", exc)
@@ -1773,6 +1803,19 @@ MÉCANIQUE : {facts_block}"""
         if target and target.get("encounter_key") and gesture != "attack" and target["id"] not in npcs:
             return "", None
         return gesture, target
+
+    @staticmethod
+    def _discovering(snapshot: dict[str, Any], text: str, goal: dict[str, Any] | None, choices: list[dict[str, Any]]) -> bool:
+        """Le groupe est sur le point d'entrer dans un lieu qu'il n'a jamais vu : le récit doit pouvoir le peindre."""
+        if goal or choices or not (combat_intent.moves(text) or re.search(r"\b(?:avanc|continu|poursuiv|suiv|explor)\w*", text or "", re.I)):
+            return False
+        ways = (snapshot.get("current_location") or {}).get("connections") or []
+        return any(l["id"] in ways and not l["discovered"] for l in snapshot["locations"])
+
+    def _threat(self, campaign_id: str, player: dict[str, Any], npc: dict[str, Any]) -> tuple[dict[str, Any], str]:
+        stats = player.get("stats") or {}
+        stat = "FOR" if int(stats.get("FOR", 10)) > int(stats.get("CHA", 10)) else "CHA"
+        return self.engine.execute_skill_check(campaign_id, player["id"], stat, "Intimidation", consequences.threat_dc(npc))
 
     def _violent_roll(self, snapshot: dict[str, Any], plan: dict[str, Any], text: str) -> dict[str, Any] | None:
         """Le modèle demande un simple jet pour un coup : sans cette lecture, il touche sans jamais blesser."""
@@ -1976,6 +2019,8 @@ MÉCANIQUE : {facts_block}"""
         if action_type == "narrative" and player and not interlocutor and int(player["hp"]) > 0:
             friend_hit = party.struck_hero(player_text, player, snapshot["players"], [
                 *snapshot["present_npcs"], *(c for c in snapshot["combat"].get("combatants") or [] if c["kind"] == "enemy")])
+        elif action_type == "combat_attack" and player and int(player["hp"]) > 0:
+            friend_hit = next((p for p in snapshot["players"] if p["id"] == target_id and p["id"] != player["id"]), None)
         if action_type in ("narrative", "combat_attack") and player and not interlocutor and not friend_hit:
             if action_type == "combat_attack" and int(player["hp"]) <= 0:
                 raise npc_dialogue.DialogueError("Ce héros doit reprendre connaissance avant d'attaquer.")
@@ -2048,7 +2093,7 @@ MÉCANIQUE : {facts_block}"""
             {
                 "type": "gm_status",
                 "status": "thinking",
-                "detail": f"Le MJ ({llama_service.active_model_label()}) répond en direct...",
+                "detail": "🧠 Le MJ réfléchit…" if settings.get("llm_think_tokens") else "Le MJ répond…",
             }
         )
 
@@ -2115,8 +2160,11 @@ MÉCANIQUE : {facts_block}"""
             called = party.called(self.engine, snapshot, player_text)
             goal = party.destination(self.engine, snapshot, player_text)
             choices = [] if goal else party.crossroads(self.engine, snapshot, player_text)
+            facts.extend(party.light(snapshot["players"], player_text))
+            if choices:
+                party.show_ways(self.db, campaign_id, loc_id)
         # 3. Si action de combat explicite via bouton UI → exécution déterministe immédiate (0 ms LLM)
-        if action_type in ("combat_attack", "combat_item", "combat_defend", "combat_flee") and (snapshot.get("combat") or {}).get("active"):
+        if not friend_hit and action_type in ("combat_attack", "combat_item", "combat_defend", "combat_flee") and (snapshot.get("combat") or {}).get("active"):
             old_round = int((snapshot.get("combat") or {}).get("round", 1))
             act_map = {
                 "combat_attack": "attack",
@@ -2151,7 +2199,7 @@ MÉCANIQUE : {facts_block}"""
         elif friend_hit:
             # Un héros en frappe un autre : vrais dés et vraie fiche, jamais un ennemi à son nom.
             rolls, facts = self.engine.strike_hero(
-                campaign_id, player, friend_hit, combat_intent.weapon_named(player_text, player.get("inventory") or []),
+                campaign_id, player, friend_hit, item_name or combat_intent.weapon_named(player_text, player.get("inventory") or []),
                 self._improvised(player, player_text))
             allow_roll = False
             snapshot = self.engine.get_snapshot(campaign_id)
@@ -2249,7 +2297,17 @@ MÉCANIQUE : {facts_block}"""
             present = snapshot["present_npcs"]
             victim = consequences.aimed(present, player_text)
             level, kind = consequences.weigh(player_text, victim)
-            if consequences.uncertain(kind):
+            if kind == "menace" and victim and victim["id"] not in self.engine.captives(campaign_id):
+                # Une menace se joue aux dés tout de suite, et la réponse dépend du caractère de la cible.
+                t_roll, t_fact = self._threat(campaign_id, player, victim)
+                c_rolls, c_facts, weight = consequences.apply(
+                    self.engine, campaign_id, scene_before, player, player_text, target=victim, rolls=[t_roll])
+                rolls, facts = rolls + [t_roll] + c_rolls, facts + [t_fact] + c_facts
+                weighed, allow_roll = True, False
+                snapshot = self.engine.get_snapshot(campaign_id)
+                await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
+                await _emit({"type": "state_update", "state": snapshot})
+            elif consequences.uncertain(kind):
                 weight = consequences.hint(player_text, victim)  # un jet peut encore tout changer
             else:
                 c_rolls, c_facts, weight = consequences.apply(self.engine, campaign_id, scene_before, player, player_text)
@@ -2262,8 +2320,13 @@ MÉCANIQUE : {facts_block}"""
                     await _emit({"type": "state_update", "state": snapshot})
         elif player and interlocutor and consequences.read_words(speech)[1] in ("insulte", "menace"):
             # Parler à quelqu'un n'autorise pas tout : l'insulte et la menace comptent aussi en dialogue direct.
+            t_rolls = []
+            if consequences.read_words(speech)[1] == "menace":
+                t_roll, t_fact = self._threat(campaign_id, player, interlocutor)
+                t_rolls, facts = [t_roll], facts + [t_fact]
             c_rolls, c_facts, _ = consequences.apply(
-                self.engine, campaign_id, scene_before, player, speech, target=interlocutor)
+                self.engine, campaign_id, scene_before, player, speech, target=interlocutor, rolls=t_rolls)
+            c_rolls = t_rolls + c_rolls
             rolls, facts, weighed = rolls + c_rolls, facts + c_facts, True
             interlocutor = self.db.get_npc(interlocutor["id"])
             snapshot = self.engine.get_snapshot(campaign_id)
@@ -2284,7 +2347,10 @@ MÉCANIQUE : {facts_block}"""
         def sized() -> brevity.Budget:
             """Longueur permise, recalculée quand le moteur a parlé."""
             return brevity.plan(player_text, facts, fighting=bool((snapshot.get("combat") or {}).get("active")) or started_in_combat,
-                                events=bool(turn_director_events), arriving=bool(goal or choices))
+                                events=bool(turn_director_events), arriving=bool(goal), choices=len(choices),
+                                discovering=self._discovering(snapshot, player_text, goal, choices),
+                                level=consequences.weigh(player_text, victim, gesture)[0] if weight or gesture in (
+                                    "attack", "seize", "execute") else 0)
 
         budget = sized()
         if interlocutor and talks.get(interlocutor["id"], {}).get("end"):
@@ -2430,6 +2496,7 @@ MÉCANIQUE : {facts_block}"""
                 budget=budget,
                 called=near,
                 heard=player_text,
+                thought=3,
             )
 
         if not pass_res["messages"] and rolls and not interlocutor and not quotes:
@@ -2442,9 +2509,16 @@ MÉCANIQUE : {facts_block}"""
                             + (blows.describe(facts) or " ".join(f for f in facts if f.startswith("Jet de "))
                                or next(iter(facts), "Aucun effet confirmé.")),
                 rolls_for_first_msg=rolls, allow_roll=False, emit=_emit, t_turn_start=t_turn_start, facts=facts,
-                budget=sized())
+                budget=sized(), thought=3)
             pass_res["messages"] = retry["messages"]
             pass_res["timings"] = {**(retry.get("timings") or {}), "narration_retry": True}
+        elif not pass_res["messages"] and not rolls and not interlocutor and not quotes and not pass_res.get("intercept_plan"):
+            # Tout a été écarté ou rien n'est venu : on redemande une fois plutôt que d'afficher un silence.
+            pass_res = await self._run_streamed_pass(
+                campaign_id=campaign_id, snapshot=snapshot, actual_pid=actual_pid,
+                system_prompt=self._build_stable_system_prompt(snapshot["campaign"], resolved=True),
+                user_prompt=user_prompt, rolls_for_first_msg=rolls, allow_roll=False, emit=_emit,
+                t_turn_start=t_turn_start, facts=facts, budget=sized(), called=near, heard=player_text, thought=3)
         saved_messages = pass_res["messages"]
         if interlocutor and saved_messages and saved_messages[0]["speaker_id"] == interlocutor["id"]:
             npc_dialogue.record(self.db, interlocutor, actual_pname, speech, saved_messages[0]["text"])

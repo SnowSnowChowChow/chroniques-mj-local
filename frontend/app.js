@@ -1090,6 +1090,11 @@
     const enemyOptions = livingEnemies
       .map((e) => `<option value="${e.id}" ${e.id === state.combatTarget ? "selected" : ""}>${escapeHtml(e.name)} (${e.hp}/${e.hp_max} PV)</option>`)
       .join("");
+    // On a le droit de frapper n'importe qui, même un allié : il est listé à part, jamais choisi d'office.
+    const friends = (state.snapshot.players || []).filter((p) => p.id !== state.selectedPlayerId && p.hp > 0);
+    if (friends.some((p) => p.id === state.combatFriend)) state.combatTarget = state.combatFriend;
+    const friendOptions = friends.length ? `<optgroup label="Frapper un allié">${friends
+      .map((p) => `<option value="${p.id}" ${p.id === state.combatFriend ? "selected" : ""}>${escapeHtml(p.name)}</option>`).join("")}</optgroup>` : "";
     const weapons = (getSelectedPlayer()?.inventory || []).filter((i) => i.kind === "weapon")
       .sort((a, b) => !!b.equipped - !!a.equipped);
     const weaponOptions = weapons.map((w) => `<option ${w.name === state.combatWeapon ? "selected" : ""}>${escapeHtml(w.name)}</option>`).join("");
@@ -1112,7 +1117,7 @@
         </div>
         <div class="battle-map-canvas" id="battleMapCanvas"></div>
         ${state.mapBig && canMove ? `<div class="battle-map-actions">
-          <button class="btn btn-gold" data-map-act="btnCombatAttack">⚔️ Attaquer ${escapeHtml(livingEnemies.find((e) => e.id === state.combatTarget)?.name || "")}</button>
+          <button class="btn btn-gold" data-map-act="btnCombatAttack">⚔️ Attaquer ${escapeHtml([...livingEnemies, ...friends].find((e) => e.id === state.combatTarget)?.name || "")}</button>
           <button class="btn btn-outline" data-map-act="btnCombatDefend">🛡️ Se défendre (fin du tour)</button>
         </div>` : ""}
       </div>` : ""}
@@ -1120,7 +1125,7 @@
       ${rowsHtml}
 
       <div class="section-mini-title" style="margin-top:12px;">${waiting ? `⏳ C'est à ${escapeHtml(actor.name)} d'agir` : "Actions rapides de combat"}</div>
-      <select id="combatTargetSelect" style="width:100%;margin-bottom:6px;">${enemyOptions}</select>
+      <select id="combatTargetSelect" style="width:100%;margin-bottom:6px;">${enemyOptions}${friendOptions}</select>
       ${weapons.length > 1 ? `<select id="combatWeaponSelect" aria-label="Arme" style="width:100%;margin-bottom:6px;">${weaponOptions}</select>` : ""}
       <div class="combat-actions-box">
         <button class="btn btn-gold btn-sm" id="btnCombatAttack" ${lock}>⚔️ Attaquer</button>
@@ -1161,6 +1166,7 @@
         big: state.mapBig,
         onTarget: (id) => {
           state.combatTarget = id;
+          state.combatFriend = null;
           renderCombatPanel();
         },
         onMove: (x, y) =>
@@ -1173,6 +1179,7 @@
     }
     $("combatTargetSelect").onchange = (ev) => {
       state.combatTarget = ev.target.value;
+      state.combatFriend = friends.some((p) => p.id === ev.target.value) ? ev.target.value : null;
       renderCombatPanel();
     };
     if ($("combatWeaponSelect")) $("combatWeaponSelect").onchange = (ev) => (state.combatWeapon = ev.target.value);
@@ -1180,7 +1187,8 @@
       api(`/api/campaigns/${state.campaignId}/combat/end`, { method: "POST" }).catch((err) => toast(err.message));
     $("btnCombatAttack").onclick = () => {
       const tid = $("combatTargetSelect")?.value;
-      const tname = livingEnemies.find((e) => e.id === tid)?.name || "l'ennemi";
+      const tname = [...livingEnemies, ...friends].find((e) => e.id === tid)?.name || "l'ennemi";
+      state.combatFriend = null; // Un coup sur un allié ne se répète pas par inadvertance.
       const weapon = $("combatWeaponSelect")?.value || null;
       sendTextAction(`J'attaque ${tname}${weapon ? ` avec ${weapon}` : ""} !`, "combat_attack", tid, weapon);
     };
@@ -2021,6 +2029,7 @@
     $("setTtsEngine").value = info.settings.tts_engine;
     $("setSttModel").value = info.settings.stt_model;
     $("setAudioBroadcast").value = info.settings.audio_broadcast_mode;
+    $("setThink").value = String(info.settings.llm_think_tokens ?? 150);
     $("setTtsEnabled").checked = !!info.settings.tts_enabled;
     $("setLanEnabled").checked = info.lan_enabled !== false;
 
@@ -2895,6 +2904,7 @@
             stt_model: $("setSttModel").value,
             audio_broadcast_mode: $("setAudioBroadcast").value,
             tts_enabled: $("setTtsEnabled").checked,
+            llm_think_tokens: Number($("setThink").value || 0),
             lan_enabled: $("setLanEnabled").checked,
           }),
         });

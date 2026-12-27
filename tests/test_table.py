@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from test_consequences import Scene  # noqa: E402
 
-from backend import blows, brevity, combat_intent, party, visible  # noqa: E402
+from backend import blows, brevity, combat_intent, consequences, party, visible  # noqa: E402
 from backend.gm_orchestrator import _not_french  # noqa: E402
 
 
@@ -73,6 +73,61 @@ class BlowTests(Scene):
         self.npc("Marthe")
         result = await self.says("Je la regarde.", "[NARRATEUR] Le vent souffle. Marthe s'affaisse, sans vie. Une chope roule.")
         self.assertNotIn("Marthe", " ".join(m["text"] for m in result["messages"]))
+
+
+class ThreatTests(Scene):
+    """Une menace se joue aux dés, puis chacun répond selon son caractère."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.alone()
+
+    async def threat(self, dice: int, text: str = "Je menace Aubin avec ma dague.", **npc):
+        self.dice(dice)
+        npc = self.npc("Aubin", hp=60, hp_max=60, **npc)
+        return self.db.get_npc(npc["id"]), await self.says(text)
+
+    async def test_a_fighter_strikes_back(self) -> None:
+        _, result = await self.threat(1, role="Mercenaire")
+        self.assertTrue(self.combat().get("active"), result["facts"])
+
+    async def test_a_coward_runs(self) -> None:
+        npc, _ = await self.threat(1, role="Commis", personality="Peureux.")
+        self.assertFalse(self.combat().get("active"))
+        self.assertNotEqual(self.db.get_npc(npc["id"])["location_id"], self.here)
+
+    async def test_a_villager_calls_for_help(self) -> None:
+        _, result = await self.threat(1)
+        self.assertTrue(any("appelle à l'aide" in f for f in result["facts"]), result["facts"])
+
+    async def test_a_good_threat_makes_anyone_yield(self) -> None:
+        npc, result = await self.threat(20, "Parle Aubin, ou je t'égorge.", role="Mercenaire")
+        self.assertTrue(any("cède" in f for f in result["facts"]), result["facts"])
+        self.assertFalse(self.combat().get("active"))
+        self.assertEqual(self.db.get_npc(npc["id"])["hp"], 60)
+
+    async def test_a_slap_angers_a_fighter(self) -> None:
+        _, result = await self.threat(1, "Je mets une gifle à Aubin.", role="Mercenaire")
+        self.assertTrue(self.combat().get("active"), result["facts"])
+
+    async def test_plain_blows_have_real_dice(self) -> None:
+        for text in ("Je tape Aubin.", "Je mets une droite à Aubin.", "Je tabasse Aubin."):
+            self.db.update_campaign(self.cid, {"combat": {"active": False}, "director_meta": {}})
+            npc, result = await self.threat(15, text, ac=5)
+            self.assertLess(self.db.get_npc(npc["id"])["hp"], 60, (text, result["facts"]))
+            self.db.update_npc(npc["id"], {"is_alive": False, "name": "Ancien"})
+
+    def test_friendly_words_are_not_blows(self) -> None:
+        for text in ("Je tape sur l'épaule d'Aubin.", "Je tape à la porte d'Aubin.", "Je range ma dague.", "Je sors ma dague."):
+            self.assertEqual(combat_intent.read(text, [{"id": "a", "name": "Aubin"}])[0], "", text)
+            self.assertFalse(combat_intent.threatens(text), text)
+
+    async def test_the_attack_button_may_aim_at_a_friend(self) -> None:
+        self.dice(15)
+        self.engine.start_combat(self.cid, [{"name": "Brute", "hp_max": 60}], first=self.hero["id"])
+        before = self.db.get_player(self.friend["id"])["hp"]
+        result = await self.says(f"J'attaque {self.friend['name']} !", action_type="combat_attack", target_id=self.friend["id"])
+        self.assertLess(self.db.get_player(self.friend["id"])["hp"], before, result["facts"])
 
 
 class HeroTests(Scene):
@@ -189,6 +244,28 @@ class PlaceTests(Scene):
         self.assertIn("PASSAGES", self.prompts[-1])
         self.assertEqual(self.place(), self.cave["id"])
 
+    async def test_shown_ways_are_asked_only_once(self) -> None:
+        for name, danger in (("La Galerie Basse", 2), ("La Crypte Bleue", 5)):
+            made = self.db.upsert_location(self.cid, {"name": name, "danger_level": danger, "discovered": False, "connections": []})
+            here = self.db.get_location(self.cave["id"])
+            self.db.upsert_location(self.cid, {**here, "connections": [*here["connections"], made["id"]]})
+        self.db.update_campaign(self.cid, {"current_location_id": self.cave["id"]})
+        await self.says("On suit les traces.")
+        self.assertIn("La Crypte Bleue (de loin le plus dangereux)", self.prompts[-1])
+        self.assertNotIn("La Galerie Basse (de loin", self.prompts[-1])
+        await self.says("On prend le passage d'où vient la lueur.", '[NARRATEUR] Le froid monte.\n[STATE] {"move_to_location": "La Crypte Bleue"}')
+        self.assertEqual(self.place(), made["id"])
+
+    async def test_nobody_calls_the_guards_from_a_cave(self) -> None:
+        self.npc("Gervais", hp=40, hp_max=40, ac=5, location_id=self.cave["id"])
+        self.npc("Linette", location_id=self.cave["id"])
+        self.db.update_campaign(self.cid, {"current_location_id": self.cave["id"]})
+        await self.says("J'attaque Gervais.")
+        self.engine.stop_assault(self.cid)
+        self.db.update_campaign(self.cid, {"combat": {"active": False}, "current_location_id": self.here})
+        self.engine.advance_world_minutes(self.cid, 90)
+        self.assertEqual(consequences.spread(self.engine, self.cid), [])
+
     async def test_opened_doors_and_fallen_foes_stay_so(self) -> None:
         await self.says("J'ouvre la cage de gauche.", "[NARRATEUR] La cage de gauche s'ouvre en grinçant.")
         self.engine.start_combat(self.cid, [{"name": "Rat géant", "hp_max": 4}])
@@ -289,6 +366,49 @@ class LengthTests(Scene):
         before = self.db.get_campaign(self.cid)["world_minutes"]
         await self.says("Je m'assois.", self.LONG + '\n[STATE] {"elapsed_minutes": 12}')
         self.assertEqual(self.db.get_campaign(self.cid)["world_minutes"], before + 12)
+
+    async def test_the_game_master_picks_a_format(self) -> None:
+        self.alone()
+        res = await self.says("Je m'assois encore.", f"[FORMAT: expéditif]\n{self.LONG}")
+        self.assertEqual(res["messages"][0]["text"], "La chaise craque sous ton poids. Le feu baisse dans l'âtre.")
+        rich = ("[FORMAT: grande scène]\n[NARRATEUR] Un cor sonne au loin. Des cavaliers franchissent le pont. Leurs capes claquent. "
+                "Les enfants courent se cacher. Un vieillard tombe à genoux. La reine lève la main.")
+        res = await self.says("Je tends la main.", rich)
+        self.assertEqual(res["messages"][0]["text"], rich.split("] ", 1)[1].split("[NARRATEUR] ")[-1])
+
+    async def test_thoughts_never_reach_the_table(self) -> None:
+        async def stream():
+            for token in ("<thi", "nk>Le coupable", " est Aubin</th", "ink>[FOR", "MAT: normal]\n[NARR", "ATEUR] Il pleut."):
+                yield token
+        budget = brevity.Budget(free=True)
+        self.assertEqual("".join([t async for t in brevity.formatted(stream(), budget)]), "[NARRATEUR] Il pleut.")
+        self.assertEqual(budget.sentences, 4)
+
+    async def test_a_companion_lends_the_torch(self) -> None:
+        self.db.update_player(self.friend["id"], {"inventory": [{"id": "t", "name": "Torche de résine", "kind": "misc", "quantity": 1}]})
+        res = await self.says("J'allume la torche.")
+        self.assertTrue(any("torche" in f and "s'allume" in f for f in res["facts"]), res["facts"])
+        self.assertEqual(party.light([], "J'allume la torche."), [])
+
+    async def test_fire_really_takes(self) -> None:
+        self.npc("Aubin")
+        res = await self.says("Je mets le feu à l'auberge.")
+        self.assertTrue(any("Le feu prend vraiment" in f for f in res["facts"]), res["facts"])
+
+    async def test_an_empty_answer_is_asked_again(self) -> None:
+        self.alone()
+        res = await self.says("Je regarde le ciel.", "[STATE] {}")
+        self.assertGreaterEqual(len(self.prompts), 2)
+        self.assertTrue(res["messages"])
+
+    async def test_useless_openings_and_tics_go(self) -> None:
+        self.alone()
+        name = self.hero["name"].split()[0]
+        res = await self.says("Je lui demande son nom.", f"[NARRATEUR] {name} s'avance et pose sa question. Sa lance baisse de deux centimètres.")
+        self.assertEqual([m["text"] for m in res["messages"]], ["Sa lance baisse."])
+        res = await self.says("Je regarde le ciel.", f"[NARRATEUR] {name} regarde le ciel gris.")
+        self.assertEqual([m["text"] for m in res["messages"]], [f"{name} regarde le ciel gris."])
+        self.assertEqual(brevity.tidy("Il recule d'un pas, puis avance d'un pas lourd."), "Il recule, puis avance d'un pas lourd.")
 
     def test_strong_moments_get_more_room(self) -> None:
         simple = brevity.plan("Je m'assois.", []).words

@@ -19,6 +19,8 @@ _HIT = (r"(?:donn|met[st]?|mets|envoi|coll|ass[èe]n|port|flanqu)\w*\s+(?:\w+\s+
         r"(?:lanc|balanc|jet)\w*\b(?!.{0,20}\b(?:un|une|mon|des|les|le|quelques)\s+(?:\w+\s+)?(?:regard|œil|oeil|sourire|mot|dés?)s?\b)(?!.{0,20}\bcoups?\s+d['’]\s*(?:œil|oeil)).{0,40}?\b(?:sur|dans|contre|au\s+visage|[àa]\s+la\s+(?:t[êe]te|figure))|"
         r"[ée]trangl\w*|taillad\w*|foudroi\w*|fracass\w*|charcut\w*|attaqu\w*|frapp\w*|poignard\w*|transperc\w*|embroch\w*|cogn\w*|bless\w*|assomm\w*|"
         r"tir\w*\b.{0,40}?\b(?:sur|dans|dessus)|plant\w*\b.{0,40}?\bdans|jett\w*\s+sur|me\s+bats?\b.{0,40}?\bcontre|"
+         r"tabass\w*|tap(?:e|er|es|ons)\b(?!.{0,18}\b(?:[ée]paule|porte|table|mains?|pieds?|discut\w*|dos|vitre|bois)\b)|"
+        r"(?:donn|met[st]?|mets|coll|envoi|balanc|flanqu|fou[st]?)\w*\s+(?:lui\s+)?(?:une?|mon|ma|des)\s+(?:\w+\s+)?(?:droite|beigne|patate|torgnole|mandale|poing|genou|coude)\b|"
         r"enfonc\w*\b.{0,40}?\bdans|d[ée]coup\w*|[ée]ventr\w*|empal\w*|lac[èe]r\w*|viss\w*\s+(?:sa|la|son|le)\s+(?:t[êe]te|cr[âa]ne|gueule)")
 _GRAB = (r"attrap\w*|empoign\w*|agripp\w*|saisi\w*|captur\w*|immobilis\w*|ma[iî]tris\w*|ceintur\w*|"
          r"plaqu\w*|ligot\w*|coinc\w*\b(?=.{1,40}\bcontre\b)")
@@ -40,6 +42,19 @@ _ANOTHER = re.compile(r"\bl['’]autre\b|\bun\w*\s+(?:des|autre)\b|\bles\b", re.
 _RUN_ON = re.compile(
     r"(\b(?:je\s+|j['’])[^,;:.!?]+?)\s+((?:ses|son|sa|leurs?|cette|cet|ces?|ça|cela|il|elle|ils|elles|tu|vous|je)\s"
     r"(?:(?!\bque?\b)[^,;:.!?])*?(?:\bne\b|\bn['’]))", re.I)
+
+
+_BLADE = r"(?:lame|couteau|dague|poignard|[ée]p[ée]e|hache|arme|fl[èe]che|arbal[èe]te|arc|pistolet|baguette|marteau)"
+_MENACES = re.compile(
+    rf"\bmenac\w+|\bintimid\w+|\b(?:sinon|ou(?:\s+(?:bien|alors))?)\s*,?\s+je\s+.{{0,12}}?(?:{_KILL}|{_HIT})|"
+    rf"\bsi\s+(?:tu|vous)\s+ne?\b.{{0,60}}\bje\s+(?:te|vous|t['’])\s*.{{0,4}}?(?:{_KILL}|{_HIT})|"
+    rf"\b{_BLADE}\s+(?:sous|contre|sur)\s+(?:la|sa|le|son)\s+(?:gorge|cou|ventre|t[êe]te|tempe)|"
+    rf"\b(?:pointe|braque)\w*\s+(?:mon|ma|mes|une?)\s+(?:\w+\s+)?{_BLADE}\s+(?:sur|vers)", re.I)
+
+
+def threatens(text: str) -> bool:
+    """« Parle ou je t'égorge », « ma lame sous sa gorge » : une menace, dite avec ou sans le mot."""
+    return bool(_MENACES.search(text or "")) and not re.search(r"\bsans\s+(?:le\s+|la\s+|les\s+)?menacer\b", text or "", re.I)
 
 
 def affirmed_clauses(text: str) -> list[str]:
@@ -85,7 +100,8 @@ def stance(text: str) -> str:
 def improvised(text: str) -> dict[str, Any] | None:
     """Coup sans arme de la fiche : poing, pied, objet lancé."""
     said = " ".join(affirmed_clauses(text))
-    if re.search(r"\bcoups?\s+de\s+(?:poing|pied|t[êe]te|coude|genou)|\bmains?\s+nues\b", said, re.I):
+    if re.search(r"\bcoups?\s+de\s+(?:poing|pied|t[êe]te|coude|genou)|\bmains?\s+nues\b|"
+                 r"\b(?:tabass\w*|tap(?:e|er|ons)|droite|beigne|patate|torgnole|mandale|mon\s+(?:poing|genou|coude))\b(?!.*\bavec\b)", said, re.I):
         return {"name": "Coup à mains nues", "damage": "1d4", "stat": "FOR"}
     if re.search(r"\b(?:lanc|balanc|jet)\w*\s+(?:ma|mon|une?|la|le)\s+(?!fl[èe]che)", said, re.I):
         return {"name": "Objet lancé (jet)", "damage": "1d4", "stat": "DEX", "thrown": True}
@@ -216,6 +232,10 @@ def _target(clause: str, verb: str, candidates: list[dict[str, Any]], speaker_id
             or (found[0] if len(found) == 1 or found is not candidates else None))
 
 
+def _bladed(clause: str) -> bool:
+    return bool(re.search(rf"\b{_BLADE}\s+(?:sous|contre|sur)\b", clause, re.I))
+
+
 def read(text: str, candidates: list[dict[str, Any]], speaker_id: str = "",
          held: set[str] | None = None, *, fighting: bool = False) -> tuple[str, dict[str, Any] | None]:
     """Renvoie (geste, cible) : 'seize', 'execute', 'attack', 'release', ou ('', None) si rien n'est sûr."""
@@ -224,7 +244,7 @@ def read(text: str, candidates: list[dict[str, Any]], speaker_id: str = "",
     spoken = affirmed_clauses(text)
     # « Attaque Marthe », « Planter ma dague… » : un ordre donné à son propre héros, en tête de phrase seulement.
     clauses = [c for i, c in enumerate(spoken) if (_ACTS.search(c) or (i == 0 and re.match(rf"(?:{_KILL}|{_HIT})", c, re.I)))
-               and not _THREATENS.search(c) and not re.search(r"\bnous\s+(?:attaqu|frapp|tir|charg)\w*ent\b", c, re.I)]
+               and not _THREATENS.search(c) and not (_bladed(c) and threatens(c)) and not re.search(r"\bnous\s+(?:attaqu|frapp|tir|charg)\w*ent\b", c, re.I)]
     hostage = any(re.search(_HOSTAGE, c, re.I) for c in clauses)
     if hostage:
         for clause in clauses:

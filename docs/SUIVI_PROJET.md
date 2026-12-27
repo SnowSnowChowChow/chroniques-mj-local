@@ -8,6 +8,17 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 27 décembre 2026 — Réflexion cachée, longueur selon la scène, coups et menaces
+
+- **Réflexion** : réglage `llm_think_tokens` (PC, Réglages). 0 = aucune, 150 par défaut, 300 = moyenne. Elle précède chaque récit et chaque dialogue, trois fois plus courte quand le résultat est déjà tranché. Jamais affichée, enregistrée ni lue (`llama_service`, `brevity.formatted`).
+- **Mesures** (20 phrases réelles, carte partagée avec d'autres programmes) : premier mot en 5,5 s sans réflexion, 9,6 s avec 150, 11,3 à 14,4 s avec 300. Les erreurs ne baissent pas nettement ; les actes risqués passent plus souvent par les dés. À remesurer sur une partie entière.
+- **Longueur** (`backend/brevity.py`) : le jeu impose la taille quand il connaît la situation (combat, arrivée, fouille). Sinon le MJ annonce `[FORMAT: …]` parmi expéditif, dialogue, normal, grande scène, et le jeu coupe au-delà.
+- **Tics** : phrase d'ouverture qui répète l'action retirée, mesures creuses (« de deux centimètres ») effacées, groupes de mots récents interdits.
+- **Coups et menaces** : tout le monde peut être frappé, alliés compris (liste « Frapper un allié »). Une menace se joue aux dés, puis la cible cède, riposte, fuit, appelle ou refuse selon son caractère (`consequences.answer`).
+- **Gardes** : personne ne prévient la ville depuis un lieu de danger 2 ou plus.
+- **Passages** : le plus dangereux est signalé une fois, le raccourci reste permis.
+- **Actes refusés à tort** : un feu mis prend, la torche d'un compagnon s'allume, une réponse vide est redemandée.
+
 ### 27 décembre 2026 — Créer son héros, magie D&D et un héros par joueur
 
 Détail et écarts avec les règles officielles : `docs/REGLES_DND.md`.

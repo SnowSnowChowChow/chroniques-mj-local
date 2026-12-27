@@ -3,7 +3,7 @@
 Lance et supervise `data/llama_cpp/llama-server.exe` avec :
 - Partage automatique VRAM / RAM (`--fit on --fit-target 3000`) réservant ~3 Go VRAM pour FasterQwen3TTS.
 - Prefix KV-caching (`-np 1 -c 8192 -fa on --cache-type-k q8_0 --cache-type-v q8_0`).
-- Thinking désactivé (`--reasoning off --reasoning-budget 0`) pour une latence vocale minimale.
+- Réflexion accordée demande par demande (`think`, en jetons), jamais transmise au récit ni à la voix.
 - Streaming SSE token-par-token (`/v1/chat/completions`) compatible OpenAI.
 """
 from __future__ import annotations
@@ -185,8 +185,8 @@ class LlamaServerManager:
                 "-fa", "on",
                 "--cache-type-k", "q8_0",
                 "--cache-type-v", "q8_0",
-                "--reasoning", "off",
-                "--reasoning-budget", "0",
+                # Coupée par défaut à chaque demande ; `think` l'accorde aux scènes qui le méritent.
+                "--reasoning", "auto",
                 "--no-reasoning-preserve",
                 "-t", str(threads),
                 "--fit", "on",
@@ -278,6 +278,7 @@ class LlamaServerManager:
         max_tokens: int = 520,
         stop: list[str] | None = None,
         json_mode: bool = False,
+        think: int = 0,
     ) -> AsyncIterator[str]:
         """Streame les tokens générés de façon sérialisée (protège le slot unique -np 1 et le KV-cache)."""
         async with self._infer_lock:
@@ -288,6 +289,7 @@ class LlamaServerManager:
                 max_tokens=max_tokens,
                 stop=stop,
                 json_mode=json_mode,
+                think=think,
             ):
                 yield tok
 
@@ -299,6 +301,7 @@ class LlamaServerManager:
         max_tokens: int = 520,
         stop: list[str] | None = None,
         json_mode: bool = False,
+        think: int = 0,
     ) -> AsyncIterator[str]:
         """Streame les tokens générés depuis llama-server (ou Ollama en repli transparent)."""
         backend = self.active_backend()
@@ -317,8 +320,9 @@ class LlamaServerManager:
                     "min_p": 0.08,
                     "repeat_penalty": 1.0,
                     "presence_penalty": 0.0,
-                    "max_tokens": max_tokens,
-                    "chat_template_kwargs": {"enable_thinking": False},
+                    "max_tokens": max_tokens + think,
+                    "chat_template_kwargs": {"enable_thinking": bool(think)},
+                    "thinking_budget_tokens": think,
                     "messages": [
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
@@ -402,6 +406,7 @@ class LlamaServerManager:
         temperature: float = 0.7,
         max_tokens: int = 900,
         json_mode: bool = False,
+        think: int = 0,
     ) -> str:
         """Version complète non-streamée (utilisée pour le générateur d'univers ou JSON)."""
         parts: list[str] = []
@@ -411,6 +416,7 @@ class LlamaServerManager:
             temperature=temperature,
             max_tokens=max_tokens,
             json_mode=json_mode,
+            think=think,
         ):
             parts.append(tok)
         return "".join(parts).strip()

@@ -5,11 +5,16 @@ La consigne seule ne suffit pas : le modèle l'oublie. Les phrases en trop sont 
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 
 from . import blows, combat_intent
 
-_LOOK = re.compile(r"\b(?:regard|observ|inspect|fouill|explor|examin|cherch|lis\b|lire|décri|écout|racont)\w*", re.IGNORECASE)
+_LOOK = re.compile(r"\b(?:regard|observ|inspect|fouill|explor|examin|cherch|décri|écout)\w*", re.IGNORECASE)
+_READ = re.compile(r"\b(?:lis|lire|lit|lisons|feuillet\w*|déchiffr\w*|ouvr\w*\s+(?:le|la|ce|cette)\s+(?:livre|lettre|carnet|journal|grimoire))\b", re.IGNORECASE)
+_TELL = re.compile(r"\b(?:racont|expliqu|interrog|révèl|révél|détaill|questionn)\w*|\bpourquoi\b|\bcomment\s+(?:ça|se|as|avez|est)|"
+                   r"\bqui\s+(?:es|êtes|est)\b|\bqu['’]est[- ]ce\b|\bdis(?:-|\s)(?:moi|nous)\b|\btout(?:e)?\s+(?:ce\s+que|l['’]histoire)", re.IGNORECASE)
 _BIG = ("🏆", "☠️ DÉFAITE", "🩶", "🏳️")
 
 
@@ -21,6 +26,8 @@ class Budget:
     words: int = 40
     npc_sentences: int = 3
     npc_words: int = 45
+    why: str = ""
+    free: bool = False  # Rien n'impose la longueur : le MJ choisit un format, le jeu en fixe la taille.
     _used: dict[str, list[int]] = field(default_factory=lambda: {"narrator": [0, 0], "npc": [0, 0]})
     _closed: set[str] = field(default_factory=set)
 
@@ -37,27 +44,147 @@ class Budget:
         used[0], used[1] = used[0] + 1, used[1] + count
         return True
 
+    @property
+    def empty(self) -> bool:
+        """Rien n'a encore été dit dans ce tour."""
+        return not any(u[0] for u in self._used.values())
+
+    def choose(self, name: str) -> None:
+        """Format annoncé par le MJ. Ignoré quand la situation impose déjà le sien."""
+        size = next((v for k, v in FORMATS.items() if k[:5] == _plain(name)[:5]), None)
+        if self.free and size:
+            self.sentences, self.words, self.npc_sentences, self.npc_words = size
+
     def order(self) -> str:
-        return (f"LONGUEUR : récit de {self.sentences} phrases et {self.words} mots AU MAXIMUM, tout ce qui dépasse est supprimé. "
-                "Commence par le résultat de l'action. Un PNJ ne parle que s'il a quelque chose à dire, en une ou deux phrases. "
-                "Ne redécris ni le lieu, ni les corps, ni l'ambiance, ni les témoins un par un.")
+        if self.free:
+            room = ("choisis d'abord le format et écris-le seul sur la première ligne, par exemple [FORMAT: expéditif]. "
+                    + " ; ".join(f"{k} = {_HELP[k]}, récit de {v[0]} phrases et {v[1]} mots au plus" for k, v in FORMATS.items())
+                    + ". Dans le doute, prends le plus court")
+        elif self.why:
+            room = f"il y a de la matière ({self.why}) : développe avec des détails précis, jusqu'à {self.sentences} phrases et {self.words} mots"
+        else:
+            room = f"une phrase suffit, {self.sentences} au maximum et {self.words} mots"
+        return (f"LONGUEUR : {room}. Ce qui dépasse est supprimé. "
+                "Entre tout de suite dans le vif : la première phrase donne le résultat, ou la parole du PNJ si on lui parle. "
+                "Pas de phrase d'introduction, ne raconte pas que le héros parle, s'avance ou pose sa question : le joueur vient de le dire. "
+                "Chaque phrase apporte un fait nouveau et utile, sinon arrête-toi. "
+                "Ne redécris ni un lieu déjà connu, ni les corps, ni l'ambiance, ni les témoins un par un.")
 
 
-def plan(text: str, facts: list[str], *, fighting: bool = False, events: bool = False,
-         arriving: bool = False) -> Budget:
-    """Budget du tour, d'après l'action et ce que le moteur vient de décider."""
+# phrases du récit, mots du récit, phrases des PNJ, mots des PNJ
+FORMATS = {"expeditif": (2, 32, 1, 20), "dialogue": (1, 25, 5, 85), "normal": (4, 65, 3, 45), "grande scene": (8, 150, 3, 60)}
+_HELP = {"expeditif": "geste simple", "dialogue": "un PNJ répond", "normal": "action avec des conséquences",
+         "grande scene": "moment rare et marquant, tableau plein de détails"}
+_RE_FORMAT = re.compile(r"^\s*\[\s*FORMAT\s*:\s*([^\]\n]+)\]\s*", re.IGNORECASE)
+
+
+def _plain(text: str) -> str:
+    return unicodedata.normalize("NFKD", (text or "").strip().casefold()).encode("ascii", "ignore").decode("ascii")
+
+
+async def formatted(tokens: AsyncIterator[str], budget: Budget) -> AsyncIterator[str]:
+    """Retire la ligne [FORMAT: …] et toute réflexion échappée, avant que quoi que ce soit ne soit lu ou affiché."""
+    held, started, hidden = "", False, False
+    async for token in tokens:
+        held += token
+        while held:
+            if hidden:
+                end = held.find("</think>")
+                if end < 0:
+                    held = held[-8:]
+                    break
+                held, hidden = held[end + 8:], False
+                continue
+            begin = held.find("<think>")
+            if begin >= 0:
+                ready, held, hidden = held[:begin], held[begin + 7:], True
+            else:
+                cut = held.rfind("<")
+                keep = cut if cut >= 0 and "<think>".startswith(held[cut:]) else len(held)
+                ready, held = held[:keep], held[keep:]
+            if not started:
+                ready = ready.lstrip()
+                if ready.startswith("[") and "]" not in ready and len(ready) < 60:
+                    held = ready + held
+                    if not hidden:
+                        break
+                    ready = ""
+                found = _RE_FORMAT.match(ready)
+                if found:
+                    budget.choose(found[1])
+                    ready = ready[found.end():]
+                started = bool(ready)
+            if ready:
+                yield ready
+            if not hidden:
+                break
+    if held and not hidden:
+        yield held
+
+
+_TINY = re.compile(r"\s+(?:de|d['’])\s*(?:un|une|deux|trois|quatre|cinq|dix|quelques|\d+)\s+(?:cm|mm|centimètres?|millimètres?)\b", re.IGNORECASE)
+_STEP = re.compile(r"(\b(?:recul|avanc|rapproch|approch)\w*)\s+d['’]un\s+(?:demi-)?pas(?=\s*[,.;:!?—]|\s+(?:et|vers|en|pour|comme|sans|dans|sur|derrière)\b)", re.IGNORECASE)
+
+
+def tidy(sentence: str) -> str:
+    """« Sa lance baisse de deux centimètres », « il recule d'un pas » : mesures creuses que Qwen colle partout."""
+    return _STEP.sub(r"\1", _TINY.sub("", sentence))
+
+
+_IDLE = (r"(?:prononc|l[âa]ch|crach|di[st]\b|demand|r[ée]p[èe]t|articul|interrog|interpell|murmur|cri|hurl|parl|proclam|fix|regard|d[ée]visag|inspir|hauss)\w*|"
+         r"pos\w*\s+(?:la|sa)\s+question|lanc\w*\s+(?:la|sa|ses|une)\s+(?:phrase|question|mots|paroles)|"
+         r"se\s+(?:tourn|retourn|pench|redress|racl)\w*|s['’](?:avanc|approch|[ée]cart)\w*|l[èe]v\w*\s+(?:la|les|un|le)\s+(?:t[êe]te|yeux|menton|doigt|main)")
+
+
+def idle_opening(sentence: str, heroes: list[str]) -> bool:
+    """« Gontrand s'avance et pose sa question » : le joueur vient de le dire, la phrase n'apporte rien."""
+    names = "|".join(re.escape(n.split()[0]) for n in heroes if n.split())
+    return bool(names) and bool(re.match(rf"(?:{names})\b(?:\s+[A-ZÉ]\w+)?\s+(?:{_IDLE})", sentence, re.IGNORECASE))
+
+
+def refrains(texts: list[str], known: set[str]) -> list[str]:
+    """Groupes de trois mots revenus dans plusieurs messages récents : ce sont des tics, à ne pas reprendre."""
+    seen: dict[str, int] = {}
+    for text in texts:
+        words = re.findall(r"[\wÀ-ÿ]+", text.casefold())
+        for group in {tuple(words[i:i + 3]) for i in range(len(words) - 2)}:
+            if sum(len(w) >= 5 and w not in known for w in group) >= 2:
+                seen[" ".join(group)] = seen.get(" ".join(group), 0) + 1
+    return [g for g, n in sorted(seen.items(), key=lambda kv: -kv[1]) if n >= 2][:5]
+
+
+def plan(text: str, facts: list[str], *, fighting: bool = False, events: bool = False, arriving: bool = False,
+         discovering: bool = False, choices: int = 0, level: int = 0) -> Budget:
+    """Place accordée au tour : une phrase pour un geste banal, un vrai récit quand il se passe beaucoup de choses."""
+    said, why, room = text or "", [], 0
     if any(f.startswith(_BIG) for f in facts):
-        return Budget(4, 75)
-    hits = len(blows.read(facts))
-    if fighting or hits:
-        n = min(4, max(2, hits))
-        budget = Budget(n, min(75, 20 + 18 * n), 2, 24)
-    elif arriving or combat_intent.moves(text):
-        budget = Budget(4, 70)
-    elif _LOOK.search(text or ""):
-        budget = Budget(3, 55)
-    else:
-        budget = Budget()
+        why, room = ["fin d'un combat ou grand tournant"], 3
+    if discovering:
+        why, room = [*why, "un lieu découvert pour la première fois"], room + 4
+    elif arriving or combat_intent.moves(said):
+        room += 1
+    if choices:
+        why, room = [*why, "plusieurs passages à montrer"], room + max(2, choices)
+    if _READ.search(said):
+        why, room = [*why, "un texte à révéler"], room + 3
+    elif _LOOK.search(said):
+        why, room = [*why, "quelque chose à découvrir"], room + 2
     if events:
-        budget.sentences, budget.words = budget.sentences + 1, budget.words + 20
+        why, room = [*why, "un événement en plus de l'action"], room + 2
+    if level >= 3:
+        why, room = [*why, "un acte grave et ses conséquences"], room + 2
+    hits = len(blows.read(facts))
+    if hits > 2:
+        why, room = [*why, "plusieurs coups à raconter"], room + min(3, hits - 2)
+    parts = len(combat_intent.affirmed_clauses(said))
+    if parts >= 3:
+        why, room = [*why, "plusieurs actions à résoudre"], room + 1
+    sentences = min(8, 2 + room)
+    # Le récit d'un combat reste nerveux : ses phrases sont plus courtes.
+    budget = Budget(sentences, min(150, 40 + 19 * room) if not (fighting or hits) else min(110, 38 + 16 * room), why=", ".join(why))
+    if fighting or hits:
+        budget.npc_sentences, budget.npc_words = 2, 24
+    elif _TELL.search(said):
+        budget.npc_sentences, budget.npc_words = 5, 90
+    budget.free = not (why or fighting or hits or arriving)
     return budget
