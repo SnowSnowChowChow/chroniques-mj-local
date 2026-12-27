@@ -89,6 +89,9 @@ WORDS = tuple((re.compile(rf"\b(?:{fr})\b", re.I), en) for fr, en in (
     (r"visage", "face"), (r"joue", "cheek"), (r"souriante?|sourire", "smiling"), (r"homme", "man"), (r"femme", "woman"),
     (r"avec|aux?|à la", "with"), (r"et", "and"), (r"sur l[ae']s?|sur", "on"), (r"dans l[ae]", "on the"), (r"colorée?", "colourful"),
 ))
+_NOUNS = "hair|beard|moustache|eyes|skin|scales|horns|cloak|robe|jacket|hat|armour"
+_TRAITS = ("curly|braided|messy|blond|ginger red|brown|black|white|grey|red|blue|green|yellow|purple|golden|copper|dark|pale|long|short|"
+           "large|small|colourful|leather")
 _WOMAN = (r"femme|fille|elle|guerriere|voleuse|magicienne|sorciere|pretresse|druidesse|rodeuse|chasseuse|barde femme|roublarde|"
           r"paladine|humaine|naine|halfeline|tieffeline|gobeline|drakeide femme|ancienne|nee|soeur|heritiere|aventuriere|guerisseuse|erudite|eclaireuse")
 _MAN = r"homme|garcon|il|guerrier|voleur|magicien|sorcier|pretre|rodeur|chasseur|humain|nain|ancien|frere|heritier|aventurier|guerisseur|erudit|eclaireur"
@@ -112,7 +115,8 @@ def _clean(text: str, size: int) -> str:
 def _english(text: str) -> str:
     for words, english in WORDS:
         text = words.sub(english, text)
-    return text
+    # « skin dark » → « dark skin » : l'adjectif français suit le nom, et le peintre le raterait.
+    return re.sub(rf"\b({_NOUNS})((?: (?:{_TRAITS}))+)\b", lambda m: f"{m[2].strip()} {m[1]}", text)
 
 
 def _gender(player: dict[str, Any]) -> str:

@@ -144,6 +144,7 @@ class HeroArtTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(item["key"], "magenta")
         for words in ("goblin", "wizard", "staff", "scar on cheek", "Fully clothed"):
             self.assertIn(words, item["prompt"])
+        self.assertIn("dark skin, long white hair", hero_art.order(hero(look="Peau sombre, longs cheveux blancs"))["prompt"])
         self.assertIn("woman", hero_art.order(hero())["prompt"])
         self.assertIn("half-elf", hero_art.order(hero(race="Demi-Elfe"))["prompt"])
         self.assertIn("science-fiction", hero_art.order(hero(), "Cyberpunk")["prompt"])
