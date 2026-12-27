@@ -446,6 +446,7 @@
         break;
       case "table_ready":
         toast("🎲 Tout le monde est là. À vous de jouer !");
+        if (!IS_PLAYER_MODE) requestGmRecap("auto");
         break;
       case "mechanics":
         appendMechanicsBanner(evt.rolls || [], evt.facts || []);
@@ -2122,7 +2123,8 @@
     connectWebSocket(campaignId);
 
     if (IS_PLAYER_MODE && !getSelectedPlayer()) openPlayerJoinModal();
-    if (!IS_PLAYER_MODE) {
+    // Avant « commencer », la carte graphique reste au peintre des portraits.
+    if (!IS_PLAYER_MODE && state.snapshot.started) {
       // Rétrospective automatique du MJ au lancement d'une nouvelle histoire ou à la reprise d'une sauvegarde
       setTimeout(() => {
         if (state.campaignId === campaignId) requestGmRecap("auto");

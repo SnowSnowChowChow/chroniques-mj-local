@@ -37,7 +37,8 @@ def test_api_and_websocket() -> None:
 
         snap = client.get(f"/api/campaigns/{cid}").json()
         assert snap["campaign"]["id"] == cid
-        assert len(snap["players"]) >= 1
+        assert snap["players"] == []  # une partie neuve n'impose aucun héros
+        assert client.post(f"/api/campaigns/{cid}/players/ready", json={}).json()["player"]["name"]
 
         # 6. Jet de dé manuel + WebSocket temps réel
         with client.websocket_connect(f"ws://localhost/ws/{cid}?role=mobile&player_name=TestPhone") as ws:
