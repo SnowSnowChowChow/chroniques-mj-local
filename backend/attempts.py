@@ -55,7 +55,7 @@ _SELF_HARM = re.compile(r"\b(?:me\s+suicid\w*|me\s+noi\w*|me\s+(?:pend|tu)(?:s|e
 _STEAL = re.compile(r"\b(?:vol(?:e|er|ons)\b(?!\s+(?:au|à|vers|en|dans)\b)|d[ée]rob\w+|chaparde\w*|subtilis\w+|piqu(?:e|er|ons)\b(?!\s+(?:un|du|au)\s+)|fauch(?:e|er|ons)\b|"
                     r"d[ée]trouss\w+|fai[st]\s+les\s+poches)", re.I)
 _LOCK = r"(?:porte|grille|coffre|coffret|tiroir|serrure|cadenas|trappe|cellule|cage|armoire|portail|volet|fen[êe]tre|verrou|caisse)s?"
-_PICK = re.compile(rf"\bcrochet\w*|\bouvr\w*\s+(?:\w+\s+){{0,2}}?{_LOCK}\b[^.!?]{{0,30}}?\bavec\s+(?:mes?|mon|ma|un|une|des|les)\s+"
+_PICK = re.compile(rf"\bcroch[eè]t\w*|\bouvr\w*\s+(?:\w+\s+){{0,2}}?{_LOCK}\b[^.!?]{{0,30}}?\bavec\s+(?:mes?|mon|ma|un|une|des|les)\s+"
                    r"(?:outils?|crochets?|dagues?|couteaux?|épingles?|fil|lames?)\b", re.I)
 _FORCE = re.compile(rf"\b(?:forc|d[ée]fonc|enfonc|fractur|arrach|d[ée]molis?)\w*\s+(?:\w+\s+){{0,2}}?(?P<what>(?:la\s+|le\s+|les\s+|l['’]|cette\s+|ce\s+|une?\s+){_LOCK}[^,.;!?]{{0,40}})", re.I)
 _CLIMB = re.compile(r"\b(?:escalad|grimp)\w*|\bsaut\w*\s+(?:par-dessus|du\s+haut|depuis|par\s+la\s+fen[êe]tre|du\s+(?:toit|pont|balcon|mur)|de\s+la\s+falaise)", re.I)

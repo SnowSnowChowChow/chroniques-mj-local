@@ -314,7 +314,7 @@ def settle(engine: Any, campaign_id: str, people: list[dict[str, Any]], messages
 
 _DOOR = r"porte|cage|grille|cellule|coffre|trappe|portail|cadenas|serrure|cachot"
 _OPENING = re.compile(
-    rf"\b(?P<verb>r?ouvr\w*|d[ée]verrouill\w*|crochet\w*|forc\w*|d[ée]fonc\w*|enfonc\w*|lib[èe]r\w*|referm\w*|ferm\w*|verrouill\w*)\s+"
+    rf"\b(?P<verb>r?ouvr\w*|d[ée]verrouill\w*|croch[eè]t\w*|forc\w*|d[ée]fonc\w*|enfonc\w*|lib[èe]r\w*|referm\w*|ferm\w*|verrouill\w*)\s+"
     rf"(?P<what>(?:la|le|les|l['’]|une?|sa|son|cette|ce)\s*(?:\w+\s+)?(?:{_DOOR})s?\b[^,.;!?]{{0,40}})", re.I)
 _OPENED = re.compile(r"\b(?:s?['’]?ouvr\w*|ouverte?s?|c[èe]d\w*|pivot\w*|d[ée]verrouill\w*|bascul\w*|saut\w*)\b", re.I)
 _STUCK = re.compile(r"\b(?:ne\s+(?:s['’]ouvre|cède|bouge)|résist\w+|reste\w*\s+(?:ferm|clos|bloqu)\w*|refuse\b)", re.I)
