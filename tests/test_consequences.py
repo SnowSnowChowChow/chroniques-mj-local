@@ -483,7 +483,7 @@ class UnderstandingTests(FightScene):
         self.assertEqual(self.engine.current_fighter(self.cid)["id"], self.hero["id"])
         self.db.update_player(self.hero["id"], {"archetype": "Mage"})
         result = await self.says("Je lance une boule de feu sur la brute.")
-        self.assertTrue(any("Attaque (Sort)" in r["label"] for r in result["rolls"]))
+        self.assertTrue(any("Attaque (Trait de feu)" in r["label"] for r in result["rolls"]))
 
     def test_dictation_without_commas(self) -> None:
         jeremy = {"id": "j", "name": "Jeremy Wurst", "role": "Fils de fermier"}

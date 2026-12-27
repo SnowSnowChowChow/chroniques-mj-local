@@ -1,3 +1,4 @@
+import starters
 """100 tours libres avec le vrai modèle, sans voix et sans toucher aux parties du joueur.
 
 Rien n'est forcé : aucune étape validée, aucun indice donné, aucun combat déclenché par le script.
@@ -19,7 +20,7 @@ from backend.database import Database
 from backend.default_campaign import seed_default_fantasy_campaign
 from backend.gm_orchestrator import GMOrchestrator, llama_service
 from backend.memory import MemoryManager
-from backend.scenario_compiler import instantiate_scenario_pack, load_scenario_pack_by_id
+from backend.scenario_compiler import load_scenario_pack_by_id
 from backend.world_engine import WorldEngine
 
 PORT = 18098
@@ -78,9 +79,9 @@ async def play(name: str, root: Path, turns: int) -> None:
     engine = WorldEngine(db)
     gm = GMOrchestrator(db, engine, MemoryManager(db))
     if name == "val":
-        cid = seed_default_fantasy_campaign(db)["id"]
+        cid = seed_default_fantasy_campaign(db, heroes=True)["id"]
     else:
-        cid = instantiate_scenario_pack(db, engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))["campaign"]["id"]
+        cid = starters.start(db, engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))["campaign"]["id"]
 
     raw: list[str] = []
     original = llama_service.stream_chat

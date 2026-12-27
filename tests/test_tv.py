@@ -26,7 +26,7 @@ class ScreenTests(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.db = Database(root / "partie.db")
         self.engine = WorldEngine(self.db, rng=random.Random(4))
-        self.cid = seed_default_fantasy_campaign(self.db)["id"]
+        self.cid = seed_default_fantasy_campaign(self.db, heroes=True)["id"]
         for name, value in {"db": self.db, "engine": self.engine}.items():
             self.enterContext(patch.object(main, name, value))
         self.enterContext(patch.object(access, "table_key", lambda: "cle-de-test-suffisante"))

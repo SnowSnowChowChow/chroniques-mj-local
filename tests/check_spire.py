@@ -1,3 +1,4 @@
+import starters
 """Contrôle du pack local de Prescott, sur une copie SQLite temporaire."""
 import tempfile
 from pathlib import Path
@@ -7,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend import main
 from backend.database import Database
-from backend.scenario_compiler import instantiate_scenario_pack, load_scenario_pack_by_id
+from backend.scenario_compiler import load_scenario_pack_by_id
 from backend.world_engine import WorldEngine
 
 
@@ -17,7 +18,7 @@ def check():
         db = Database(path)
         engine = WorldEngine(db)
         pack = load_scenario_pack_by_id("la_fleche_aveugle_au_ciel")
-        state = instantiate_scenario_pack(db, engine, pack)
+        state = starters.start(db, engine, pack)
         cid = state["campaign"]["id"]
         player = state["players"][0]["id"]
         nodes = {n["node_key"]:n for n in db.list_story_nodes(cid)}

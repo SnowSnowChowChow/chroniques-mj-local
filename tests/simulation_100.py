@@ -1,3 +1,4 @@
+import starters
 """Parcours guidé du pack local de la Flèche. 100 tours Qwen, sans TTS."""
 import asyncio
 import json
@@ -9,7 +10,7 @@ from backend.config import DATA_DIR, settings
 from backend.database import Database
 from backend.gm_orchestrator import GMOrchestrator, llama_service
 from backend.memory import MemoryManager
-from backend.scenario_compiler import instantiate_scenario_pack, load_scenario_pack_by_id
+from backend.scenario_compiler import load_scenario_pack_by_id
 from backend.world_engine import WorldEngine
 
 # Les changements de lieu et validations d'étape sont les commandes du meneur de test.
@@ -44,7 +45,7 @@ async def run():
     db = Database(root / "test.db")
     rng = random.Random(42)
     engine = WorldEngine(db, rng)
-    state = instantiate_scenario_pack(db, engine, pack)
+    state = starters.start(db, engine, pack)
     cid = state["campaign"]["id"]
     player = state["players"][0]
     locations = {x["name"]: x for x in state["locations"]}

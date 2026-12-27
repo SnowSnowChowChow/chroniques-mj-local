@@ -331,7 +331,7 @@ def seed_default_campaign_director(db: Database, camp_id: str = "camp_val_dombre
         db.upsert_threat_clock(camp_id, clk)
 
 
-def seed_default_fantasy_campaign(db: Database, force: bool = False) -> dict[str, Any]:
+def seed_default_fantasy_campaign(db: Database, force: bool = False, heroes: bool = False) -> dict[str, Any]:
     """Crée la campagne Fantasy 'Les Cendres de Val-d'Ombre' si aucune campagne n'existe (ou si `force`)."""
     existing = db.list_campaigns()
     if existing and not force:
@@ -545,8 +545,8 @@ def seed_default_fantasy_campaign(db: Database, force: bool = False) -> dict[str
     for q in quests:
         db.upsert_quest(camp_id, q)
 
-    # Deux personnages par défaut prêts à jouer (les joueurs peuvent les prendre ou en créer de nouveaux)
-    for tpl in PLAYER_TEMPLATES[:2]:
+    # Une vraie partie démarre sans héros : chaque joueur crée le sien ou en prend un préfait. Les essais en demandent deux.
+    for tpl in PLAYER_TEMPLATES[:2] if heroes else []:
         data = {k: v for k, v in tpl.items() if k not in ("id", "label")}
         data["id"] = new_id("pj")
         db.create_player(camp_id, data)

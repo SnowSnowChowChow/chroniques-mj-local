@@ -4,6 +4,7 @@ Chaque test reproduit un défaut constaté. Aucun modèle, aucune voix, aucune d
 """
 from __future__ import annotations
 
+import starters
 import json
 import random
 import tempfile
@@ -21,7 +22,7 @@ from backend.gm_orchestrator import (GMOrchestrator, _parse_state, _picked_up, _
                                      llama_service)
 from backend.memory import MemoryManager
 from backend.npc_dialogue import DialogueError
-from backend.scenario_compiler import instantiate_scenario_pack, load_scenario_pack_by_id, normalize_scenario_pack
+from backend.scenario_compiler import load_scenario_pack_by_id, normalize_scenario_pack
 from backend.story_director import destruction_done, wish_done
 from backend.world_engine import MAX_GOLD_GAIN, WorldEngine
 
@@ -37,7 +38,7 @@ class Table(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.db = Database(root / "partie.db")
         self.engine = WorldEngine(self.db, rng=random.Random(4))
-        self.cid = seed_default_fantasy_campaign(self.db)["id"]
+        self.cid = seed_default_fantasy_campaign(self.db, heroes=True)["id"]
         self.gm = GMOrchestrator(self.db, self.engine, MemoryManager(self.db))
         self.hero, self.friend = self.db.list_players(self.cid)[:2]
 
@@ -153,7 +154,7 @@ class AccessTests(Table):
         titles = [c["title"] for c in self.db.list_campaigns()]
         self.assertTrue(any("(ancienne partie)" in t for t in titles), titles)
         self.assertNotIn("J'attends.", [m["text"] for m in fresh["messages"]])
-        self.assertNotEqual(fresh["players"][0]["gold"], 1)
+        self.assertEqual(fresh["players"], [])  # une nouvelle partie n'impose aucun héros
         old = next(c for c in self.db.list_campaigns() if "(ancienne partie)" in c["title"])
         self.assertIn("J'attends.", [m["text"] for m in self.engine.get_snapshot(old["id"])["messages"]])
         first = pc.post("/api/scenarios/library/la_fleche_aveugle_au_ciel/load").json()["campaign"]["id"]
@@ -226,7 +227,7 @@ class RuleTests(Table):
             "player_updates": [{"hp_delta": "aucun", "gold_delta": None}, "texte"]})
 
     async def test_travel_follows_the_map(self) -> None:
-        snap = instantiate_scenario_pack(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
+        snap = starters.start(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
         self.cid, self.hero = snap["campaign"]["id"], snap["players"][0]
         places = {l["name"]: l["id"] for l in snap["locations"]}
         altar = next(i for n, i in places.items() if "24" in n)
@@ -244,7 +245,7 @@ class HostageTests(Table):
 
     def setUp(self) -> None:
         super().setUp()
-        snap = instantiate_scenario_pack(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
+        snap = starters.start(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
         self.cid = snap["campaign"]["id"]
         heroes = {p["name"]: p for p in snap["players"]}
         self.thorin, self.lyana = heroes["Thorin"], heroes["Lyana"]
@@ -518,7 +519,7 @@ class StoryTests(Table):
         self.assertFalse(wish_done("Et si je fais un vœu ?", "La foudre frappe et exauce votre souhait."))
 
     async def test_model_cannot_announce_the_ending(self) -> None:
-        snap = instantiate_scenario_pack(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
+        snap = starters.start(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
         self.cid, self.hero = snap["campaign"]["id"], snap["players"][0]
         final = self.db.get_story_node_by_key(self.cid, "node_sommet_autel")
         self.engine.director.set_flag(self.cid, "altar_route_found")
@@ -791,7 +792,7 @@ class ModelOutputTests(Table):
         self.assertEqual(_picked_up(self.hero, "Je tends la main vers l'anneau éclatant pour le récupérer.",
                                     "L'anneau glisse et Thorin le passe à son poignet.", ["Un anneau brille."]), "anneau éclatant")
         self.assertEqual(_picked_up(self.hero, "Je prends une armure.", "Il enfile l'armure.", ["Une salle vide."]), "")
-        snap = instantiate_scenario_pack(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
+        snap = starters.start(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
         cid = snap["campaign"]["id"]
         rec = self.engine.director.reconcile_narration_with_state
         self.assertFalse(rec(cid, "Je franchis la porte de la Salle 1.", "La porte lui résiste.", had_failed_roll=True)[1])
@@ -799,7 +800,7 @@ class ModelOutputTests(Table):
                             had_failed_roll=True)[1])
 
     async def test_a_told_move_is_recorded(self) -> None:
-        snap = instantiate_scenario_pack(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
+        snap = starters.start(self.db, self.engine, load_scenario_pack_by_id("la_fleche_aveugle_au_ciel"))
         self.cid, self.hero = snap["campaign"]["id"], snap["players"][0]
 
         async def place(text: str, story: str) -> str:

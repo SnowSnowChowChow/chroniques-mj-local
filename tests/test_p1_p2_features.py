@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import starters
 import json
 import random
 import tempfile
@@ -21,7 +22,6 @@ from backend.gm_orchestrator import GMOrchestrator, llama_service
 from backend.memory import MemoryManager
 from backend.scenario_compiler import (
     _condense_source,
-    instantiate_scenario_pack,
     load_scenario_pack_by_id,
     validate_scenario_pack,
 )
@@ -41,7 +41,7 @@ class P1P2FeatureTests(unittest.IsolatedAsyncioTestCase):
             engine = WorldEngine(db, rng=random.Random(11))
             pack = load_scenario_pack_by_id("la_fleche_aveugle_au_ciel")
             assert pack is not None
-            snap = instantiate_scenario_pack(db, engine, pack)
+            snap = starters.start(db, engine, pack)
             cid = snap["campaign"]["id"]
             player = snap["players"][0]
 
@@ -90,7 +90,7 @@ class P1P2FeatureTests(unittest.IsolatedAsyncioTestCase):
         """Un témoin retient la promesse ; un absent l'ignore jusqu'à transmission avec source ; la rupture déclenche la réaction PNJ."""
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "social.db")
-            cid = seed_default_fantasy_campaign(db)["id"]
+            cid = seed_default_fantasy_campaign(db, heroes=True)["id"]
             engine = WorldEngine(db, rng=random.Random(5))
             player = db.list_players(cid)[0]
 
@@ -147,7 +147,7 @@ class P1P2FeatureTests(unittest.IsolatedAsyncioTestCase):
             engine = WorldEngine(db, rng=random.Random(3))
             pack = load_scenario_pack_by_id("la_fleche_aveugle_au_ciel")
             assert pack is not None
-            snap = instantiate_scenario_pack(db, engine, pack)
+            snap = starters.start(db, engine, pack)
             cid = snap["campaign"]["id"]
             player = snap["players"][0]
             locs = {l["name"]: l["id"] for l in snap["locations"]}
@@ -256,6 +256,8 @@ class P1P2FeatureTests(unittest.IsolatedAsyncioTestCase):
                 generate_with_ai=False,
             )
             cid = snap["campaign"]["id"]
+            starters.add_two(db, cid)
+            snap = engine.get_snapshot(cid)
             self.assertGreaterEqual(len(snap["director"]["nodes"]), 2)
             self.assertGreaterEqual(len(snap["director"]["clocks"]), 1)
             self.assertTrue(any(n.get("knows") or n.get("crack_condition") for n in snap["npcs"]))

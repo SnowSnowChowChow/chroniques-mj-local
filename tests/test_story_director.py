@@ -1,6 +1,7 @@
 """Tests complets du Directeur d'Histoire (Story Director) et du Compilateur de Scénarios (PDF/MD/JSON)."""
 from __future__ import annotations
 
+import starters
 import asyncio
 import random
 import tempfile
@@ -18,7 +19,6 @@ from backend.scenario_compiler import (
     detect_language,
     extract_source_text,
     import_scenario_file,
-    instantiate_scenario_pack,
     list_scenario_library,
     load_scenario_pack_by_id,
 )
@@ -29,7 +29,7 @@ def test_story_director_nodes_clocks_and_secrets() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         db = Database(Path(tmp) / "director.db")
         engine = WorldEngine(db, rng=random.Random(99))
-        camp = seed_default_fantasy_campaign(db)
+        camp = seed_default_fantasy_campaign(db, heroes=True)
         cid = camp["id"]
 
         snap = engine.get_snapshot(cid)
@@ -147,7 +147,7 @@ def test_scenario_compiler_pdf_markdown_and_library() -> None:
 
         pack = load_scenario_pack_by_id("la_fleche_aveugle_au_ciel")
         assert pack is not None
-        snap = instantiate_scenario_pack(db, engine, pack)
+        snap = starters.start(db, engine, pack)
         assert snap["campaign"]["title"] == "La Flèche Aveugle au Ciel"
         assert len(snap["locations"]) == 9
         assert len(snap["npcs"]) == 5
@@ -252,7 +252,7 @@ def test_fiction_clock_3tier_memory_and_200_voice_matching() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         db = Database(Path(tmp) / "clock_mem.db")
         engine = WorldEngine(db, rng=random.Random(11))
-        camp = seed_default_fantasy_campaign(db)
+        camp = seed_default_fantasy_campaign(db, heroes=True)
         cid = camp["id"]
 
         # 1. Horloge fictionnelle : en combat actif -> plafonné à 1 min même si elapsed=45

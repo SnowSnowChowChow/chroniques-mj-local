@@ -17,7 +17,7 @@ async def run():
     print(root, llama_service.active_model_label(), flush=True)
     path = root / "partie.db"
     db = Database(path)
-    cid = seed_default_fantasy_campaign(db)["id"]
+    cid = seed_default_fantasy_campaign(db, heroes=True)["id"]
     player = db.list_players(cid)[0]
     rng = random.Random(75)
     actions = [

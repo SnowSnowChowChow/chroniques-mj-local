@@ -19,7 +19,7 @@ class PerspectiveTests(unittest.IsolatedAsyncioTestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.db = Database(Path(tmp.name) / "game.db")
-        self.cid = seed_default_fantasy_campaign(self.db)["id"]
+        self.cid = seed_default_fantasy_campaign(self.db, heroes=True)["id"]
         self.engine = WorldEngine(self.db)
         self.memory = MemoryManager(self.db)
         self.memory._embed = AsyncMock(return_value=None)

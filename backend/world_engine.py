@@ -9,9 +9,9 @@ from __future__ import annotations
 import copy
 import random
 import re
-from typing import Any
+from typing import Any, Callable
 
-from . import battle_map, belongings, consequences, hero_art, tv, visible
+from . import battle_map, belongings, consequences, hero_art, spellcraft, srd, tv, visible
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -113,6 +113,8 @@ class WorldEngine:
         self.db = db
         self.rng = rng or random.Random()
         self.director = StoryDirector(db)
+        # Le serveur sait quels téléphones sont là. Sans serveur, tout le monde est présent.
+        self.is_away: Callable[[str, dict[str, Any]], bool] = lambda campaign_id, hero: False
 
     # ---------- État complet ----------
     def get_snapshot(self, campaign_id: str) -> dict[str, Any]:
@@ -120,7 +122,10 @@ class WorldEngine:
         if not camp:
             raise ValueError(f"Campagne introuvable: {campaign_id}")
         locations = self.db.list_locations(campaign_id)
-        players = self.db.list_players(campaign_id)
+        everyone = [{**p, "magic": srd.view(p), "ac_now": srd.armor_class(p)}
+                    for p in self.db.list_players(campaign_id, everyone=True)]
+        playing = {p["id"] for p in self.db.list_players(campaign_id)}
+        players = [p for p in everyone if p["id"] in playing]
         npcs = self.db.list_npcs(campaign_id)
         quests = self.db.list_quests(campaign_id)
         messages = self.db.list_messages(campaign_id, limit=120)
@@ -141,7 +146,7 @@ class WorldEngine:
         ]
 
         genre = f"{camp.get('genre', '')} {camp.get('title', '')}"
-        faces = {p["id"]: hero_art.dress(p, genre)["image"] for p in players}
+        faces = {p["id"]: hero_art.dress(p, genre)["image"] for p in everyone}
         combat = camp.get("combat") or {}
         if combat.get("active") and combat.get("combatants"):
             if self._ensure_map(camp, combat):
@@ -154,6 +159,8 @@ class WorldEngine:
             combat["map"]["image"] = tv.battle_ground((current_loc or {}).get("name", ""), combat["map"]["theme"], genre)
             combat["map"]["bystanders"] = self._bystanders(combat, present_npcs)
             for c in combat["combatants"]:
+                if c["kind"] == "player":
+                    c["absent"] = self.is_away(campaign_id, self.db.get_player(c["id"]) or {})
                 c["image"] = faces[c["id"]] if c["id"] in faces else tv.face_url("jetons", c["name"], genre)
             combat["map"]["reach"] = [list(cell) for cell, path in battle_map.explore(combat, me, left).items()
                                       if path] if me else []
@@ -163,6 +170,8 @@ class WorldEngine:
             "current_location": current_loc,
             "locations": locations,
             "players": players,
+            "idle_players": [p for p in everyone if p["id"] not in playing],
+            "started": bool((camp.get("director_meta") or {}).get("started") or any(m["role"] == "player" for m in messages)),
             "npcs": npcs,
             "present_npcs": present_npcs,
             "quests": quests,
@@ -331,15 +340,11 @@ class WorldEngine:
         if reason:
             label = f"{label} ({reason})"
 
-        res = roll_d20_check(
-            stat_score=score,
-            proficient=proficient,
-            level=level,
-            dc=dc_clamped,
-            mode=mode_safe,  # type: ignore[arg-type]
-            label=label,
-            rng=self.rng,
-        )
+        told: list[str] = []
+        if player:
+            res, told = spellcraft.check(self, player, stat_key, skill_clean, proficient, dc_clamped, mode_safe, label)
+        else:
+            res = roll_d20_check(score, proficient, level, dc_clamped, mode_safe, label, rng=self.rng)  # type: ignore[arg-type]
         roll_dict = res.to_dict()
         roll_dict["player_id"] = player["id"] if player else ""
         roll_dict["player_name"] = pname
@@ -356,7 +361,7 @@ class WorldEngine:
             f"d20({res.kept[0]}) {'+' if res.modifier >= 0 else ''}{res.modifier} = {res.total} "
             f"contre DD {dc_clamped} → {verdict}."
         )
-        return roll_dict, summary
+        return roll_dict, " ".join([summary, *told])
 
     # ---------- Gestion du combat ----------
     def _is_hero(self, campaign_id: str, name: Any) -> bool:
@@ -391,21 +396,24 @@ class WorldEngine:
         stat = int((player.get("stats") or {}).get((weapon.get("stat") or "FOR").upper(), 12))
         bonus = stat_modifier(stat) + proficiency_bonus(int(player.get("level", 1)))
         attack = roll_expression(f"1d20{bonus:+d}", label=f"Attaque ({weapon['name']}) — {player['name']} → {victim['name']}",
-                                 dc=int(victim["ac"]), rng=self.rng)
+                                 dc=(armor := srd.armor_class(victim)), rng=self.rng)
         rolls.append(attack.to_dict())
         if attack.is_critical_failure or not attack.success:
             notes.append(f"🛡️ {player['name']} attaque {victim['name']} avec {weapon['name']} "
-                         f"(jet {attack.total} vs CA {victim['ac']}) mais le coup est paré ou esquivé.")
+                         f"(jet {attack.total} vs CA {armor}) mais le coup est paré ou esquivé.")
         else:
             hurt = roll_expression(weapon.get("damage") or "1d6", label=f"Dégâts ({weapon['name']})", rng=self.rng)
             total = max(1, hurt.total * (2 if attack.is_critical_success else 1) + max(0, stat_modifier(stat)))
             rolls.append({**hurt.to_dict(), "total": total})
-            left = max(0, int(victim["hp"]) - total)
+            total, left, soaked = spellcraft.soak(self, campaign_id, victim, total)
             conditions = [c for c in victim.get("conditions") or [] if c != "Inconscient"] + (["Inconscient"] if left == 0 else [])
             self.db.update_player(victim["id"], {"hp": left, "conditions": conditions})
             notes.append(f"⚔️ {'COUP CRITIQUE ! ' if attack.is_critical_success else ''}{player['name']} touche {victim['name']} avec "
-                         f"{weapon['name']} (jet {attack.total} vs CA {victim['ac']}) et inflige {total} dégâts"
+                         f"{weapon['name']} (jet {attack.total} vs CA {armor}) et inflige {total} dégâts"
                          + (" — TOMBE INCONSCIENT !" if left == 0 else f" ({left}/{victim['hp_max']} PV restants)."))
+            c_rolls, c_notes = spellcraft.shaken(self, campaign_id, victim["id"], total, combat)
+            rolls += c_rolls
+            notes += soaked + c_notes
             if left == 0:
                 notes.extend(self.free_captives(campaign_id, holder_id=victim["id"]))
         if combat.get("active"):
@@ -485,7 +493,8 @@ class WorldEngine:
                     "initiative": init_roll.total,
                     "hp": int(p["hp"]),
                     "hp_max": int(p["hp_max"]),
-                    "ac": int(p["ac"]),
+                    "ac": srd.armor_class(p),
+                    "pace": srd.pace(p),
                     "defending": False,
                     "alive": True,
                 }
@@ -574,9 +583,13 @@ class WorldEngine:
                  "image": tv.media_url("jetons", n["name"]) if n["met_by_party"] else ""} for n in present if n["id"] in cells]
 
     @staticmethod
-    def _steps_left(combat: dict[str, Any], me: dict[str, Any]) -> int:
+    def _steps_done(combat: dict[str, Any], me: dict[str, Any]) -> int:
         moved = combat.get("moved") or {}
-        return battle_map.SPEED - (int(moved.get("steps", 0)) if moved.get("id") == me["id"] else 0)
+        return int(moved.get("steps", 0)) if moved.get("id") == me["id"] else 0
+
+    @classmethod
+    def _steps_left(cls, combat: dict[str, Any], me: dict[str, Any]) -> int:
+        return battle_map.SPEED + int(me.get("pace", 0)) - cls._steps_done(combat, me)
 
     def _walk(self, campaign_id: str, combat: dict[str, Any], me: dict[str, Any], path: list[tuple[int, int]],
               why: str = "") -> tuple[list[dict[str, Any]], list[str]]:
@@ -586,11 +599,13 @@ class WorldEngine:
         rolls: list[dict[str, Any]] = []
         notes: list[str] = []
         held = self.captives(campaign_id)
-        foes = [c for c in battle_map.standing(combat) if c["kind"] == "enemy" and c["id"] not in held]
+        foes = [c for c in battle_map.standing(combat) if c["kind"] == "enemy" and c["id"] not in held and spellcraft.alert(c)]
+        if srd.slippery(self.db.get_player(me["id"]) or {}):
+            foes = []
         done = len(path)
         for step, foe in battle_map.left_behind(path, battle_map.pos(me), foes):
             notes.append(f"⚠️ {me['name']} quitte le contact de {foe['name']}, qui frappe au passage.")
-            a_rolls, a_notes = self._enemy_attack(campaign_id, foe, me)
+            a_rolls, a_notes = self._enemy_attack(campaign_id, foe, me, combat)
             rolls.extend(a_rolls)
             notes.extend(a_notes)
             if me["hp"] <= 0:
@@ -598,7 +613,7 @@ class WorldEngine:
                 break
         trail = [battle_map.pos(me), *path[:done]]
         me["x"], me["y"] = trail[-1]
-        steps = battle_map.SPEED - self._steps_left(combat, me) + done
+        steps = self._steps_done(combat, me) + done
         combat["moved"] = {"id": me["id"], "steps": steps}
         if done:
             notes.insert(0, f"👣 {me['name']} se déplace de {battle_map.meters(done)}{why}.")
@@ -647,7 +662,7 @@ class WorldEngine:
 
     def move_fighter(self, campaign_id: str, player_id: str, x: int, y: int) -> tuple[list[dict[str, Any]], list[str]]:
         """Clic sur la carte : le héros bouge sans finir son tour. ValueError si le déplacement est interdit."""
-        self.let_act(campaign_id, player_id)
+        s_rolls, s_notes = self.skip_away(campaign_id, player_id)
         fighter = self.current_fighter(campaign_id)
         if not fighter:
             raise ValueError("Aucun héros ne peut se déplacer maintenant.")
@@ -665,9 +680,9 @@ class WorldEngine:
         combat["log"] = (combat.get("log") or [])[-20:] + notes
         if me["hp"] > 0:
             self.db.update_campaign(campaign_id, {"combat": combat})
-            return rolls, notes
+            return s_rolls + rolls, s_notes + notes
         e_rolls, e_notes = self._end_turn(campaign_id, combat, [])
-        return rolls + e_rolls, notes + e_notes
+        return s_rolls + rolls + e_rolls, s_notes + notes + e_notes
 
     def _find_weapon(self, player: dict[str, Any], preferred_name: str = "") -> dict[str, Any]:
         inv = player.get("inventory") or []
@@ -690,7 +705,8 @@ class WorldEngine:
             if c["kind"] == "player" and c["id"] in players:
                 c["hp"] = int(players[c["id"]]["hp"])
                 c["hp_max"] = int(players[c["id"]]["hp_max"])
-                c["ac"] = int(players[c["id"]]["ac"])
+                c["ac"] = srd.armor_class(players[c["id"]])
+                c["pace"] = srd.pace(players[c["id"]])
                 c["alive"] = c["hp"] > 0
         # Un héros relevé ou arrivé en cours de route rejoint la fin de l'ordre de combat.
         listed = {c["id"] for c in combat.get("combatants", [])}
@@ -698,8 +714,52 @@ class WorldEngine:
             if p["id"] not in listed and int(p["hp"]) > 0:
                 combat.setdefault("combatants", []).append(
                     {"id": p["id"], "kind": "player", "name": p["name"], "initiative": 0, "hp": int(p["hp"]),
-                     "hp_max": int(p["hp_max"]), "ac": int(p["ac"]), "defending": False, "alive": True}
+                     "hp_max": int(p["hp_max"]), "ac": srd.armor_class(p), "pace": srd.pace(p), "defending": False, "alive": True}
                 )
+
+    def sync_party(self, campaign_id: str) -> tuple[list[dict[str, Any]], list[str]]:
+        """Un joueur prend, crée, quitte ou retire un héros en plein combat : l'ordre des tours suit aussitôt."""
+        camp = self.db.get_campaign(campaign_id) or {}
+        combat = copy.deepcopy(camp.get("combat") or {})
+        if not combat.get("active") or not combat.get("combatants"):
+            return [], []
+        party = {p["id"] for p in self.db.list_players(campaign_id)}
+        order = combat["combatants"]
+        idx = _to_int(combat.get("turn_index")) % len(order)
+        gone = [c for c in order if c["kind"] == "player" and c["id"] not in party]
+        acting = order[idx] not in gone
+        notes: list[str] = []
+        for c in gone:
+            notes.extend(self.free_captives(campaign_id, holder_id=c["id"]))
+            if self.db.get_player(c["id"]):
+                spellcraft.unfocus(self, campaign_id, c["id"], combat)
+        combat["turn_index"] = sum(c not in gone for c in order[:idx]) - (0 if acting else 1)
+        combat["combatants"] = [c for c in order if c not in gone]
+        self._sync_combat_player_hp(campaign_id, combat)
+        if not any(c["kind"] == "player" and c["hp"] > 0 for c in combat["combatants"]):
+            self.db.update_campaign(campaign_id, {"combat": {"active": False}})
+            return [], [*notes, "🕊️ Plus aucun héros n'est là : le combat s'arrête.", *spellcraft.expire(self, campaign_id)]
+        self._ensure_map(camp, combat)
+        if not acting:
+            self._advance_turn_index(combat)
+        self.db.update_campaign(campaign_id, {"combat": combat})
+        rolls, more = ([], []) if acting else self._run_leading_enemy_turns(campaign_id)
+        return rolls, notes + more
+
+    def skip_away(self, campaign_id: str, player_id: str) -> tuple[list[dict[str, Any]], list[str]]:
+        """Un joueur présent veut agir et c'est le tour d'un absent : celui-ci se défend, et le combat avance."""
+        rolls: list[dict[str, Any]] = []
+        notes: list[str] = []
+        for _ in range(8):
+            self.let_act(campaign_id, player_id)
+            fighter = self.current_fighter(campaign_id)
+            if not fighter or fighter["id"] == player_id or not self.is_away(campaign_id, fighter):
+                break
+            notes.append(f"💤 {fighter['name']} n'est pas à la table : il se protège en attendant.")
+            r, n = self.execute_player_combat_action(campaign_id, fighter["id"], "defend")
+            rolls += r
+            notes += n
+        return rolls, notes
 
     def current_fighter(self, campaign_id: str) -> dict[str, Any] | None:
         """Le héros dont c'est le tour, ou None s'il n'y a pas de combat ou s'il ne peut plus agir."""
@@ -724,17 +784,8 @@ class WorldEngine:
         return notes
 
     def rest_party(self, campaign_id: str, kind: str = "short") -> list[str]:
-        """Repos court : un quart des PV. Nuit complète : tous les PV."""
-        notes = []
-        for p in self.db.list_players(campaign_id):
-            hp_max = int(p["hp_max"])
-            new_hp = hp_max if kind == "long" else min(hp_max, int(p["hp"]) + max(1, hp_max // 4))
-            gained = new_hp - int(p["hp"])
-            conds = [c for c in (p.get("conditions") or []) if c != "Inconscient"]
-            self.db.update_player(p["id"], {"hp": new_hp, "conditions": conds})
-            if gained > 0:
-                notes.append(f"🛏️ {p['name']} récupère {gained} PV ({new_hp}/{hp_max}).")
-        return notes or ["🛏️ Le groupe se repose. Personne n'était blessé."]
+        """Repos court : dés de vie. Nuit complète : tous les PV, les sorts et les capacités."""
+        return spellcraft.rest(self, campaign_id, kind) or ["🛏️ Le groupe se repose. Personne n'était blessé."]
 
     def _healthy(self, campaign_id: str, player: dict[str, Any], item_hint: str = "", target_hint: str | None = None) -> str:
         """Message si la potion serait bue pour rien, sinon ''."""
@@ -877,6 +928,7 @@ class WorldEngine:
                 return
             if order[pos]["id"] == player_id:
                 order.insert(idx, order.pop(pos))
+                spellcraft.turn_starts(combat, order[idx])
                 self.db.update_campaign(campaign_id, {"combat": combat})
                 return
 
@@ -964,6 +1016,7 @@ class WorldEngine:
                 notes.append("🏃 Le groupe réussit à rompre le combat et à battre en retraite !")
                 self.db.update_campaign(campaign_id, {"combat": combat})
                 notes.extend(self.revive_downed(campaign_id))
+                notes.extend(spellcraft.expire(self, campaign_id))
                 return rolls, notes
         elif action == "yield":
             notes.extend(self._give_up(campaign_id, combat, player, goal == "all"))
@@ -1017,19 +1070,18 @@ class WorldEngine:
                 mode_safe = mode if mode in ("normal", "advantage", "disadvantage") else "normal"
                 if mode_safe == "normal" and target["id"] in self.captives(campaign_id):
                     mode_safe = "advantage"
+                mode_safe = spellcraft.edge(target, mode_safe)
                 target_ac = int(target["ac"])
                 if reach > 1 and battle_map.covered(combat, battle_map.pos(me), battle_map.pos(target)):
                     target_ac += 2
                     notes.append(f"🪨 {target['name']} est en partie à couvert (+2 CA).")
 
-                atk_roll = roll_expression(
-                    f"1d20{'+' if atk_mod >= 0 else ''}{atk_mod}",
-                    mode=mode_safe,  # type: ignore[arg-type]
-                    label=f"Attaque ({weapon['name']}) — {player['name']} → {target['name']}",
-                    dc=target_ac,
-                    rng=self.rng,
-                )
+                atk_roll, helped = spellcraft.hero_d20(
+                    self, player, atk_mod, target_ac, mode_safe,
+                    f"Attaque ({weapon['name']}) — {player['name']} → {target['name']}", attack=True)
                 rolls.append(atk_roll.to_dict())
+                notes.extend(helped)
+                critical = atk_roll.is_critical_success or bool(atk_roll.success and spellcraft.helpless(me, target))
 
                 if atk_roll.is_critical_failure:
                     notes.append(
@@ -1045,10 +1097,15 @@ class WorldEngine:
                         rng=self.rng,
                     )
                     total_dmg = max(1, dmg_roll.total + max(0, dmg_bonus))
-                    if atk_roll.is_critical_success:
+                    if critical:
                         crit_extra = roll_expression(dmg_expr, label="Dés critiques !", rng=self.rng)
                         total_dmg += crit_extra.total
                         rolls.append(crit_extra.to_dict())
+                    more, more_rolls, more_notes = spellcraft.weapon_extra(
+                        self, combat, player, me, target, weapon, mode_safe, critical)
+                    total_dmg += more
+                    rolls.extend(more_rolls)
+                    notes.extend(more_notes)
                     dmg_dict = dmg_roll.to_dict()
                     dmg_dict["total"] = total_dmg
                     rolls.append(dmg_dict)
@@ -1062,7 +1119,7 @@ class WorldEngine:
                     if npc and npc["campaign_id"] == campaign_id:
                         self.db.update_npc(target["id"], {"hp": target["hp"], "is_alive": target["hp"] > 0})
 
-                    crit_tag = "COUP CRITIQUE ! " if atk_roll.is_critical_success else ""
+                    crit_tag = "COUP CRITIQUE ! " if critical else ""
                     state_tag = " — VAINCU !" if target["hp"] == 0 else f" ({target['hp']}/{target['hp_max']} PV restants)"
                     notes.append(
                         f"⚔️ {crit_tag}{player['name']} touche {target['name']} avec {weapon['name']} "
@@ -1073,6 +1130,7 @@ class WorldEngine:
                         f"🛡️ {player['name']} attaque {target['name']} avec {weapon['name']} "
                         f"(jet {atk_roll.total} vs CA {target_ac}) mais le coup est paré ou esquivé."
                     )
+                spellcraft.after_attack(target, bool(atk_roll.success))
 
         e_rolls, notes = self._end_turn(campaign_id, combat, notes)
         return rolls + e_rolls, notes
@@ -1084,7 +1142,7 @@ class WorldEngine:
         if ended:
             combat["log"] = (combat.get("log") or [])[-20:] + notes
             self.db.update_campaign(campaign_id, {"combat": combat})
-            return [], notes
+            return [], notes + spellcraft.expire(self, campaign_id)
 
         # Avancer au tour suivant et exécuter les tours ennemis intermédiaires
         self._advance_turn_index(combat)
@@ -1108,24 +1166,31 @@ class WorldEngine:
                 combat["round"] = int(combat.get("round", 1)) + 1
             if combatants[idx].get("alive", True) and combatants[idx].get("hp", 0) > 0 and not combatants[idx].get("yielded"):
                 combat["turn_index"] = idx
+                combat.pop("spent", None)
+                spellcraft.turn_starts(combat, combatants[idx])
                 return
 
     def _enemy_attack(self, campaign_id: str, actor: dict[str, Any], target_c: dict[str, Any],
-                      ) -> tuple[list[dict[str, Any]], list[str]]:
+                      combat: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
         rolls: list[dict[str, Any]] = []
         notes: list[str] = []
         target_player = self.db.get_player(target_c["id"])
         if not target_player:
             return [], []
 
-        eff_ac = int(target_player["ac"]) + (2 if target_c.get("defending") else 0)
+        eff_ac = spellcraft.defense(target_player, target_c)
         atk_bonus = int(actor.get("attack_bonus", 3))
         atk_roll = roll_expression(
             f"1d20+{atk_bonus}",
+            mode=spellcraft.foe_mode(actor),  # type: ignore[arg-type]
             label=f"Attaque ennemie — {actor['name']} → {target_player['name']}",
             dc=eff_ac,
             rng=self.rng,
         )
+        if atk_roll.success and spellcraft.shield(self, target_player, target_c, atk_roll.total, eff_ac, atk_roll.is_critical_success):
+            eff_ac += 5
+            atk_roll.dc, atk_roll.success = eff_ac, False
+            notes.append(f"🔹 {target_player['name']} lance Bouclier juste à temps : +5 en défense jusqu'à son prochain tour.")
         rolls.append({**atk_roll.to_dict(), "side": "enemy"})
 
         if atk_roll.success and not atk_roll.is_critical_failure:
@@ -1139,7 +1204,7 @@ class WorldEngine:
             dmg_dict["total"] = dmg
             rolls.append(dmg_dict)
 
-            new_hp = max(0, int(target_player["hp"]) - dmg)
+            dmg, new_hp, soaked = spellcraft.soak(self, campaign_id, target_player, dmg)
             conditions = list(target_player.get("conditions") or [])
             if new_hp == 0 and "Inconscient" not in conditions:
                 conditions.append("Inconscient")
@@ -1154,7 +1219,9 @@ class WorldEngine:
                 f"{'avec : ' + actor['weapon'].lower() + ' ' if actor.get('weapon') else ''}"
                 f"(jet {atk_roll.total} vs CA {eff_ac}) et inflige {dmg} dégâts{status}."
             )
-            notes.extend(freed)
+            c_rolls, c_notes = spellcraft.shaken(self, campaign_id, target_player["id"], dmg, combat)
+            rolls.extend(c_rolls)
+            notes.extend([*soaked, *c_notes, *freed])
         else:
             notes.append(
                 f"💨 {actor['name']} attaque {target_player['name']} "
@@ -1339,6 +1406,14 @@ class WorldEngine:
                               and not c.get("yielded")]
             if not living_players:
                 break
+            reach = battle_map.foe_range(actor)
+            close = any(battle_map.distance(battle_map.pos(actor), battle_map.pos(c)) <= reach for c in living_players)
+            s_rolls, s_notes, stuck = spellcraft.foe_turn(self, combat, actor, close)
+            rolls.extend(s_rolls)
+            notes.extend(s_notes)
+            if stuck:
+                self._advance_turn_index(combat)
+                continue
             m_rolls, m_notes, busy = self._morale(campaign_id, combat, actor, living_players)
             rolls.extend({**r, "side": "enemy"} for r in m_rolls)
             notes.extend(m_notes)
@@ -1350,10 +1425,9 @@ class WorldEngine:
                 self._advance_turn_index(combat)
                 continue
             # Il vise le héros le plus vite atteint, avance vers lui, et ne frappe que s'il est à portée.
-            reach = battle_map.foe_range(actor)
             routes = {c["id"]: battle_map.approach(combat, actor, c, reach) for c in living_players}
             target_c = min(living_players, key=lambda c: 999 if routes[c["id"]] is None else len(routes[c["id"]]))
-            steps = battle_map.toward(combat, actor, routes[target_c["id"]] or [], battle_map.SPEED)
+            steps = battle_map.toward(combat, actor, routes[target_c["id"]] or [], spellcraft.foe_speed(actor))
             if steps:
                 actor["x"], actor["y"] = steps[-1]
             gap = battle_map.distance(battle_map.pos(actor), battle_map.pos(target_c))
@@ -1361,7 +1435,7 @@ class WorldEngine:
                 notes.append(f"👣 {actor['name']} " + (f"avance de {battle_map.meters(len(steps))} vers" if steps else "cherche un passage vers")
                              + f" {target_c['name']}" + (f" (encore à {battle_map.meters(gap)})." if gap > reach else "."))
             if gap <= reach:
-                a_rolls, a_notes = self._enemy_attack(campaign_id, actor, target_c)
+                a_rolls, a_notes = self._enemy_attack(campaign_id, actor, target_c, combat)
                 rolls.extend(a_rolls)
                 notes.extend(a_notes)
 
@@ -1373,7 +1447,7 @@ class WorldEngine:
 
         combat["log"] = (combat.get("log") or [])[-20:] + notes
         self.db.update_campaign(campaign_id, {"combat": combat})
-        return rolls, notes
+        return rolls, notes + spellcraft.expire(self, campaign_id)
 
     def _check_combat_victory_or_defeat(self, campaign_id: str, combat: dict[str, Any]) -> tuple[bool, list[str]]:
         combatants = combat.get("combatants") or []
@@ -1415,15 +1489,20 @@ class WorldEngine:
                     if downed:
                         notes.append(f"💫 {p['name']} reprend connaissance.")
                     # Montée de niveau tous les 150 XP * niveau
+                    grown: dict[str, Any] = {}
                     while new_xp >= new_lvl * 150:
                         new_xp -= new_lvl * 150
                         new_lvl += 1
-                        new_hp_max += 6
+                        gain, learned = srd.level_up({**p, **grown}, new_lvl)
+                        new_hp_max += gain.pop("hp_gain")
+                        grown.update(gain)
                         new_hp = new_hp_max
                         notes.append(f"✨ {p['name']} passe au Niveau {new_lvl} ! (PV max : {new_hp_max})")
+                        notes.extend(learned)
                     self.db.update_player(
                         p["id"],
                         {
+                            **grown,
                             "xp": new_xp,
                             "level": new_lvl,
                             "hp_max": new_hp_max,
@@ -1560,6 +1639,7 @@ class WorldEngine:
                 f"⏳ +{format_duration_fr(applied)} en jeu → Jour {new_day}, {format_world_clock(new_min)} ({new_tod})."
             )
         facts.extend(self.director.advance_exposure(campaign_id, applied))
+        facts.extend(spellcraft.expire(self, campaign_id))
         return applied, hour_ticks, facts
 
     # ---------- Déplacements ----------

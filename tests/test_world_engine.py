@@ -32,7 +32,7 @@ def test_world_engine_combat_and_mutations() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         db = Database(Path(tmp) / "test.db")
         engine = WorldEngine(db, rng=random.Random(123))
-        camp = seed_default_fantasy_campaign(db)
+        camp = seed_default_fantasy_campaign(db, heroes=True)
         cid = camp["id"]
 
         snap = engine.get_snapshot(cid)

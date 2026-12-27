@@ -29,7 +29,6 @@ from typing import Any, Callable
 from . import belongings
 from .config import DATA_DIR, SCENARIOS_DIR, settings
 from .database import Database, new_id
-from .default_campaign import PLAYER_TEMPLATES
 from .llama_service import llama_service
 from .story_director import slugify_key
 from .voice_bank import detect_universe_slug, voice_bank
@@ -1411,33 +1410,27 @@ def instantiate_scenario_pack(
                 },
             )
 
-    # 6. Personnages joueurs prétirés (ou 2 archétypes par défaut si le module n'en fournit pas)
-    pregens = norm.get("pregen_players") or []
-    if pregens:
-        for i, pj in enumerate(pregens):
-            if not isinstance(pj, dict) or not pj.get("name"):
-                continue
-            db.create_player(
-                camp_id,
-                {
-                    "name": pj["name"],
-                    "archetype": pj.get("archetype", "Aventurier"),
-                    "race": pj.get("race", "Humain"),
-                    "hp_max": _to_int(pj.get("hp_max"), 22),
-                    "ac": _to_int(pj.get("ac"), 14),
-                    "gold": _to_int(pj.get("gold"), 25),
-                    "stats": pj.get("stats") or {"FOR": 12, "DEX": 13, "CON": 12, "INT": 12, "SAG": 12, "CHA": 12},
-                    "proficient_skills": pj.get("proficient_skills") or [],
-                    "inventory": pj.get("inventory") or [],
-                    "backstory": pj.get("backstory", ""),
-                    "avatar_color": pj.get("avatar_color") or AVATAR_PALETTE[i % len(AVATAR_PALETTE)],
-                },
-            )
-    else:
-        for tpl in PLAYER_TEMPLATES[:2]:
-            pdata = {k: v for k, v in tpl.items() if k not in ("id", "label")}
-            pdata["id"] = new_id("pj")
-            db.create_player(camp_id, pdata)
+    # 6. Personnages prétirés : proposés aux joueurs, absents de la partie tant que personne ne les prend
+    meta = (db.get_campaign(camp_id) or {}).get("director_meta") or {}
+    meta["ready_heroes"] = [
+        {
+            "name": pj["name"],
+            "archetype": pj.get("archetype", "Aventurier"),
+            "race": pj.get("race", "Humain"),
+            "hp_max": _to_int(pj.get("hp_max"), 22),
+            "ac": _to_int(pj.get("ac"), 14),
+            "gold": _to_int(pj.get("gold"), 25),
+            "stats": pj.get("stats") or {"FOR": 12, "DEX": 13, "CON": 12, "INT": 12, "SAG": 12, "CHA": 12},
+            "proficient_skills": pj.get("proficient_skills") or [],
+            "inventory": pj.get("inventory") or [],
+            "backstory": pj.get("backstory", ""),
+            "look": str(pj.get("look") or "")[:200],
+            "gender": pj.get("gender") if pj.get("gender") in ("homme", "femme") else "",
+            "avatar_color": pj.get("avatar_color") or AVATAR_PALETTE[i % len(AVATAR_PALETTE)],
+        }
+        for i, pj in enumerate(norm.get("pregen_players") or []) if isinstance(pj, dict) and pj.get("name")
+    ]
+    db.update_campaign(camp_id, {"director_meta": meta})
 
     # 7. Messages d'ouverture multi-voix
     db.add_message(

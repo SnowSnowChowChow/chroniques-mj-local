@@ -9,6 +9,7 @@ import re
 import secrets
 import subprocess
 import tempfile
+import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,7 +21,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import feedback, hero_sheet, tv, visible
+from . import feedback, hero_sheet, ready_heroes, srd, tv, visible
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
@@ -52,6 +53,7 @@ from .models import (
     SheetRequest,
     CreateCampaignRequest,
     CreatePlayerRequest,
+    ReadyHeroRequest,
     ManualRollRequest,
     MoveLocationRequest,
     PlayerActionRequest,
@@ -92,12 +94,17 @@ memory = MemoryManager(db)
 gm = GMOrchestrator(db, engine, memory)
 
 
+AWAY_AFTER = 45  # secondes sans nouvelles d'un téléphone avant de jouer sans lui
+
+
 class ConnectionHub:
     """Gère les connexions WebSocket par campagne (PC Table + Téléphones Wi-Fi)."""
 
     def __init__(self) -> None:
         self._rooms: dict[str, dict[WebSocket, dict[str, Any]]] = defaultdict(dict)
         self._turn_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._last_seen: dict[str, float] = {}
+        self._born = time.monotonic()
         self.table_campaign = ""  # partie ouverte sur le PC : les téléphones la suivent
 
     async def table_opens(self, campaign_id: str) -> None:
@@ -119,13 +126,22 @@ class ConnectionHub:
 
     async def disconnect(self, campaign_id: str, ws: WebSocket) -> None:
         if campaign_id in self._rooms and ws in self._rooms[campaign_id]:
-            del self._rooms[campaign_id][ws]
+            self.seen(self._rooms[campaign_id].pop(ws).get("player_id", ""))
             await self.broadcast_presence(campaign_id)
 
     async def update_meta(self, campaign_id: str, ws: WebSocket, patch: dict[str, Any]) -> None:
         if campaign_id in self._rooms and ws in self._rooms[campaign_id]:
             self._rooms[campaign_id][ws].update(patch)
             await self.broadcast_presence(campaign_id)
+
+    def seen(self, player_id: str) -> None:
+        self._last_seen[player_id] = time.monotonic()
+
+    def is_away(self, campaign_id: str, hero: dict[str, Any]) -> bool:
+        """Joué sur un téléphone qui n'est plus là. Un écran verrouillé un instant ne compte pas."""
+        if hero.get("played_by") != "phone" or any(m.get("player_id") == hero["id"] for m in self.presence_list(campaign_id)):
+            return False
+        return time.monotonic() - self._last_seen.get(hero["id"], self._born) > AWAY_AFTER
 
     def presence_list(self, campaign_id: str) -> list[dict[str, Any]]:
         return list(self._rooms.get(campaign_id, {}).values())
@@ -165,10 +181,12 @@ class ConnectionHub:
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            room.pop(ws, None)
+            self.seen((room.pop(ws, None) or {}).get("player_id", ""))
 
 
 hub = ConnectionHub()
+engine.is_away = hub.is_away
+_background: set[asyncio.Task[None]] = set()
 feedback_recorder = feedback.Feedback()
 
 
@@ -285,12 +303,16 @@ def _need_hero(request: Request, campaign_id: str, player_id: str) -> dict[str, 
 def _speaker(request: Request, campaign_id: str, player_id: str | None, name: str) -> tuple[str | None, str]:
     """Qui agit. Un téléphone parle toujours au nom de son propre héros."""
     if _is_gm(request):
+        hero = db.get_player(player_id) if player_id else None
+        if hero and hero["campaign_id"] == campaign_id and hero["id"] not in {p["id"] for p in db.list_players(campaign_id)}:
+            db.play_from_table(hero["id"])  # le PC reprend un héros laissé de côté : il revient dans l'histoire
         return player_id, name
     mine = db.player_of(campaign_id, _device(request))
     if not mine:
         raise HTTPException(status_code=403, detail="Choisissez d'abord votre héros.")
     if player_id and player_id != mine["id"]:
         raise HTTPException(status_code=403, detail=f"Ce téléphone joue {mine['name']}.")
+    hub.seen(mine["id"])
     return mine["id"], mine["name"]
 
 
@@ -449,6 +471,7 @@ async def get_system_info(request: Request) -> dict[str, Any]:
         "voice_fx_presets": VOICE_FX_PRESETS,
         "voice_samples": tts_service.list_voice_samples(),
         "player_templates": PLAYER_TEMPLATES,
+        "rules": srd.catalog(),
     }
     if not _is_gm(request):
         # Un téléphone n'a besoin ni des chemins de fichiers du PC, ni des réglages complets.
@@ -945,7 +968,8 @@ async def set_campaign_flag(campaign_id: str, req: SetStoryFlagRequest) -> dict[
 
 
 def _check_name(campaign_id: str, name: str, player_id: str = "") -> None:
-    if any(p["name"].casefold() == name.strip().casefold() and p["id"] != player_id for p in db.list_players(campaign_id)):
+    if any(p["name"].casefold() == name.strip().casefold() and p["id"] != player_id
+           for p in db.list_players(campaign_id, everyone=True)):
         raise HTTPException(status_code=409, detail=f"Un héros s'appelle déjà {name.strip()}. Choisissez un autre nom.")
 
 
@@ -953,6 +977,89 @@ async def _share_state(campaign_id: str) -> dict[str, Any]:
     snap = engine.get_snapshot(campaign_id)
     await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
     return snap
+
+
+async def _party_changed(campaign_id: str, arrived: dict[str, Any] | None = None) -> None:
+    """Le groupe a changé : combat, écrans et MJ suivent. `arrived` : nouveau venu dans une histoire déjà lancée."""
+    async def catch_up() -> None:
+        async with hub.get_turn_lock(campaign_id):
+            rolls, facts = engine.sync_party(campaign_id)
+            camp = db.get_campaign(campaign_id)
+            if camp and arrived and engine.get_snapshot(campaign_id)["started"]:
+                meta = camp.get("director_meta") or {}
+                meta["pending_events"] = (list(meta.get("pending_events") or []) + [
+                    f"[ARRIVÉE] {arrived['name']} ({arrived['race']} {arrived['archetype']}) rejoint le groupe. Fais-le entrer en scène "
+                    "en une phrase, comme quelqu'un que le groupe attendait."])[-4:]
+                db.update_campaign(campaign_id, {"director_meta": meta})
+        if rolls or facts:
+            await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": rolls, "facts": facts})
+            await _share_state(campaign_id)
+
+    if hub.get_turn_lock(campaign_id).locked():
+        # Le MJ parle : le joueur a déjà son héros, l'ordre des tours se met à jour juste après.
+        task = asyncio.create_task(catch_up())
+        _background.add(task)
+        task.add_done_callback(_background.discard)
+    else:
+        await catch_up()
+
+
+async def _join(request: Request, campaign_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    """Enregistre un héros et le donne à celui qui l'a demandé."""
+    old = None if _is_gm(request) else db.player_of(campaign_id, _device(request))
+    player = db.create_player(campaign_id, data)
+    if _is_gm(request):
+        db.play_from_table(player["id"])
+    else:
+        db.claim_player(campaign_id, player["id"], _device(request))
+        hub.seen(player["id"])
+        if old and (old.get("build") or {}).get("ready") and not any(
+                m.get("speaker_id") == old["id"] for m in db.list_messages(campaign_id, limit=1000)):
+            db.delete_player(old["id"])  # un préfait échangé sans avoir servi redevient libre
+    player = db.get_player(player["id"])
+    studio.request(campaign_id, player)
+    await _party_changed(campaign_id, player)
+    snap = await _share_state(campaign_id)
+    return _visible(request, {"player": player, "state": snap})
+
+
+@app.get("/api/campaigns/{campaign_id}/heroes")
+async def ready_offers(campaign_id: str) -> dict[str, Any]:
+    """Héros préfaits encore libres pour cette partie."""
+    _need_campaign(campaign_id)
+    return {"heroes": [ready_heroes.card(h) for h in ready_heroes.offers(db, campaign_id)]}
+
+
+@app.post("/api/campaigns/{campaign_id}/players/ready")
+async def take_ready_hero(request: Request, campaign_id: str, req: ReadyHeroRequest) -> dict[str, Any]:
+    """« J'ai la flemme » : un héros complet, tout de suite. Il se renomme ensuite sur sa fiche."""
+    _need_campaign(campaign_id)
+    if not _is_gm(request) and not _device(request):
+        raise HTTPException(status_code=403, detail="Rechargez la page de la table, puis recommencez.")
+    hero = ready_heroes.pick(db, campaign_id, req.name.strip())
+    if not hero:
+        raise HTTPException(status_code=409, detail="Ce héros vient d'être pris. Choisissez-en un autre ou créez le vôtre.")
+    data = ready_heroes.sheet(hero)
+    data["build"] = {**(data.get("build") or {}), "ready": True}
+    return await _join(request, campaign_id, data)
+
+
+@app.post("/api/campaigns/{campaign_id}/start")
+async def start_story(request: Request, campaign_id: str) -> dict[str, Any]:
+    """Tout le monde a son héros : l'histoire peut commencer."""
+    camp = _need_campaign(campaign_id)
+    if not _is_gm(request) and not db.player_of(campaign_id, _device(request)):
+        raise HTTPException(status_code=403, detail="Choisissez d'abord votre héros.")
+    if not [p for p in db.list_players(campaign_id) if p["claimed"]]:
+        raise HTTPException(status_code=409, detail="Il faut au moins un héros pour commencer.")
+    meta = camp.get("director_meta") or {}
+    first = not meta.get("started")
+    db.update_campaign(campaign_id, {"director_meta": {**meta, "started": True}})
+    if first:
+        studio.begin(campaign_id)
+        await hub.broadcast(campaign_id, {"type": "table_ready", "campaign_id": campaign_id})
+    await _share_state(campaign_id)
+    return {"started": True}
 
 
 @app.get("/api/campaigns/{campaign_id}/me")
@@ -966,10 +1073,16 @@ async def my_hero(request: Request, campaign_id: str) -> dict[str, Any]:
 @app.post("/api/campaigns/{campaign_id}/players/{player_id}/claim")
 async def claim_player(request: Request, campaign_id: str, player_id: str) -> dict[str, Any]:
     player = _need_player(campaign_id, player_id)
-    if _is_gm(request) or not _device(request):
-        raise HTTPException(status_code=409, detail="Un héros se choisit depuis un téléphone. Rechargez la page.")
-    if not db.claim_player(campaign_id, player_id, _device(request)):
-        raise HTTPException(status_code=409, detail=f"{player['name']} est déjà joué par un autre téléphone.")
+    if _is_gm(request):
+        taken = db.play_from_table(player_id)
+    elif not _device(request):
+        raise HTTPException(status_code=409, detail="Rechargez la page de la table, puis recommencez.")
+    else:
+        taken = db.claim_player(campaign_id, player_id, _device(request))
+        hub.seen(player_id)
+    if not taken:
+        raise HTTPException(status_code=409, detail=f"{player['name']} est déjà joué par quelqu'un.")
+    await _party_changed(campaign_id)
     await _share_state(campaign_id)
     return {"player_id": player_id}
 
@@ -979,6 +1092,7 @@ async def release_player(campaign_id: str, player_id: str) -> dict[str, Any]:
     """Réservé au MJ : rend un héros disponible, par exemple si un joueur a changé de téléphone."""
     _need_player(campaign_id, player_id)
     db.release_player(player_id)
+    await _party_changed(campaign_id)
     await _share_state(campaign_id)
     return {"released": player_id}
 
@@ -1047,7 +1161,19 @@ async def create_player(request: Request, campaign_id: str, req: CreatePlayerReq
         if tpl:
             data = {k: v for k, v in tpl.items() if k not in ("id", "label")}
 
+    if req.class_id:
+        _check_name(campaign_id, req.name)
+        if not _is_gm(request) and not _device(request):
+            raise HTTPException(status_code=403, detail="Rechargez la page de la table, puis recommencez.")
+        try:
+            sheet = srd.make_hero({**req.model_dump(), "skills": req.proficient_skills})
+        except srd.RuleError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return await _join(request, campaign_id, {**sheet, "name": req.name.strip(), "backstory": req.backstory.strip()[:2000],
+                                                  "avatar_color": req.avatar_color, "look": req.look.strip(), "gender": req.gender})
+
     data["name"] = req.name
+    data["look"], data["gender"] = req.look.strip(), req.gender
     if req.archetype:
         data["archetype"] = req.archetype
     if req.race:
@@ -1057,7 +1183,7 @@ async def create_player(request: Request, campaign_id: str, req: CreatePlayerReq
     if req.avatar_color:
         data["avatar_color"] = req.avatar_color
     elif "avatar_color" not in data:
-        existing_n = len(db.list_players(campaign_id))
+        existing_n = len(db.list_players(campaign_id, everyone=True))
         data["avatar_color"] = AVATAR_PALETTE[existing_n % len(AVATAR_PALETTE)]
     _check_name(campaign_id, req.name)
 
@@ -1107,13 +1233,7 @@ async def create_player(request: Request, campaign_id: str, req: CreatePlayerReq
             },
         ]
 
-    player = db.create_player(campaign_id, data)
-    if not _is_gm(request):
-        db.claim_player(campaign_id, player["id"], _device(request))
-    studio.request(campaign_id, player)
-    snap = engine.get_snapshot(campaign_id)
-    await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
-    return _visible(request, {"player": player, "state": snap})
+    return await _join(request, campaign_id, data)
 
 
 @app.patch("/api/campaigns/{campaign_id}/players/{player_id}")
@@ -1131,6 +1251,7 @@ async def delete_player(campaign_id: str, player_id: str) -> dict[str, Any]:
     _need_player(campaign_id, player_id)
     async with hub.get_turn_lock(campaign_id):
         db.delete_player(player_id)
+    await _party_changed(campaign_id)
     snap = engine.get_snapshot(campaign_id)
     await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
     return {"deleted": player_id, "state": snap}

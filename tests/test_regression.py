@@ -18,7 +18,7 @@ class Regression(unittest.IsolatedAsyncioTestCase):
     async def test_cold_start_and_promises(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "memory.db")
-            cid = seed_default_fantasy_campaign(db)["id"]
+            cid = seed_default_fantasy_campaign(db, heroes=True)["id"]
             m = MemoryManager(db)
             m._embed = AsyncMock(side_effect=[None, [1., 0.], [0., 1.]])
             await m.remember(cid, "broche")
@@ -58,7 +58,7 @@ class Regression(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             db = Database(root / "chroniques.db")
-            cid = seed_default_fantasy_campaign(db)["id"]
+            cid = seed_default_fantasy_campaign(db, heroes=True)["id"]
             backup.daily(root)
             backup.daily(root)
             self.assertEqual(len(list((root / "backups").glob("*.db"))), 1)
@@ -75,7 +75,7 @@ class Regression(unittest.IsolatedAsyncioTestCase):
     async def test_combat_memory(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Database(Path(tmp) / "game.db")
-            cid = seed_default_fantasy_campaign(db)["id"]
+            cid = seed_default_fantasy_campaign(db, heroes=True)["id"]
             memory = MemoryManager(db)
             engine = WorldEngine(db, rng=random.Random(75))
             gm = GMOrchestrator(db, engine, memory)

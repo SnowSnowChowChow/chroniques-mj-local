@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -88,7 +89,10 @@ CREATE TABLE IF NOT EXISTS players (
     inventory_json TEXT NOT NULL DEFAULT '[]',
     conditions_json TEXT NOT NULL DEFAULT '[]',
     backstory TEXT NOT NULL DEFAULT '',
-    avatar_color TEXT NOT NULL DEFAULT '#d4a853'
+    avatar_color TEXT NOT NULL DEFAULT '#d4a853',
+    build_json TEXT NOT NULL DEFAULT '{}',
+    look TEXT NOT NULL DEFAULT '',
+    gender TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS npcs (
@@ -281,6 +285,7 @@ CREATE INDEX IF NOT EXISTS idx_voice_catalog_filters ON voice_catalog(gender, sp
 # Annulation de tour. Les tables d'état sont photographiées en entier ; les journaux, qui ne font que
 # s'allonger, sont simplement raccourcis à la taille qu'ils avaient.
 _UNDO_KEPT = 10
+_TABLE = "table:"  # propriétaire d'un héros joué depuis le PC
 _UNDO_STATE_TABLES = {
     "locations": "id", "players": "id", "npcs": "id", "quests": "id", "story_nodes": "id",
     "threat_clocks": "id", "social_facts": "id", "story_flags": "campaign_id, flag_key",
@@ -352,6 +357,9 @@ class Database:
             ],
             "players": [
                 ("owner", "TEXT NOT NULL DEFAULT ''"),
+                ("build_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("look", "TEXT NOT NULL DEFAULT ''"),
+                ("gender", "TEXT NOT NULL DEFAULT ''"),
             ],
         }
         for table, cols in migrations.items():
@@ -540,9 +548,15 @@ class Database:
         return d
 
     # ---------- Joueurs ----------
-    def list_players(self, campaign_id: str) -> list[dict[str, Any]]:
+    def list_players(self, campaign_id: str, everyone: bool = False) -> list[dict[str, Any]]:
+        """Les héros du groupe. Dès qu'un joueur a pris le sien, ceux que personne ne joue sont hors de l'histoire.
+
+        `everyone` : aussi ces héros sans joueur, pour les écrans où l'on choisit ou retire un héros.
+        """
         with self.transaction() as conn:
             rows = conn.execute("SELECT * FROM players WHERE campaign_id = ?", (campaign_id,)).fetchall()
+            if not everyone:
+                rows = [r for r in rows if r["owner"]] or rows
             return [self._row_player(r) for r in rows]
 
     def get_player(self, player_id: str) -> dict[str, Any] | None:
@@ -560,8 +574,8 @@ class Database:
                 """
                 INSERT INTO players (
                     id, campaign_id, name, archetype, race, level, xp, hp, hp_max, ac, gold,
-                    stats_json, proficient_skills_json, inventory_json, conditions_json, backstory, avatar_color
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    stats_json, proficient_skills_json, inventory_json, conditions_json, backstory, avatar_color, build_json, look, gender
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     pid,
@@ -581,17 +595,21 @@ class Database:
                     _jdump(data.get("conditions", [])),
                     data.get("backstory", ""),
                     data.get("avatar_color", "#d4a853"),
+                    _jdump(data.get("build") or {}),
+                    data.get("look") or "",
+                    data.get("gender") or "",
                 ),
             )
         return self.get_player(pid)  # type: ignore[return-value]
 
     def update_player(self, player_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-        simple = {"name", "archetype", "race", "level", "xp", "hp", "hp_max", "ac", "gold", "backstory", "avatar_color"}
+        simple = {"name", "archetype", "race", "level", "xp", "hp", "hp_max", "ac", "gold", "backstory", "avatar_color", "look", "gender"}
         json_map = {
             "stats": "stats_json",
             "proficient_skills": "proficient_skills_json",
             "inventory": "inventory_json",
             "conditions": "conditions_json",
+            "build": "build_json",
         }
         sets: list[str] = []
         vals: list[Any] = []
@@ -626,12 +644,18 @@ class Database:
                              (campaign_id, device, player_id))
             return bool(taken)
 
+    def play_from_table(self, player_id: str) -> bool:
+        """Le PC de la table joue ce héros. Il peut en jouer plusieurs, au contraire d'un téléphone."""
+        with self.transaction() as conn:
+            return bool(conn.execute("UPDATE players SET owner = ? WHERE id = ? AND owner = ''",
+                                     (_TABLE + player_id, player_id)).rowcount)
+
     def release_player(self, player_id: str) -> None:
         with self.transaction() as conn:
             conn.execute("UPDATE players SET owner = '' WHERE id = ?", (player_id,))
 
     def player_of(self, campaign_id: str, device: str) -> dict[str, Any] | None:
-        if not device:
+        if not device or device.startswith(_TABLE):
             return None
         with self.transaction() as conn:
             row = conn.execute("SELECT * FROM players WHERE campaign_id = ? AND owner = ?", (campaign_id, device)).fetchone()
@@ -639,11 +663,14 @@ class Database:
 
     def _row_player(self, row: sqlite3.Row) -> dict[str, Any]:
         d = dict(row)
-        d["claimed"] = bool(d.pop("owner", ""))
+        owner = d.pop("owner", "")
+        d["claimed"] = bool(owner)
+        d["played_by"] = "table" if owner.startswith(_TABLE) else "phone" if owner else ""
         d["stats"] = _jload(d.pop("stats_json", "{}"), {})
         d["proficient_skills"] = _jload(d.pop("proficient_skills_json", "[]"), [])
         d["inventory"] = _jload(d.pop("inventory_json", "[]"), [])
         d["conditions"] = _jload(d.pop("conditions_json", "[]"), [])
+        d["build"] = _jload(d.pop("build_json", "{}"), {})
         return d
 
     # ---------- PNJ ----------
@@ -1592,8 +1619,9 @@ class Database:
                     """
                     INSERT INTO players (
                         id, campaign_id, name, archetype, race, level, xp, hp, hp_max, ac, gold,
-                        stats_json, proficient_skills_json, inventory_json, conditions_json, backstory, avatar_color
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        stats_json, proficient_skills_json, inventory_json, conditions_json, backstory, avatar_color, build_json,
+                        look, gender
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         player_map[r["id"]],
@@ -1613,6 +1641,10 @@ class Database:
                         r["conditions_json"],
                         r["backstory"],
                         r["avatar_color"],
+                        # Les effets en cours citent d'autres héros par leur identifiant.
+                        re.sub(r'(?<=")[^"]+(?=")', lambda m: player_map.get(m[0], m[0]), r["build_json"]),
+                        r["look"],
+                        r["gender"],
                     ),
                 )
 

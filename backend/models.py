@@ -5,7 +5,12 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+Gender = Literal["", "homme", "femme"]
+
+
 class CreatePlayerRequest(BaseModel):
+    """Avec `class_id` et `species_id`, la fiche suit les règles de srd.py. Sans eux, création libre d'origine."""
+
     name: str = Field(..., min_length=1, max_length=60)
     archetype: str = "Aventurier"
     race: str = "Humain"
@@ -20,6 +25,19 @@ class CreatePlayerRequest(BaseModel):
     template_id: str | None = None
     weapon_name: str = Field(default="", max_length=40)
     weapon_stat: Literal["FOR", "DEX", "INT"] = "FOR"
+    look: str = Field(default="", max_length=200)
+    gender: Gender = ""
+    class_id: str = ""
+    species_id: str = ""
+    kit: str = ""
+    base: dict[str, int] | None = None
+    bonus: dict[str, int] | None = None
+    cantrips: list[str] | None = None
+    spells: list[str] | None = None
+
+
+class ReadyHeroRequest(BaseModel):
+    name: str = Field(default="", max_length=60)
 
 
 class SheetRequest(BaseModel):
@@ -30,6 +48,8 @@ class SheetRequest(BaseModel):
     race: str | None = Field(default=None, min_length=1, max_length=60)
     backstory: str | None = Field(default=None, max_length=2000)
     avatar_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    look: str | None = Field(default=None, max_length=200)
+    gender: Gender | None = None
 
 
 class ItemRequest(BaseModel):
@@ -62,7 +82,7 @@ class PlayerActionRequest(BaseModel):
     player_id: str | None = None
     player_name: str = "Joueur"
     text: str = Field(..., min_length=1, max_length=2000, pattern=r"\S")
-    action_type: Literal["narrative", "combat_attack", "combat_item", "combat_defend", "combat_flee", "ooc"] = "narrative"
+    action_type: Literal["narrative", "combat_attack", "combat_item", "combat_defend", "combat_flee", "cast", "ooc"] = "narrative"
     target_id: str | None = None
     item_name: str | None = None
 
