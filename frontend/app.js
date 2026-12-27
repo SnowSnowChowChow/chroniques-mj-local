@@ -620,7 +620,7 @@
     state.endingShown = key;
     $("endingModal").classList.toggle("hidden", !end);
     if (!end) return;
-    const list = (label, items) => (items.length ? `<p><strong>${label}</strong> ${items.map(escapeHtml).join(", ")}</p>` : "");
+    const list = (label, items) => (items.length ? `<p><strong>${label}</strong> ${items.map(escapeHtml).join(" ; ")}</p>` : "");
     $("endingHeadline").textContent = end.headline;
     $("endingBody").innerHTML = `
       <p class="muted">${escapeHtml(end.title)}</p>

@@ -234,7 +234,7 @@ class Exam:
                  db.get_location(now["current_location_id"]) or {}).get("name", ""), "lieu_avant": places[camp["current_location_id"]],
              "avant": before, "apres": self.look(db), "combat": bool((now.get("combat") or {}).get("active")) and not case.get("combat"),
              "actes": len((now.get("director_meta") or {}).get("deeds") or []) + sum(
-                 bool((now.get("director_meta") or {}).get(k)) for k in ("scars", "acts")),
+                 bool((now.get("director_meta") or {}).get(k)) for k in ("scars", "opened", "fires", "ruined")),
              "minutes": (now["day"] - camp["day"]) * 1440 + now["world_minutes"] - camp["world_minutes"],
              "double": any(c["kind"] == "enemy" and c["name"].split()[0].casefold() in heroes
                            for c in (now.get("combat") or {}).get("combatants") or []),
