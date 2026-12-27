@@ -63,6 +63,9 @@ _SNEAK = re.compile(r"\bfaufil\w*|\ben\s+(?:douce|cachette|silence)\b|\bdiscr[è
                     r"\bme\s+cache\b|\bà\s+pas\s+de\s+loup\b", re.I)
 _CHARM = re.compile(r"\b(?:s[ée]dui\w*|dragu?\w+|charme\w*|flirt\w*|courtise\w*)\b", re.I)
 _LIE = re.compile(r"\b(?:men[st]\b|mentir|bluff\w*|baratin\w*|fai[st]\s+(?:lui\s+|leur\s+)?croire|fai[st]\s+semblant|me\s+fais\s+passer)", re.I)
+_CLAIM = re.compile(r"\b(?:dis|dit|jure|racont\w*|expliqu\w*|r[ée]pond\w*|affirme|pr[ée]tends?|crie|accus\w*)\b[^.!?]{0,60}?(?:\bque?\s+(?:c['’](?:est|était)|"
+                    r"ce\s+n['’]|on\s+n['’]|je\s+n['’]|nous\s+n['’]|\w+\s+a\b)|\bqu['’]on\s+n['’])|\baccus\w*\s+\w+", re.I)
+_WATCH = re.compile(r"\b(?:gardes?|capitaine|sergent|milice|soldats?|agents?)\b", re.I)
 _CONVINCE = re.compile(r"\b(?:convain\w*|persuad\w*|n[ée]goci\w*|marchand(?:e|er|ons)\b|amadou\w*|rassur\w*|suppli\w*|plaid\w*)", re.I)
 _SEARCH = re.compile(r"\b(?:fouill\w*|cherch\w*(?!\s+(?:à|un\s+moyen|qui|pourquoi|querelle|la\s+bagarre)\b)|inspect\w*|examin\w*|d[ée]chiffr\w*|"
                      r"explor\w*|perquisition\w*|pass\w*\s+au\s+peigne\s+fin)", re.I)
@@ -102,6 +105,11 @@ def read(text: str, snapshot: dict[str, Any], *, moving: bool = False) -> Attemp
         return Attempt("agression grave", target=consequences.aimed(present, text))
     someone = consequences.aimed(present, text)
     guarded = 3 if someone and consequences._hardy(someone) else 0
+    wanted = _wanted(snapshot.get("campaign") or {})
+    if wanted and not combat_intent.threatens(text) and (_CLAIM.search(text) or any(_said(p, clauses) for p in (_LIE, _CONVINCE))):
+        watch = next((n for n in present if _WATCH.search(f"{n['name']} {n.get('role', '')}")), None) or {"id": "", "name": "La garde"}
+        return Attempt("persuasion", "CHA", "Tromperie", 9 + 2 * max(int(d["level"]) for d in wanted), "Se tirer d'affaire", watch,
+                       extra={"watch": True})
     if m := _said(_STEAL, clauses):
         if someone or not present or re.search(r"\b(?:bourse|caisse|or|argent|poches?)\b", text, re.I):
             rest = " ".join(clauses)
@@ -136,6 +144,11 @@ def read(text: str, snapshot: dict[str, Any], *, moving: bool = False) -> Attemp
     if m and not who and not (someone and re.search(r"\b(?:interrog|demand)\w*", text, re.I)):
         return Attempt("fouille", "INT", "Investigation", 12, "Fouiller", what=text)
     return None
+
+
+def _wanted(camp: dict[str, Any]) -> list[dict[str, Any]]:
+    """Les faits pour lesquels des gardes sont là, en ce moment, à attendre une réponse."""
+    return [d for d in (camp.get("director_meta") or {}).get("deeds") or [] if d.get("arrest")]
 
 
 def _social_dc(npc: dict[str, Any]) -> int:
@@ -259,6 +272,12 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
         if fresh:
             db.update_npc(fresh["id"], {"relation": int(fresh["relation"]) + gain})
         facts.append(f"🗨️ {a.target['name']} {'se laisse convaincre' if won else 'ne marche pas'}.")
+        if won and a.extra.get("watch"):
+            _, meta = _meta(db, campaign_id)
+            for deed in meta.get("deeds") or []:
+                deed["arrest"] = False
+            db.update_campaign(campaign_id, {"director_meta": meta})
+            facts.append("🕊️ Les gardes renoncent à l'arrestation, pour cette fois.")
         if won and clue:
             facts += engine.director.discover_clue(campaign_id, str(clue["id"]))[1]
         order = f"{a.target['name']} répond de vive voix. " + (
@@ -360,7 +379,7 @@ def burn(engine: Any, campaign_id: str, text: str) -> list[str]:
         if doused or stone or lucky:
             fires.pop(pid)
             meta.setdefault("scars", {}).setdefault(pid, []).append("murs noircis par l'incendie, odeur de brûlé")
-            facts.append(f"🧯 Le feu est éteint : {place['name']} reste marqué.")
+            facts.append(f"🧯 {'Le feu est éteint' if doused or not around else 'Les gens du lieu viennent à bout du feu'} : {place['name']} reste marqué.")
             continue
         fire["stage"] = int(fire["stage"]) + 1
         if fire["stage"] < 3:

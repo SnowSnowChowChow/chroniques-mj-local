@@ -10,7 +10,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import starters  # noqa: E402
 from test_consequences import Scene  # noqa: E402
 
-from backend import attempts, combat_intent, control, ending, tv, witness  # noqa: E402
+from backend import attempts, combat_intent, consequences, control, ending, tv, witness  # noqa: E402
 from backend.config import SCENARIOS_DIR, settings  # noqa: E402
 from backend.gm_orchestrator import llama_service  # noqa: E402
 from backend.npc_dialogue import DialogueError  # noqa: E402
@@ -193,6 +193,29 @@ class BrawlTests(Room):
         await self.brawl()
         result = await self.says("Je mets le feu à l'auberge avec ma torche.")
         self.assertIn("🔥", " ".join(result["facts"]))
+
+
+class WatchTests(Room):
+    def wanted(self) -> None:
+        meta = dict(self.db.get_campaign(self.cid).get("director_meta") or {})
+        meta["deeds"] = [{"victim": "x", "name": "X", "actor": "Thorin", "level": 3, "what": "une agression", "fact": "", "at": 0,
+                          "guards": False, "arrest": True, "news": False, "monster": False, "source": ""}]
+        self.db.update_campaign(self.cid, {"director_meta": meta})
+
+    async def test_talking_your_way_out_is_a_roll_that_counts(self) -> None:
+        self.npc("Marthe")
+        self.wanted()
+        for roll, arrest in ((1, True), (20, False)):
+            with patch.object(self.engine.rng, "randint", return_value=roll):
+                result = await self.says("Je leur dis que c'est Marthe qui a commencé.")
+            self.assertTrue(result["rolls"])
+            self.assertEqual(self.db.get_campaign(self.cid)["director_meta"]["deeds"][0]["arrest"], arrest)
+
+    async def test_guards_do_not_forget(self) -> None:
+        self.wanted()
+        for _ in range(4):
+            consequences.spread(self.engine, self.cid)
+        self.assertIn("COMBAT_START", " ".join(self.db.get_campaign(self.cid)["director_meta"]["pending_events"]))
 
 
 class LengthTests(Room):

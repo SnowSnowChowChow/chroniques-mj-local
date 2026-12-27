@@ -775,7 +775,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             + (f"\nABSENTS cités dans le journal : {', '.join(absent)}. Ils ne sont pas ici. "
                "Aucun geste, aucune parole, aucun déplacement de leur part ce tour. Si le joueur s'adresse à l'un d'eux, dis "
                "d'emblée qu'il n'est pas là." if absent else "")
-            + "".join(f"\nTOUT PRÈS : {c['name']} ({c.get('title', c['role'])}) peut arriver maintenant et répondre, avec "
+            + "".join(f"\nTOUT PRÈS : {c['name']} ({c.get('title', c['role'])}) peut arriver maintenant et répondre. Le groupe le CONNAÎT DÉJÀ : il ne se présente pas. Avec "
                       f"[PNJ:{c['name']}|émotion]. Montre son arrivée, puis fais-le parler." for c in called or [])
             + party.scene_state(snapshot) + attempts.scene(snapshot) + witness.prompt(self.db, snapshot, player_text)
             + self.engine.director.lead(camp["id"], player_text) + attempts.FREEDOM

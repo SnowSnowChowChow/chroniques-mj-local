@@ -185,7 +185,10 @@ def called(engine: Any, snapshot: dict[str, Any], text: str) -> list[dict[str, A
     return [n for n in snapshot["npcs"]
             if n["is_alive"] and n["met_by_party"] and n["location_id"] in near and n["id"] not in held
             and not engine.director.is_sealed(camp["id"], places[n["location_id"]])
-            and any(re.search(rf"\b{re.escape(w)}\b", text.casefold()) for w in _own_words(n["name"])[:1])]
+            and any(re.search(rf"\b{re.escape(w)}\b", text.casefold())
+                    # « Dis-leur que c'est Aubin qui a volé » : on parle de lui, on ne l'appelle pas.
+                    and not re.search(rf"\bc['’](?:est|était)\s+(?:\w+\s+)?{re.escape(w)}\b|\b{re.escape(w)}\s+(?:qui\s+)?(?:a|avait|est|était)\b",
+                                      text.casefold()) for w in _own_words(n["name"])[:1])]
 
 
 def _own_words(name: str) -> list[str]:

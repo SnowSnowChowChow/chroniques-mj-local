@@ -392,6 +392,17 @@ def spread(engine: Any, campaign_id: str) -> list[str]:
     remote = is_remote(db, camp)
     for deed in meta.get("deeds") or []:
         age = _now(camp) - int(deed["at"])
+        if deed.get("arrest") and fighting:
+            deed["arrest"], changed = False, True  # On en est venu aux armes : l'affaire se règle là.
+        elif deed.get("arrest") and not remote:
+            # Parler d'autre chose ne fait pas repartir la garde.
+            deed["ignored"], changed = int(deed.get("ignored", 0)) + 1, True
+            spec = ", ".join(f"{g['name']}:16:14:4:1d8+1" for g in _guards(camp, 2))
+            step = {2: f"Les gardes n'ont pas bougé : ils exigent une réponse MAINTENANT de {deed['actor']} et barrent le passage.",
+                    4: f"Les gardes ont assez attendu : ils saisissent {deed['actor']}. [COMBAT_START: reason=Arrestation | enemies={spec}]"
+                    }.get(deed["ignored"])
+            if step:
+                meta["pending_events"] = (list(meta.get("pending_events") or []) + [f"[GARDES] {step}"])[-4:]
         if deed.get("guards") and age >= {"douce": 3 * GUARDS_AFTER, "dure": GUARDS_AFTER // 2}.get(severity(), GUARDS_AFTER) and not fighting and not remote:
             deed["guards"], deed["arrest"], changed = False, True, True
             spec = ", ".join(f"{g['name']}:16:14:4:1d8+1" for g in _guards(camp, 2))
