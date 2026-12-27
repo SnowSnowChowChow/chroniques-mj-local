@@ -110,6 +110,28 @@ class MagicTests(Caster):
         self.assertTrue(any("plus d'emplacement" in f for f in result["facts"]))
         self.assertEqual((self.turn(), self.foe("Brute")["hp"]), (self.hero["id"], 60))
 
+    async def test_a_refused_spell_is_never_told_by_the_model(self) -> None:
+        self.become("magicien")
+        self.fight({"name": "Brute", **FIGHTING})
+        combat = self.combat()
+        combat["combatants"].sort(key=lambda c: (c["id"] != self.friend["id"], c["kind"] == "player"))
+        combat["turn_index"] = 0
+        self.db.update_campaign(self.cid, {"combat": combat})
+        before, label = self.db.count_messages(self.cid), self.db.undo_label(self.cid)
+        with patch.object(self.engine, "let_act"):
+            for text in ("Je lance sommeil sur la brute.", "Je lance soins sur moi."):
+                result = await self.says(text)
+                self.assertTrue(result["assistant"]["text"] and not result["messages"], result)
+        self.assertFalse(self.prompts)
+        self.assertEqual((self.db.count_messages(self.cid), self.db.undo_label(self.cid), self.left()), (before, label, 2))
+
+    async def test_questions_about_spells_are_read_on_the_sheet(self) -> None:
+        self.become("magicien")
+        for text in ("Combien de sorts il me reste ?", "Quels sorts je peux lancer ?", "Quels sont mes sorts ?"):
+            result = await self.says(text)
+            self.assertIn("2 sur 2 de niveau 1", (result.get("assistant") or {}).get("text", ""), text)
+        self.assertFalse(self.prompts)
+
     async def test_unknown_spell_is_refused_by_name(self) -> None:
         self.become("magicien")
         self.fight({"name": "Brute", **FIGHTING})

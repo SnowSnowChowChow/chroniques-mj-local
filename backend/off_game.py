@@ -28,11 +28,11 @@ _RE_LOST = re.compile(
     r"que (?:nous |me )?reste[- ]t[- ]il [àa] faire|que (?:devons[- ]nous|doit[- ]on) faire|"
     r"quel(?:le)? est (?:notre|mon|ma) (?:objectif|but|mission|qu[êe]te))", re.IGNORECASE)
 _RE_MY_SHEET = re.compile(
-    _POLITE + r"(?:combien\s+(?:d['’]argent|d['’]or|de\s+(?:pi[èe]ces|pv|points?\s+de\s+vie|potions?|sous))\b.{0,20}"
+    _POLITE + r"(?:combien\s+(?:d['’]argent|d['’]or|de\s+(?:pi[èe]ces|pv|points?\s+de\s+vie|potions?|sous|sorts?|magie|emplacements?))\b.{0,20}"
     r"\b(?:me\s+reste|nous\s+reste|ai[- ]je|j['’]ai|on\s+a|a[- ]t[- ]on|poss[èe]de)|combien\s+(?:il\s+)?(?:me|nous)\s+reste|"
-    r"(?:quels?|quelles?)\s+(?:objets?|armes?|affaires)\s+(?:ai[- ]je|j['’]ai)|"
+    r"(?:quels?|quelles?)\s+(?:objets?|armes?|affaires|sorts?)\s+(?:ai[- ]je|j['’]ai|(?:est[- ]ce\s+que\s+)?je\s+(?:connais|peux\s+lancer)|puis[- ]je\s+lancer)|"
     r"(?:qu['’]est[- ]ce\s+que|ce\s+que)\s+j['’]ai\s+(?:dans\s+mon\s+(?:sac|inventaire)|sur\s+moi)|"
-    r"(?:quels?\s+sont\s+)?(?:mes|nos)\s+(?:pv|points?\s+de\s+vie)\b\W*$)",
+    r"(?:quels?\s+sont\s+)?(?:mes|nos)\s+(?:sorts?|pv|points?\s+de\s+vie)\b\W*$)",
     re.IGNORECASE)
 _RE_HINT = re.compile(
     r"\b(?:un\s+(?:petit\s+)?indice|une\s+piste|coup\s+de\s+pouce|bloqu[ée]e?s?|que\s+faire|quoi\s+faire|"
@@ -75,6 +75,7 @@ _TOPICS = {
     "hp": r"\b(?:pv|points?\s+de\s+vie|vie|sant[ée]|bless[ée]\w*)\b",
     "bag": r"\b(?:inventaire|objets?|[ée]quipements?|sac|affaires|armes?|potions?|sur\s+moi)\b",
     "level": r"\b(?:niveau|xp|exp[ée]rience)\b",
+    "magic": r"\b(?:sorts?|magie|emplacements?)\b",
     "time": r"\b(?:quelle\s+heure|quel\s+jour|l['’]heure)\b",
 }
 # Ces questions demandent une explication ou un avis : la fiche seule n'y répond pas.
@@ -90,6 +91,8 @@ def _count(n: int, word: str) -> str:
 
 def sheet_answer(snapshot: dict[str, Any], player: dict[str, Any] | None, question: str) -> str:
     """Réponse exacte et immédiate aux questions de fiche. '' s'il faut l'aide du modèle."""
+    # « Quels sorts je peux lancer ? » se lit sur la fiche.
+    question = re.sub(r"\b(?:je\s+peux|puis[- ]je)\s+lancer\b", "", question, flags=re.I)
     if not player or _RE_NEEDS_THOUGHT.search(question):
         return ""
     topics = [t for t, rx in _TOPICS.items() if re.search(rx, question, re.IGNORECASE)]
@@ -114,6 +117,15 @@ def sheet_answer(snapshot: dict[str, Any], player: dict[str, Any] | None, questi
             items = [i["name"] + (f" ×{i['quantity']}" if int(i.get("quantity") or 1) > 1 else "")
                      for i in p.get("inventory") or []]
             parts.append("dans le sac : " + (", ".join(items) or "rien"))
+        if "magic" in topics:
+            magic = p.get("magic") or {}
+            left = [f"{s['left']} sur {s['max']} de niveau {s['level']}" for s in magic.get("slots") or []]
+            free = [x["name"] for x in magic.get("powers") or [] if x["level"] == 0]
+            paid = [x["name"] for x in magic.get("powers") or [] if x["level"]]
+            parts += [f"emplacements de sorts, {', '.join(left)}"] if left else []
+            parts += [f"sorts : {', '.join(paid)}"] if paid else []
+            parts += [f"à volonté : {', '.join(free)}"] if free else []
+            parts = parts or ["aucune magie"]
         if parts:
             lines.append(f"{p['name']} : {', '.join(parts)}.")
     if "time" in topics:

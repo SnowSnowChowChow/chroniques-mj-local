@@ -2069,6 +2069,20 @@ MÉCANIQUE : {facts_block}"""
 
         if not skipped[1]:
             self.db.push_undo(campaign_id, f"{actual_pname} : {player_text}")
+        cast_done: tuple[list[dict[str, Any]], list[str]] | None = None
+        if action_type == "narrative" and (spell or no_spell):
+            corpse = combat_intent.fallen(player_text, snapshot["combat"].get("combatants") or []) if (
+                started_in_combat and spell and srd.POWERS[spell]["who"] == "foe") else None
+            if not corpse:
+                cast_done = ([], [no_spell]) if no_spell else self._cast(campaign_id, player, spell, target, player_text, thing)
+                if not cast_done[0] and any(f.startswith(("✋", "⏳")) for f in cast_done[1]):
+                    # Refusé : la règle est dite telle quelle. Le modèle raconterait un sort qui n'est pas parti.
+                    if not skipped[1]:
+                        self.db.pop_undo(campaign_id)
+                    said = " ".join(f.lstrip("✋⏳ ") for f in cast_done[1])
+                    answer = await self._say_off_game(campaign_id, said, {"question": player_text, "asked_by": actual_pname}, _emit)
+                    return {"player_message": None, "rolls": skipped[0], "facts": skipped[1] + cast_done[1], "messages": [],
+                            "assistant": answer, "suggested_actions": [], "state": self.engine.get_snapshot(campaign_id), "timings": {}}
         quotes = []
         if action_type == "narrative" and re.match(
             r"^\s*(?:quel(?:le)?s?\b|qu['’]ai-je\b|qu['’]est[- ]ce que\b|rappelle[- ]moi\b|à qui\b|que (?:t['’])?ai-je\b)",
@@ -2113,10 +2127,7 @@ MÉCANIQUE : {facts_block}"""
         if action_type == "narrative" and player and int(player["hp"]) > 0 and not interlocutor and not quotes:
             gone = combat_intent.fallen(player_text, snapshot["combat"].get("combatants") or []) if started_in_combat and (
                 not spell or srd.POWERS[spell]["who"] == "foe") else None
-            if no_spell:
-                gesture, target, allow_roll = "", None, False
-                facts.append(no_spell)
-            elif gone:
+            if gone:
                 # Frapper un mort : le geste ne coûte pas le tour, et personne ne doit inventer la suite.
                 gesture, target, allow_roll = "", None, False
                 up = ", ".join(c["name"] for c in snapshot["combat"]["combatants"]
@@ -2216,7 +2227,7 @@ MÉCANIQUE : {facts_block}"""
             # Le moteur applique la règle du sort, le MJ raconte ce qui en sort.
             power = srd.POWERS[spell]
             old_round = int((snapshot.get("combat") or {}).get("round", 0))
-            rolls, facts = self._cast(campaign_id, player, spell, target, player_text, thing)
+            rolls, facts = cast_done or self._cast(campaign_id, player, spell, target, player_text, thing)
             done = not any(f.startswith(("✋", "⏳")) for f in facts)
             fight = (self.db.get_campaign(campaign_id) or {}).get("combat") or {}
             if done and then and (not started_in_combat or fight.get("active")):
@@ -2990,6 +3001,10 @@ FAITS ÉTABLIS (FLAGS) : {', '.join(flags[-12:]) or 'Aucun'}
                 text = "Je n'arrive pas à répondre pour le moment. " + off_game.sheet_answer(
                     snapshot, player, "argent, points de vie, inventaire")
 
+        return await self._say_off_game(campaign_id, text, asked, _emit)
+
+    async def _say_off_game(self, campaign_id: str, text: str, asked: dict[str, str], _emit: EmitFn) -> dict[str, Any]:
+        """Une carte du MJ, dite à voix haute, qui n'entre pas dans l'histoire."""
         card = {
             "id": new_id("off"),
             "kind": "question",
