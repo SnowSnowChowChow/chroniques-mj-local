@@ -77,6 +77,11 @@ class FreedomTests(Room):
         await self.says("Je vole le chapeau d'Aubin.")
         self.assertIn("Chapeau d'Aubin", self.bag())
 
+    async def test_an_insult_or_spit_is_never_ignored(self) -> None:
+        marthe = self.npc("Marthe", role="Aubergiste")
+        await self.says("Je crache dans la soupe de Marthe et je la traite de menteuse.")
+        self.assertLess(self.rel(marthe), 0)
+
     async def test_a_failed_theft_is_seen_and_remembered(self) -> None:
         victim = self.npc("Aubin", gold=9)
         self.dice(2)

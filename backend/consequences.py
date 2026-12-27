@@ -33,11 +33,11 @@ _VILLAIN = re.compile(r"\b(?:bandits?|brigands?|cultistes?|assassins?|tueu\w+|n�
                       r"voleu\w+|contrebandi\w+|gangsters?|maraudeu\w+|tortionnaires?|antagoniste|traîtres?|sectes?)\b", re.I)
 
 _INSULT = re.compile(r"\b(?:connards?|connasse|salauds?|salope|enculés?|abrutie?s?|crétine?s?|imbéciles?|idiote?s?|bâtards?|"
-                     r"ordures?|ta\s+gueule|ferme-la|va\s+te\s+faire|de\s+merde|fils\s+de\s+pute|minable|je\s+l['’]insulte)\b", re.I)
+                     r"ordures?|ta\s+gueule|ferme-la|va\s+te\s+faire|de\s+merde|fils\s+de\s+pute|minable|je\s+l['’]insulte|je\s+(?:la|le|les)\s+trait\w+\s+d[e'’])", re.I)
 _THEFT = re.compile(r"\b(?:vol(?:e|er|ons)(?!\s+(?:au|à|vers|en)\b)|dérob\w+|cambriol\w+|détrouss\w+|chaparde\w*|"
                     r"fai[st]\s+les\s+poches)\b", re.I)
 _THREAT = re.compile(r"\bmenac\w+|\bintimid\w+", re.I)
-_RUDE = re.compile(r"\bgifl\w+|\b(?:donn|met[st]?|mets|coll|envoi|balanc|flanqu)\w*\s+(?:lui\s+)?(?:une?|des)\s+(?:\w+\s+)?(?:gifle|claque|baffe)s?\b|\bcrach\w+\s+(?:sur|au|à)|\bbouscul\w+|\b(?:le|la|l['’]|lui|je)\s*pouss\w+\s+(?!la\s+porte)", re.I)
+_RUDE = re.compile(r"\bgifl\w+|\b(?:donn|met[st]?|mets|coll|envoi|balanc|flanqu)\w*\s+(?:lui\s+)?(?:une?|des)\s+(?:\w+\s+)?(?:gifle|claque|baffe)s?\b|\bcrach\w+\s+(?:sur|au|à|dans)|\bbouscul\w+|\b(?:le|la|l['’]|lui|je)\s*pouss\w+\s+(?!la\s+porte)", re.I)
 _POISON = re.compile(r"\bempoisonn\w+|\bpoison\s+dans\b", re.I)
 _ARSON = re.compile(r"\bincendi\w+|\b(?:mets|met|mettre|boute|fous|fout|foutre)\s+(?:le\s+)?feu\b|"
                     r"\b(?:br[ûu]l|cram)\w*\s+(?:l['’]|la\s+|le\s+|cette\s+|ce\s+)\s*(?:auberge|maison|grange|taverne|b[âa]timent|"
@@ -244,6 +244,8 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     victim = dead or known or (target if gesture == "execute" else None)
     if not victim and not gesture:
         victim = aimed(present, text)
+    if not gesture and victim and not dead and read_words(text)[1] == "incendie" and not combat_intent._best(text, [victim]):
+        victim = None  # Le feu vise le lieu, pas la première personne venue.
     if gesture in ("attack", "seize") and not victim:
         return [], [], ""  # Un adversaire anonyme : le combat et le moral suffisent.
     aside = bool(victim) and victim["id"] not in {c["id"] for c in combat_before.get("combatants") or []}

@@ -23,7 +23,7 @@ _NUMBERS = {**combat_intent._NUMBERS, "une": 1, "onze": 11, "douze": 12, "quinze
 _COINS = re.compile(r"\b(\d+|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + r")\s*(?:pi[èe]ces?|po\b|d['’]or|or\b|sous)", re.I)
 _BOOK = re.compile(r"\b(?:livres?|bouquins?|grimoires?|carnets?|journal|registres?|parchemins?|lettres?)\b", re.I)
 _BURN = re.compile(r"\b(?:br[ûu]l|cram|incin[èe]r|d[ée]chir|d[ée]tru|jett?)\w*\b(?P<what>[^.!?,]*)", re.I)
-_LOOT = re.compile(r"\b(?:lou?t\w*|fouill\w*|d[ée]pouill\w*|d[ée]trouss\w*|pren\w*\s+(?:tout|les?\s+(?:affaires|stuff)))\b", re.I)
+_LOOT = re.compile(r"\b(?:l(?:oo|ou|o)t\w*|fouill\w*|d[ée]pouill\w*|d[ée]trouss\w*|pren\w*\s+(?:tout|les?\s+(?:affaires|stuff)))\b", re.I)
 
 
 def _first(name: str) -> str:
@@ -200,7 +200,8 @@ _GOING = re.compile(
     r"revien\w+|rejoin\w+|dirig\w+|descen\w+|mont\w+|entr\w+|sor[st]\w*|quitt\w+|remont\w+)\b|\ballons\b|"
     r"^\W*(?:aller|se\s+(?:diriger|rendre)|retourner|rejoindre|rentrer|revenir|entrer|descendre|remonter|quitter|sortir|parler\s+à)\b", re.I)
 _LEAVING = re.compile(r"\b(?:quitt\w*|sor(?:s|t|tons|tir)\b|par(?:s|t|tons|tir)\b|revien\w*)\s+(?:de\s+)?(?:du\s+|la\s+|le\s+|l['’])\w+", re.I)
-_OUTSIDE = re.compile(r"\b(?:ville|village|bourg|dehors)\b|\b(?:sor(?:s|t|tons|tir)|s['’]en\s+va)\b.*\b(?:grotte|caverne|antre|donjon|crypte|l[àa])\b", re.I)
+_INWARD = re.compile(r"\b(?:p[ée]n[èe]tr\w*|entr(?:e|er|ons)\b|continu\w*|poursui\w*|avan[cç]\w*|descen\w*|[èe]nfonc\w*\s+dans)", re.I)
+_OUTSIDE = re.compile(r"\b(?:ville|village|bourg|dehors)\b|\b(?:vers|jusqu['’]à|par|prend\w*)\s+la\s+sortie\b|\b(?:sor(?:s|t|tons|tir)|s['’]en\s+va)\b.*\b(?:grotte|caverne|antre|donjon|crypte|l[àa])\b", re.I)
 
 
 def _names_place(clause: str, places: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -226,6 +227,11 @@ def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, A
         found = _names_place(_LEAVING.sub(" ", clause), places)
         if found and found["id"] != here["id"] and engine.can_travel(camp["id"], found["id"])[0]:
             return found
+    ways = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and not l["discovered"]
+            and not engine.director.is_sealed(camp["id"], l)]
+    if len(ways) == 1 and any(_INWARD.search(c) and re.search(r"\b(?:grotte|caverne|antre|donjon|crypte|int[ée]rieur|passage|couloir)\b", c, re.I)
+                              for c in affirmed_clauses(text)) and engine.can_travel(camp["id"], ways[0]["id"])[0]:
+        return ways[0]  # « Je pénètre dans la grotte » : un seul chemin s'enfonce, on le prend.
     if int(here.get("danger_level") or 1) >= 2 and going and any(_OUTSIDE.search(c) for c in affirmed_clauses(text)):
         links = {l["id"]: l.get("connections") or [] for l in places}
         seen, queue = {here["id"]}, [here["id"]]
