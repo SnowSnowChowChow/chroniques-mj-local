@@ -238,6 +238,21 @@ class ScreenTests(unittest.TestCase):
         self.enterContext(patch.object(tv.screens, "queues", {queue: drop}))
         return queue
 
+    def test_extras_borrow_a_painted_face_but_named_people_never_do(self) -> None:
+        for kind in ("jetons", "portraits"):
+            (tv.MEDIA_DIR / kind).mkdir(parents=True, exist_ok=True)
+            for k in (1, 2):
+                (tv.MEDIA_DIR / kind / f"Passe-partout garde {k}.webp").write_bytes(b"x")
+        first, second = (tv.face_url("jetons", n) for n in ("Premier garde", "Deuxième garde"))
+        self.assertIn("garde%201", first)
+        self.assertIn("garde%202", second)
+        self.assertEqual(tv.face_url("jetons", "Garde1"), first)
+        self.assertTrue(tv.face_url("jetons", "Garde borgne"))
+        for name in ("Garde Perrine", "Perrine la garde", "Oda", "Villageois", ""):
+            self.assertEqual(tv.face_url("jetons", name), "", name)
+        self.assertEqual(tv.face_url("jetons", "Premier garde", "Cyberpunk"), "")
+        self.assertIn("garde%201", tv.screens._speaker("tmp_1", "Garde1")["image"])
+
     def test_tv_waits_for_audio_unlock_and_releases_on_disconnect(self) -> None:
         with self.paired().websocket_connect("ws://192.168.1.10:8001/ws-tv") as ws:
             for _ in range(3):

@@ -149,11 +149,11 @@ class WorldEngine:
             me = next((c for c in combat["combatants"] if fighter and c["id"] == fighter["id"]), None)
             left = self._steps_left(combat, me) if me else 0
             combat["map"]["steps_left"] = left
-            combat["map"]["image"] = tv.battle_ground(
-                (current_loc or {}).get("name", ""), combat["map"]["theme"], f"{camp.get('genre', '')} {camp.get('title', '')}")
+            genre = f"{camp.get('genre', '')} {camp.get('title', '')}"
+            combat["map"]["image"] = tv.battle_ground((current_loc or {}).get("name", ""), combat["map"]["theme"], genre)
             combat["map"]["bystanders"] = self._bystanders(combat, present_npcs)
             for c in combat["combatants"]:
-                c["image"] = tv.media_url("jetons", c["name"]) or tv.media_url("jetons", re.sub(r"\s*#?\d+$", "", c["name"]))
+                c["image"] = tv.face_url("jetons", c["name"], genre)
             combat["map"]["reach"] = [list(cell) for cell, path in battle_map.explore(combat, me, left).items()
                                       if path] if me else []
 

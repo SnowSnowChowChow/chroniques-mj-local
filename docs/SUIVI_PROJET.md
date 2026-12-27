@@ -78,6 +78,10 @@ Ce qui marche : combats réellement lancés par le moteur, actions impossibles r
 - `data/test-100-tours-SPOILERS` : journal de l'essai, captures, outils de pilotage (`outils/`) et notes de travail (`memoire/`). Ce dossier dévoile l'intrigue ; ne rien en citer au propriétaire du projet, qui joue peut-être un héros.
 
 **Règles de travail :** pousser dans `main` dès que les tests passent, sans redemander. Ne pas arrêter un programme qu'on n'a pas lancé. Répondre en français.
+### 27 décembre 2026 — Un visage peint pour les figurants
+
+- « Premier garde », « Garde1 » ou « Brigand borgne » n'avaient aucune image : la télé dessinait un visage simple et le pion restait sans visage. Ils prennent maintenant un portrait `Passe-partout <métier> <n°>`, toujours le même pour un même nom. Un personnage qui a un prénom n'emprunte jamais ce visage.
+
 ### 26 décembre 2026 — Fiches des personnages : armes, combat et fouille
 
 - Dans un scénario, chaque PNJ accepte `equipment` (noms simples ou fiches `name`, `kind`, `damage`, `stat`, `heal`, `description`) et `gold`. Son arme est nommée quand il frappe.

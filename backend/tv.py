@@ -234,6 +234,41 @@ def media_url(kind: str, name: str, light: str = "") -> str:
     return _url(kind, match) if match else ""
 
 
+# Figurants que l'histoire fait surgir sans prénom : « Premier garde », « Garde1 », « Villageoise ».
+_EXTRAS = (
+    ("garde", r"gardes?|soldats?|milicien|sentinelle|patrouilleur"),
+    ("brigand", r"brigands?|bandits?|pillards?|voleur|malfrat|contrebandier"),
+    ("villageoise", r"villageoise|paysanne|habitante|passante|cliente"),
+    ("villageois", r"villageois|paysan|habitant|passant|client|marin|docker|pecheur"),
+)
+_RANKS = {"premier": 1, "premiere": 1, "deuxieme": 2, "second": 2, "seconde": 2, "troisieme": 3, "quatrieme": 4}
+_LEADS = {"le", "la", "un", "une", "autre", "jeune", "vieux", "vieille", "grand", "grande"}
+
+
+def face_url(kind: str, name: str, genre: str = "") -> str:
+    """Image d'un personnage : la sienne, sinon celle d'un figurant du même métier, toujours la même pour un même nom.
+
+    Un personnage qui a un prénom n'emprunte jamais le visage d'un figurant.
+    """
+    if url := media_url(kind, name) or media_url(kind, re.sub(r"\s*#?\d+$", "", name or "")):
+        return url
+    if re.search(rf"\b(?:{_FUTURE})", plain(genre)):
+        return ""
+    words = re.sub(r"(?<=[a-z])(?=\d)", " ", plain(name)).split()
+    trade = _word(_EXTRAS, " ".join(words), "")
+    # « Garde borgne » est un figurant ; « Garde Perrine » et « Perrine la villageoise » ont un prénom.
+    plain_start = words and (words[0] in _RANKS or words[0] in _LEADS or _word(_EXTRAS, words[0], ""))
+    if not trade or not plain_start or any(w[:1].isupper() and not _word(_EXTRAS, plain(w), "") for w in name.split()[1:]):
+        return ""
+    count = sum(plain(p.stem).startswith(f"passe partout {trade} ") for p in _media_files(kind))
+    if not count:
+        return ""
+    rank = next((_RANKS.get(w) or int(w) for w in words if w in _RANKS or w.isdigit()), None)
+    if rank is None:
+        rank = int(hashlib.sha1(plain(name).encode()).hexdigest()[:8], 16)
+    return media_url(kind, f"Passe-partout {trade} {(rank - 1) % count + 1}")
+
+
 def battle_ground(place: str, theme: str, genre: str = "") -> str:
     """Fond peint du lieu, sinon un fond passe-partout du même genre. Vide : la carte dessine le terrain."""
     if url := media_url("cartes", place):
@@ -338,6 +373,7 @@ class Screens:
         self.volume = 60
         self.snapshot: Callable[[str], dict[str, Any]] | None = None
         self.latest: Callable[[], str] = lambda: ""
+        self.genre: Callable[[str], str] = lambda _cid: ""
         self._said: set[str] = set()
 
     def options(self) -> dict[str, Any]:
@@ -437,10 +473,11 @@ class Screens:
         if not name or speaker_id in ("narrator", "gm", "") and plain(name) in ("maitre du jeu", "narrateur", "mj"):
             return None
         npc = (self.find_npc(speaker_id) if speaker_id else None) or {}
+        genre = self.genre(self.campaign_id or self.latest())
         return {
             "id": speaker_id or plain(name), "name": name, "role": npc.get("title", npc.get("role", "")),
-            "color": npc.get("avatar_color", "#d4a853"), "image": media_url("portraits", name),
-            "cutout": media_url("silhouettes", name),
+            "color": npc.get("avatar_color", "#d4a853"), "image": face_url("portraits", name, genre),
+            "cutout": face_url("silhouettes", name, genre),
             "look": look_of(name, npc.get("role", ""), npc.get("personality", ""), npc.get("voice_speaker", "")),
         }
 

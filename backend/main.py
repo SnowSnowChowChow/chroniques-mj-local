@@ -218,6 +218,7 @@ app.add_middleware(AccessMiddleware)
 app.include_router(tv.router)
 tv.screens.snapshot = lambda cid: engine.get_snapshot(cid)
 tv.screens.latest = lambda: next((c["id"] for c in db.list_campaigns()), "")
+tv.screens.genre = lambda cid: " ".join(str((db.get_campaign(cid) or {}).get(k) or "") for k in ("genre", "title"))
 
 def _shown_npc(npc_id: str) -> dict[str, Any] | None:
     """Fiche d'un PNJ pour la télé, avec le titre que la table a le droit de lire."""
