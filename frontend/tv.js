@@ -85,6 +85,7 @@
     const now = performance.now() / 1000;
     lines = lines.filter((l) => l.end + 0.7 > now);
     const line = lines.find((l) => l.start <= now && l.end > now) || lines[0];
+    show("ending", Boolean(state.view?.ending) && !line); // le bilan attend la dernière phrase de l'épilogue
     if (line?.speaker) stage.heard(line.speaker, now);
     stage.update(line, now);
     const text = line ? pageAt(line, now) : "";
@@ -528,8 +529,18 @@
     drawScene(view);
     setWeather(view);
     drawBattle(view);
+    drawEnding(view.ending);
     shown = "";
     tick();
+  }
+
+  function drawEnding(end) {
+    if (!end) return;
+    $("endingHeadline").textContent = end.headline;
+    $("endingStats").textContent = `${end.days} jour${end.days > 1 ? "s" : ""} · ${end.turns} tours · ${end.clues[0]} indices sur ${end.clues[1]} · `
+      + `${end.places[0]} lieux sur ${end.places[1]}`;
+    $("endingDeeds").textContent = end.deeds.length ? `Vos actes marquants : ${end.deeds.join(", ")}` : "";
+    $("endingHeroes").textContent = end.heroes.map((h) => `${h.name}, niveau ${h.level}${h.alive ? "" : ", mort"}`).join(" · ");
   }
 
   function receive(evt) {

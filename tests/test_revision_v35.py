@@ -663,7 +663,7 @@ class ModelOutputTests(Table):
                 yield '[NARRATEUR] Une planche grince sous vos bottes.\n[STATE] {"elapsed_minutes": 400}'
         before = self.db.get_campaign(self.cid)["world_minutes"]
         with patch.object(llama_service, "stream_chat", stream):
-            result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Je me faufile.")
+            result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Je tente de jongler.")
         self.assertEqual(len(prompts), 3)
         self.assertNotIn("[ROLL:", prompts[1])
         self.assertEqual(len(result["rolls"]), 1)

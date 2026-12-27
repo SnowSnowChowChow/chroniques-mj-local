@@ -218,6 +218,7 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
         "music": "combat" if combat.get("active") else zone_of(here, scene),
         "cast": cast_of(snap, genre),
         "combat": None,
+        "ending": snap.get("ending"),
     }
     if combat.get("active") and combat.get("map"):
         grid = combat["map"]

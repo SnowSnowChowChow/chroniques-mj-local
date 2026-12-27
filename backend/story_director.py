@@ -131,6 +131,11 @@ def _names_room(sentence: str, place: str) -> bool:
     return False
 
 
+_RE_LOST = re.compile(
+    r"\b(?:sai[st]|savons)\s+(?:plus|pas)\s+(?:trop\s+)?(?:quoi\s+faire|o[ùu]\s+aller)|\bpar\s+o[ùu]\s+(?:on\s+)?commenc\w*|\bqu['’]est[- ]ce\s+qu['’]on\s+fait\b|"
+    r"\bque\s+(?:peut-on|doit-on|faire)\b|\bo[ùu]\s+(?:on\s+va|aller|doit-on\s+aller)\b|\bon\s+est\s+(?:perdus?|bloqu[ée]s?)\b", re.IGNORECASE)
+
+
 class StoryDirector:
     """Moteur déterministe de graphe narratif, d'indices, de flags et d'horloges de menace."""
 
@@ -218,7 +223,7 @@ class StoryDirector:
             foes = (node.get("encounter") or {}).get("enemies") or []
             names = [str(e.get("name") if isinstance(e, dict) else e).casefold() for e in foes]
             culprits = [npcs[n] for n in names if n in npcs]
-            if (node["node_type"] != "climax" or node["status"] not in ("available", "active") or not culprits
+            if (node["node_type"] != "climax" or node["status"] == "resolved" or not culprits
                     or node["location_id"] == camp.get("current_location_id") or any(n["is_alive"] for n in culprits)):
                 continue
             facts.extend(self.resolve_node(campaign_id, node["id"])[1])
@@ -246,6 +251,68 @@ class StoryDirector:
                      for f in [*(n.get("unlock_flags") or []),
                                *(c.get("flag") for c in n.get("clues") or [] if isinstance(c, dict))]}
         return bool(missing) and missing <= elsewhere
+
+    # ---------- Une piste reste toujours trouvable ----------
+    def orphan(self, campaign_id: str, node: dict[str, Any], clue: dict[str, Any]) -> str:
+        """Pourquoi cet indice ne peut plus venir de sa source prévue : 'mort de X', 'lieu ravagé', ou ''."""
+        camp = self.db.get_campaign(campaign_id) or {}
+        if node["location_id"] in ((camp.get("director_meta") or {}).get("ruined") or {}):
+            return "lieu ravagé"
+        if str(clue.get("skill") or "").casefold() not in ("persuasion", "intimidation", "tromperie", "représentation", "intuition"):
+            return ""
+        npcs = self.db.list_npcs(campaign_id)
+        source = next((n for n in npcs if len(n["name"].split()[0]) >= 3 and re.search(
+            rf"\b{re.escape(n['name'])}\b\s+(?:r[ée]v|racont|expliqu|avou|dit|confi|montr|laiss|parl)", str(clue.get("text")), re.I)), None)
+        if source:
+            return "" if source["is_alive"] else f"mort de {source['name']}"
+        here = [n for n in npcs if n["location_id"] == node["location_id"]]
+        return "plus personne ici pour le dire" if here and not any(n["is_alive"] for n in here) else ""
+
+    def open_clues(self, campaign_id: str) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
+        """Indices encore à trouver, avec la raison s'ils ont dû changer de place. Le plus proche d'abord."""
+        here = (self.db.get_campaign(campaign_id) or {}).get("current_location_id", "")
+        flags = {f["flag_key"] for f in self.db.list_story_flags(campaign_id)}
+        found = [(n, c, self.orphan(campaign_id, n, c)) for n in self.db.list_story_nodes(campaign_id)
+                 if n["status"] in ("active", "available") and n["node_type"] != "climax"
+                 for c in n.get("clues") or [] if isinstance(c, dict) and not c.get("found") and c.get("flag") not in flags]
+        return sorted(found, key=lambda f: (f[0]["location_id"] != here, not f[2]))
+
+    def inherit(self, campaign_id: str, npc: dict[str, Any]) -> list[str]:
+        """Fouiller un mort livre ce qu'il aurait pu raconter : une note, une lettre, un registre sur lui."""
+        for _, clue, why in self.open_clues(campaign_id):
+            if why == f"mort de {npc['name']}":
+                return self.discover_clue(campaign_id, str(clue["id"]))[1]
+        return []
+
+    def lead(self, campaign_id: str, text: str) -> str:
+        """Prochain pas possible, rappelé au MJ sans jamais l'imposer aux joueurs."""
+        clues = self.open_clues(campaign_id)
+        meta = (self.db.get_campaign(campaign_id) or {}).get("director_meta") or {}
+        here = (self.db.get_campaign(campaign_id) or {}).get("current_location_id", "")
+        places = {l["id"]: l["name"] for l in self.db.list_locations(campaign_id)}
+        lines = []
+        final = next((n for n in self.db.list_story_nodes(campaign_id) if n["node_type"] == "climax" and n["status"] == "active"
+                      and n["location_id"] == here), None)
+        if final:
+            lines.append(f"DÉNOUEMENT EN COURS : dès que les héros ont réglé l'affaire, de n'importe quelle façon, écris "
+                         f"\"nodes_resolved\": [\"{final['node_key']}\"] dans [STATE]")
+        moved = next(((n, c, why) for n, c, why in clues if why), None)
+        if moved:
+            lines.append(f"INDICE DÉPLACÉ ({moved[2]}) : « {moved[1].get('text')} » ne peut plus venir comme prévu. Il existe toujours ailleurs : "
+                         "une note sur le corps, un registre, ou quelqu'un d'autre qui savait. Livre-le si les joueurs cherchent ou questionnent")
+        lost = bool(_RE_LOST.search(text or ""))
+        if lost or int(meta.get("turns_without_progress", 0)) >= 2:
+            near = next((c for n, c, why in clues if n["location_id"] == here and not why), None)
+            where = list(dict.fromkeys(places[n["location_id"]] for n, _, why in clues if n["location_id"] in places and n["location_id"] != here
+                                       and (self.db.get_location(n["location_id"]) or {}).get("discovered")))[:3]
+            if lost and where:
+                lines.append(f"LES JOUEURS DEMANDENT OÙ ALLER : cite deux ou trois pistes par leur nom ({' ; '.join(where)}), en une phrase chacune, "
+                             "et laisse-les choisir")
+            elif near:
+                lines.append(f"PISTE À PORTÉE : glisse un signe naturel, visible sans jet, qui mène vers « {near.get('text')} », sans le dire en entier")
+        if not lines:
+            return ""
+        return "\n🧭 " + ". ".join(lines) + ". Si les joueurs font autre chose, suis-les : l'histoire s'adapte à eux."
 
     # ---------- Flags, Indices, Nœuds & Secrets ----------
     def set_flag(

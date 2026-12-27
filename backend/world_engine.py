@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any, Callable
 
-from . import battle_map, belongings, consequences, hero_art, spellcraft, srd, tv, visible
+from . import battle_map, belongings, consequences, ending, hero_art, spellcraft, srd, tv, visible
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -179,6 +179,7 @@ class WorldEngine:
             "director": director,
             "messages": messages,
             "undo_label": self.db.undo_label(campaign_id),
+            "ending": ending.public(camp),
         }
 
     @staticmethod
@@ -775,7 +776,9 @@ class WorldEngine:
 
     def revive_downed(self, campaign_id: str) -> list[str]:
         """Une fois le danger passé, les héros à terre reprennent connaissance avec 1 PV."""
-        notes = []
+        notes: list[str] = []
+        if ending.dead(self.db.get_campaign(campaign_id) or {}):
+            return notes
         for p in self.db.list_players(campaign_id):
             if int(p["hp"]) <= 0:
                 conds = [c for c in (p.get("conditions") or []) if c != "Inconscient"]
@@ -1521,6 +1524,8 @@ class WorldEngine:
 
         if not living_players:
             combat["active"] = False
+            if ending.fatal(self.db, campaign_id):
+                return True, ["☠️ DÉFAITE ! Tous les héros sont morts."]
             notes = ["☠️ DÉFAITE ! Tous les aventuriers s'effondrent. Le combat est perdu, l'histoire continue."]
             notes.extend(self.revive_downed(campaign_id))
             # La défaite doit coûter quelque chose : le MJ est obligé d'en raconter le prix.

@@ -274,6 +274,21 @@
     <div id="testNotes"></div>
   </dialog>
 
+  <!-- Fin de la partie -->
+  <div class="modal hidden" id="endingModal">
+    <div class="modal-card modal-narrow">
+      <div class="modal-head">
+        <h3 id="endingHeadline"></h3>
+        <button class="btn-icon close-modal" data-close="endingModal" aria-label="Fermer">✕</button>
+      </div>
+      <div id="endingBody" class="ending-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-outline" data-close="endingModal">Relire le récit</button>
+        <button class="btn btn-gold" id="endingContinueBtn">Continuer librement</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal Sauvegardes & Points de sauvegarde -->
   <div class="modal hidden" id="backupsModal">
     <div class="modal-card modal-narrow">
@@ -596,6 +611,15 @@
               <option value="0">Aucune : réponse immédiate</option>
               <option value="150">Courte : conseillée</option>
               <option value="300">Moyenne : deux secondes d'attente en plus</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>Conséquences des mauvaises actions
+            <select id="setSeverity">
+              <option value="douce">Douces : on vous en veut moins, la garde tarde</option>
+              <option value="normale">Normales</option>
+              <option value="dure">Dures : la garde vient vite, un feu se maîtrise mal</option>
             </select>
           </label>
         </div>

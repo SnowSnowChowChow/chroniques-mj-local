@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from . import combat_intent, social_memory
+from .config import settings
 from .story_director import affirmed_clauses
 
 # Relation perdue par la victime (si elle vit), puis par chaque témoin.
@@ -43,6 +44,8 @@ _ARSON = re.compile(r"\bincendi\w+|\b(?:mets|met|mettre|boute|fous|fout|foutre)\
                     r"village|ferme|moulin|hospice|march[ée]|entrep[ôo]t)", re.I)
 _KIND = re.compile(r"\b(?:donn|offr|tend)\w*\s+(?!un\s+coup|une\s+(?:gifle|claque)|des\s+coups)(?:\w+\s+){0,2}"
                    r"(?:pièces?|or|repas|verre|chope|bière|potion|couverture|pain|cadeau|soins?)\b|\b(?:soign|sauv|secour)\w*\b", re.I)
+_WRECK = re.compile(r"\b(?:cass|bris|renvers|saccag|d[ée]trui|d[ée]moli|vandalis)\w*\s+(?:\w+\s+){0,3}?(?:tables?|vaisselle|chaises?|fen[êe]tres?|vitres?|"
+                    r"comptoir|statues?|meubles?|tonn\w+|[ée]tag[èe]res?|bouteilles?|verres?|mobilier|[ée]tals?|vitrail|vitraux|bancs?|tout\s+(?:ici|dans))\b", re.I)
 _TRIVIAL = re.compile(
     r"\b(?:bois|commande|sirote|mange|goûte|m['’]assois|m['’]assieds|salue|souris|bâille|remercie|hoche|me\s+sers|"
     r"(?:prends|prendre)\s+(?:un|une|mon|le)\s+(?:café|thé|verre|chope|bière|repas|chaise|siège))\b", re.I)
@@ -50,7 +53,7 @@ _TRIVIAL = re.compile(
 _LABEL = {
     "banal": "geste banal", "insulte": "offense", "vol": "vol", "menace": "menace", "brutalité": "geste brutal",
     "poison": "empoisonnement", "incendie": "incendie", "agression": "agression", "otage": "prise d'otage",
-    "meurtre": "meurtre", "exécution": "exécution de sang-froid",
+    "meurtre": "meurtre", "exécution": "exécution de sang-froid", "saccage": "saccage", "agression grave": "agression odieuse",
 }
 # Leur succès dépend d'un jet : on attend le résultat avant d'appliquer la suite.
 _UNCERTAIN = ("vol", "menace", "poison")
@@ -81,7 +84,7 @@ def read_words(text: str) -> tuple[int, str]:
                                              affirmed_clauses(text, social_memory._RE_NOT_DONE)):
         return 2, "menace"
     for level, kind, pattern in ((3, "incendie", _ARSON), (3, "poison", _POISON), (2, "vol", _THEFT),
-                                 (2, "menace", _THREAT), (2, "brutalité", _RUDE)):
+                                 (2, "menace", _THREAT), (2, "brutalité", _RUDE), (2, "saccage", _WRECK)):
         if any(pattern.search(c) and re.search(r"\b(?:je|on|nous)\b|\bj['’]", text, re.I) for c in done):
             return level, kind
     if _INSULT.search(text or ""):
@@ -115,7 +118,7 @@ def aimed(present: list[dict[str, Any]], text: str) -> dict[str, Any] | None:
     """Personne visée par la phrase, par son nom ou sa fonction (« le roi »)."""
     vid = social_memory._target(present, text)
     return next((n for n in present if n["id"] == vid), None) or next(
-        (n for n in present if combat_intent._names(text, combat_intent._words(n.get("role", "")))), None)
+        iter(combat_intent._best(text, present, "role") or combat_intent.someone(text, present)[:1]), None)
 
 
 def uncertain(kind: str) -> bool:
@@ -192,6 +195,16 @@ _TOLD = {
 }
 
 
+def severity() -> str:
+    """Réglage du PC : « douce », « normale » ou « dure »."""
+    level = str(settings.get("severity", "normale") or "normale")
+    return level if level in ("douce", "normale", "dure") else "normale"
+
+
+def _toll(loss: int) -> int:
+    return {"douce": max(1, loss // 2), "dure": loss + loss // 2}.get(severity(), loss)
+
+
 def _now(camp: dict[str, Any]) -> int:
     return int(camp.get("day", 1)) * 1440 + int(camp.get("world_minutes", 0))
 
@@ -215,8 +228,10 @@ def _run_away(engine: Any, campaign_id: str, npc: dict[str, Any]) -> str:
 
 def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str, Any], text: str, *,
           gesture: str = "", target: dict[str, Any] | None = None, rolls: list[dict[str, Any]] | None = None,
-          ) -> tuple[list[dict[str, Any]], list[str], str]:
-    """Applique les suites d'un acte. `before` : la scène avant lui. Renvoie (jets, faits, consigne au MJ)."""
+          act: tuple[int, str] | None = None) -> tuple[list[dict[str, Any]], list[str], str]:
+    """Applique les suites d'un acte. `before` : la scène avant lui. `act` : gravité et nature déjà connues.
+
+    Renvoie (jets, faits, consigne au MJ)."""
     db = engine.db
     camp = db.get_campaign(campaign_id) or {}
     present = list(before.get("present_npcs") or [])
@@ -235,7 +250,7 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     if combat_before.get("active") and not combat_before.get("opened_by") and gesture != "execute" and not aside:
         return [], [], ""  # Les héros se défendent : ce n'est pas un crime.
 
-    level, kind = weigh(text, victim, gesture, bool(dead))
+    level, kind = act or weigh(text, victim, gesture, bool(dead))
     captives = engine.captives(campaign_id)
     if level <= 0:
         kindness = _kindness(engine, campaign_id, camp, victim, text)
@@ -249,7 +264,10 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     meta = copy.deepcopy(camp.get("director_meta") or {})
     deeds = list(meta.get("deeds") or [])
     vid = (victim or {}).get("id", "")
-    known_deed = level >= 3 and any(d["victim"] == vid and d["level"] >= level for d in deeds)
+    burning = camp.get("current_location_id", "") in (meta.get("fires") or {})
+    # Un second départ de feu compte à nouveau, sauf si le premier brûle encore.
+    known_deed = level >= 3 and (kind != "incendie" or burning) and any(d["victim"] == vid and d["what"].startswith(_LABEL[kind])
+                                                                       if kind == "incendie" else d["victim"] == vid and d["level"] >= level for d in deeds)
     vname = (victim or {}).get("name", "")
     title = _LABEL[kind] + (f" ({vname})" if vname else "")
     if known_deed:
@@ -265,7 +283,7 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     fighters: list[dict[str, Any]] = []
     callers: list[dict[str, Any]] = []
     if victim and not dead and vid in now:
-        db.update_npc(vid, {"relation": int(now[vid]["relation"]) - _VICTIM_LOSS[level],
+        db.update_npc(vid, {"relation": int(now[vid]["relation"]) - _toll(_VICTIM_LOSS[level]),
                             **({"mood": "Furieux" if _FIGHTER.search(_about(victim)) else "Choqué et blessé"
                                 if int(now[vid]["hp"]) < int(now[vid]["hp_max"]) else "Choqué"} if level >= 3 else {})})
     if kind in ("menace", "brutalité") and victim and vid in now and not dead and vid not in fighting and vid not in captives:
@@ -282,7 +300,7 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     for n in witnesses:
         act = reaction(n, victim, level)
         if act != "watch":
-            patch: dict[str, Any] = {"relation": int(n["relation"]) - _WITNESS_LOSS[level]}
+            patch: dict[str, Any] = {"relation": int(n["relation"]) - _toll(_WITNESS_LOSS[level])}
             if level >= 3:
                 patch["mood"] = {"attack": "Furieux", "flee": "Terrifié", "protest": "Horrifié"}.get(act, "Sur ses gardes")
             db.update_npc(n["id"], patch)
@@ -308,7 +326,8 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
             deeds.append({"victim": vid, "name": vname, "actor": hero["name"], "level": level, "what": title, "fact": fact_id,
                           "source": seen[0]["name"] if seen else "", "monster": bool(victim and is_monster(victim)),
                           "at": _now(camp), "news": bool(seen) and not is_remote(db, camp),
-                          "guards": bool(callers) and not is_remote(db, camp) and (level >= 4 or kind == "agression")})
+                          "guards": bool(callers) and not is_remote(db, camp) and (level >= 4 or kind in ("agression", "incendie")
+                                                                                              and severity() != "douce")})
             meta["deeds"] = deeds[-12:]
             db.update_campaign(campaign_id, {"director_meta": meta})
 
@@ -371,7 +390,7 @@ def spread(engine: Any, campaign_id: str) -> list[str]:
     remote = is_remote(db, camp)
     for deed in meta.get("deeds") or []:
         age = _now(camp) - int(deed["at"])
-        if deed.get("guards") and age >= GUARDS_AFTER and not fighting and not remote:
+        if deed.get("guards") and age >= {"douce": 3 * GUARDS_AFTER, "dure": GUARDS_AFTER // 2}.get(severity(), GUARDS_AFTER) and not fighting and not remote:
             deed["guards"], deed["arrest"], changed = False, True, True
             spec = ", ".join(f"{g['name']}:16:14:4:1d8+1" for g in _guards(camp, 2))
             meta["pending_events"] = (list(meta.get("pending_events") or []) + [

@@ -194,8 +194,56 @@ def _score(clause: str, name: str) -> int:
     return sum(_names(clause, [w]) for w in _words(name))
 
 
+# Les joueurs disent « la tavernière », la fiche dit « aubergiste ».
+_TRADES = (
+    "aubergiste tavernier taverniere patron patronne tenancier tenanciere hotesse gerant gerante barman barmaid",
+    "servante serveuse serveur bonne", "garde soldat milicien vigile sentinelle", "pretre pretresse religieuse cure moine",
+    "marchand marchande vendeur vendeuse commercant commercante boutiquier", "mendiant mendiante clochard clocharde vagabond",
+    "marin matelot pecheur navigateur", "barde musicien musicienne menestrel chanteur chanteuse", "forgeron armurier",
+    "apothicaire herboriste pharmacien pharmacienne", "medecin docteur guerisseur guerisseuse soigneur soignante infirmiere chirurgien",
+    "paysan paysanne fermier fermiere", "sorcier sorciere mage magicien magicienne necromancien", "fossoyeur croque",
+    "voleur brigand bandit", "chevrier berger bergere", "enfant gamin gamine gosse petit", "docker debardeur",
+)
+_WOMAN = re.compile(r"\b(?:femme|vieille|fille|m[èe]re|s[œo]e?ur|dame|servante|reine|gamine|\w{3,}(?:esse|euse|trice|i[èe]re)|soignante|mendiante|marchande|cliente|captive)\b", re.I)
+_MAN = re.compile(r"\b(?:homme|vieux|p[èe]re|fr[èe]re|gar[çc]on|roi|gamin|mendiant|marin|capitaine|sergent|docker|charretier|captif|barde|\w{3,}(?:eron|eur|ier|ien))\b", re.I)
+_SOMEONE = re.compile(r"\b(?:le|la|l['’]|ce|cet|cette|un|une)\s*(?:\w+\s+)?(?:(?P<f>femme|fille|vieille|meuf|gamine|dame)|(?P<m>mec|type|gars|homme|vieux|gamin|bonhomme|garçon))\b", re.I)
+
+
+def trade_words(role: str) -> list[str]:
+    own = _words(role)
+    return own + [w for line in _TRADES if set(line.split()) & set(own) for w in line.split() if w not in own]
+
+
+def by_trade(clause: str, npc: dict[str, Any]) -> int:
+    """La phrase désigne-t-elle ce métier ? Un synonyme doit être dit exactement : « la taverne » n'est pas « la tavernière »."""
+    role, said = npc.get("role") or "", set(_words(clause))
+    near = _score(clause, role)
+    return near or int(bool(said & set(trade_words(role))))
+
+
+def someone(clause: str, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """« Le mec devant moi », « cette vieille femme » : une personne présente, si le genre suffit à choisir."""
+    m = _SOMEONE.search(clause)
+    if not m:
+        return []
+    mine, other = (_WOMAN, _MAN) if m["f"] else (_MAN, _WOMAN)
+    about = {c["id"]: str(c.get("role") or "") for c in candidates}
+    sure = [c for c in candidates if mine.search(about[c["id"]]) and not (other.search(about[c["id"]]) and not re.match(mine, about[c["id"]]))]
+    return sure or [c for c in candidates if not other.search(about[c["id"]])]
+
+
+def unclear(text: str, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """« Je frappe le mec » devant trois hommes : ceux entre qui le joueur doit choisir."""
+    for clause in affirmed_clauses(text):
+        if _ACTS.search(clause) and re.search(rf"\b(?:{_KILL}|{_HIT}|{_GRAB})", clause, re.I) and not _best(clause, candidates):
+            found = someone(clause, candidates)
+            if len(found) > 1:
+                return found
+    return []
+
+
 def _best(clause: str, candidates: list[dict[str, Any]], field: str = "name") -> list[dict[str, Any]]:
-    scores = [_score(clause, c.get(field, "")) for c in candidates]
+    scores = [by_trade(clause, c) if field == "role" else _score(clause, c.get(field, "")) for c in candidates]
     top = max(scores, default=0)
     return [c for c, n in zip(candidates, scores) if top and n == top]
 
@@ -223,6 +271,10 @@ def _target(clause: str, verb: str, candidates: list[dict[str, Any]], speaker_id
         found = _best(context, candidates)
     if not found:
         found = _best(clause, candidates, "role")
+    if not found and re.search(rf"\b(?:{verb})", clause, re.I):
+        found = someone(clause, candidates)
+        if len(found) > 1:  # Plusieurs conviennent : celui qui vient de parler, sinon le jeu demandera qui.
+            return next((c for c in found if c["id"] == speaker_id), None)
     if not found and not another and pronoun:
         found = candidates
     if not found:

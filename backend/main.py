@@ -21,7 +21,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import feedback, hero_sheet, ready_heroes, srd, tv, visible
+from . import ending, feedback, hero_sheet, ready_heroes, srd, tv, visible
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
@@ -1470,6 +1470,8 @@ async def move_location(request: Request, campaign_id: str, req: MoveLocationReq
     camp = _need_campaign(campaign_id)
     if hub.get_turn_lock(campaign_id).locked():
         raise HTTPException(status_code=409, detail="Attendez la fin du tour.")
+    if ending.closed(camp):
+        raise HTTPException(status_code=409, detail="L'aventure est terminée.")
     loc = db.get_location(req.location_id)
     if not loc or loc["campaign_id"] != campaign_id:
         raise HTTPException(status_code=404, detail="Lieu introuvable")
@@ -1507,6 +1509,8 @@ async def rest_party(request: Request, campaign_id: str, req: RestRequest) -> di
         raise HTTPException(status_code=409, detail="Attendez la fin du tour.")
     if (camp.get("combat") or {}).get("active"):
         raise HTTPException(status_code=409, detail="Impossible de se reposer en plein combat.")
+    if ending.closed(camp):
+        raise HTTPException(status_code=409, detail="L'aventure est terminée.")
     db.push_undo(campaign_id, "Repos")
     minutes = 480 if req.kind == "long" else 60
     _, ticks, facts = engine.advance_world_minutes(campaign_id, minutes)
@@ -1519,6 +1523,21 @@ async def rest_party(request: Request, campaign_id: str, req: RestRequest) -> di
     await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
     await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": [], "facts": facts})
     return _visible(request, {"state": snap, "facts": facts})
+
+
+@app.post("/api/campaigns/{campaign_id}/ending/continue")
+async def continue_after_ending(request: Request, campaign_id: str) -> dict[str, Any]:
+    """L'aventure est finie, mais la table veut encore jouer dans ce monde."""
+    camp = _need_campaign(campaign_id)
+    if not _is_gm(request) and not db.player_of(campaign_id, _device(request)):
+        raise HTTPException(status_code=403, detail="Choisissez d'abord votre héros.")
+    if not ending.closed(camp):
+        raise HTTPException(status_code=409, detail="La partie n'est pas terminée.")
+    async with hub.get_turn_lock(campaign_id):
+        facts = ending.resume(engine, campaign_id)
+    if facts:
+        await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": [], "facts": facts})
+    return _visible(request, {"state": await _share_state(campaign_id), "facts": facts})
 
 
 @app.post("/api/campaigns/{campaign_id}/undo")

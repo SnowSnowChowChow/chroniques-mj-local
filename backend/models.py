@@ -126,6 +126,7 @@ class SettingsPatchRequest(BaseModel):
     embed_model: str | None = None
     llm_temperature: float | None = None
     llm_think_tokens: int | None = Field(default=None, ge=0, le=2000)
+    severity: str | None = Field(default=None, pattern="^(douce|normale|dure)$")
     tts_engine: str | None = None
     tts_enabled: bool | None = None
     stt_model: str | None = None

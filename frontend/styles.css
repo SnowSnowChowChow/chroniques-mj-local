@@ -1418,3 +1418,7 @@ input[type="color"] { width: 100%; height: 34px; padding: 2px; border-radius: 8p
 #idleHeroes summary { padding: 8px 0; font-size: 12.5px; color: var(--gold-bright); cursor: pointer; }
 .power > div, .hero-title > :last-child { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 980px) { #heroSteps .chip { min-height: 38px; font-size: 13.5px; } }
+
+.ending-body p { margin: 8px 0; line-height: 1.5; }
+.ending-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+.ending-stats b { color: var(--gold-bright); font-size: 20px; }

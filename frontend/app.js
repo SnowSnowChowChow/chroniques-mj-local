@@ -607,8 +607,32 @@
     renderNpcAndVoicesPanel();
     renderWorldPanel();
     renderStoryFeed();
+    renderEnding();
     $("undoTurnBtn").disabled = !state.snapshot.undo_label;
     $("undoTurnBtn").title = state.snapshot.undo_label ? `Annuler : ${state.snapshot.undo_label}` : "Aucun tour à annuler";
+  }
+
+  // La partie est finie : le bilan s'ouvre une fois, et reste accessible tant que la table ne continue pas.
+  function renderEnding() {
+    const end = state.snapshot.ending;
+    const key = end ? `${state.snapshot.campaign.id}|${end.turns}` : "";
+    if (key === state.endingShown) return;
+    state.endingShown = key;
+    $("endingModal").classList.toggle("hidden", !end);
+    if (!end) return;
+    const list = (label, items) => (items.length ? `<p><strong>${label}</strong> ${items.map(escapeHtml).join(", ")}</p>` : "");
+    $("endingHeadline").textContent = end.headline;
+    $("endingBody").innerHTML = `
+      <p class="muted">${escapeHtml(end.title)}</p>
+      <ul class="ending-stats">
+        <li><b>${end.days}</b> jour${end.days > 1 ? "s" : ""}</li>
+        <li><b>${end.turns}</b> tours joués</li>
+        <li><b>${end.clues[0]}/${end.clues[1]}</b> indices trouvés</li>
+        <li><b>${end.places[0]}/${end.places[1]}</b> lieux visités</li>
+      </ul>
+      ${list("Vos actes marquants :", end.deeds)}
+      ${list("Ils ne sont plus là :", end.fallen)}
+      ${list("Héros :", end.heroes.map((h) => `${h.name}, niveau ${h.level}, ${h.gold} pièces d'or${h.alive ? "" : ", mort"}`))}`;
   }
 
   function renderPartyAndSheet() {
@@ -2030,6 +2054,7 @@
     $("setSttModel").value = info.settings.stt_model;
     $("setAudioBroadcast").value = info.settings.audio_broadcast_mode;
     $("setThink").value = String(info.settings.llm_think_tokens ?? 150);
+    $("setSeverity").value = info.settings.severity || "normale";
     $("setTtsEnabled").checked = !!info.settings.tts_enabled;
     $("setLanEnabled").checked = info.lan_enabled !== false;
 
@@ -2318,6 +2343,15 @@
       height = feed.clientHeight;
       if (atEnd) feed.scrollTop = feed.scrollHeight;
     }).observe(feed);
+
+    $("endingContinueBtn").onclick = async () => {
+      try {
+        await api(`/api/campaigns/${state.campaignId}/ending/continue`, { method: "POST" });
+        $("endingModal").classList.add("hidden");
+      } catch (err) {
+        toast(err.message);
+      }
+    };
 
     $("undoTurnBtn").onclick = async () => {
       const label = state.snapshot?.undo_label;
@@ -2905,6 +2939,7 @@
             audio_broadcast_mode: $("setAudioBroadcast").value,
             tts_enabled: $("setTtsEnabled").checked,
             llm_think_tokens: Number($("setThink").value || 0),
+            severity: $("setSeverity").value,
             lan_enabled: $("setLanEnabled").checked,
           }),
         });
