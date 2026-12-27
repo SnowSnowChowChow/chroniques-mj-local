@@ -37,6 +37,16 @@ def spoken_line(answer, question="", keep=3):
     return result
 
 
+def absent(snapshot, text):
+    """« Rodrik, viens là » alors qu'il est ailleurs : la personne appelée, sinon None."""
+    called = re.match(r"^([^,：:\n]+)\s*[,：:]", (text or "").strip())
+    if not called:
+        return None
+    name, here = called[1].strip().casefold(), {n["id"] for n in snapshot.get("present_npcs", [])}
+    return next((n for n in snapshot.get("npcs", []) if n["id"] not in here
+                 and name in (n["name"].casefold(), n["name"].split()[0].casefold())), None)
+
+
 def addressed(snapshot, text):
     explicit = re.match(r"^@([^:]+):\s*(.+)$", text.strip(), re.S)
     present = snapshot["present_npcs"]
@@ -56,13 +66,6 @@ def addressed(snapshot, text):
             if match:
                 matches.append((npc, match[1]))
                 break
-    if not matches:
-        called = re.match(r"^([^,：:\n]+)\s*[,：:]", text.strip())
-        if called:
-            name = called[1].strip().casefold()
-            if any(name in (n["name"].casefold(), n["name"].split()[0].casefold())
-                   for n in snapshot.get("npcs", []) if n not in present):
-                raise DialogueError("Cette personne n'est pas présente dans la scène.")
     return matches[0] if len(matches) == 1 else (None, text)
 
 

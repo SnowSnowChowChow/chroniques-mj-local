@@ -113,7 +113,6 @@ class TargetTests(Scene):
         self.db.add_message(self.cid, {"role": "npc", "speaker_id": here["id"], "text": "Bonjour."})
         before = self.db.count_messages(self.cid)
         for text, args in (
-            ("Gervais, où es-tu ?", {}),
             ("J'attaque.", {"action_type": "combat_attack", "target_id": away["id"]}),
             ("Je pars tout seul au village.", {}),
         ):
@@ -122,8 +121,8 @@ class TargetTests(Scene):
         self.assertEqual(before, self.db.count_messages(self.cid))
         self.assertFalse(self.combat().get("active"))
         self.assertEqual(self.prompts, [])
-        # Frapper un absent en paroles : la table l'apprend dans le récit, et personne d'autre ne prend le coup.
-        for text in ("J'attrape Gervais par le col et je lui mets un coup de poing.",
+        # Appeler ou frapper un absent : la table l'apprend dans le récit, et personne d'autre ne prend le coup.
+        for text in ("Gervais, où es-tu ?", "J'attrape Gervais par le col et je lui mets un coup de poing.",
                      "Je regarde Gervais et je lui dis de partir. Je lui donne un coup d'épée."):
             result = await self.says(text)
             self.assertIn("Gervais n'est pas ici", " ".join(result["facts"]), text)

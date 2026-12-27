@@ -77,6 +77,13 @@ class FreedomTests(Room):
         await self.says("Je vole le chapeau d'Aubin.")
         self.assertIn("Chapeau d'Aubin", self.bag())
 
+    async def test_calling_someone_absent_is_told_not_refused(self) -> None:
+        npc = self.npc("Marthe")
+        self.db.upsert_location(self.cid, {"id": "loin", "name": "Loin", "description": "."})
+        self.db.update_npc(npc["id"], {"location_id": "loin"})
+        result = await self.says("Marthe, viens là tout de suite.")
+        self.assertIn("n'est pas ici", " ".join(result["facts"]))
+
     async def test_an_insult_or_spit_is_never_ignored(self) -> None:
         marthe = self.npc("Marthe", role="Aubergiste")
         await self.says("Je crache dans la soupe de Marthe et je la traite de menteuse.")

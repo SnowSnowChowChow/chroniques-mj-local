@@ -366,7 +366,7 @@ def _drunk_potion(player: dict[str, Any] | None, text: str) -> str:
     """Potion de la fiche que le héros boit en l'écrivant librement : elle doit soigner et disparaître."""
     if not player or _reality_notes(player, text):
         return ""
-    if not any(re.search(r"\b(?:je\s+|j['’])(?:bois|avale|vide|prends|utilise)\b.*\b(?:potion|fiole|élixir|breuvage)", c, re.IGNORECASE)
+    if not any(re.search(r"\b(?:je\s+|j['’])(?:bois|avale|vide|prends|utilise|me\s+soigne\s+avec)\b.*\b(?:potion|fiole|élixir|breuvage)", c, re.IGNORECASE)
                for c in affirmed_clauses(text)):
         return ""
     return next((str(i["name"]) for i in player.get("inventory") or []
@@ -2078,6 +2078,9 @@ MÉCANIQUE : {facts_block}"""
                                                      (target_id or "") if action_type == "combat_attack" else "")
                 if gesture == "absent":
                     missing, gesture, target = target, "", None
+                elif not gesture and action_type == "narrative" and (away := npc_dialogue.absent(snapshot, player_text)) and away[
+                        "id"] not in {c["id"] for c in party.called(self.engine, snapshot, player_text)}:
+                    missing = away
             if action_type == "combat_attack":
                 if target:
                     target_id = target["id"]
