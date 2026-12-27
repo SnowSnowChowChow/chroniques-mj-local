@@ -444,6 +444,9 @@
           scrollFeedToBottom();
         }
         break;
+      case "table_ready":
+        toast("🎲 Tout le monde est là. À vous de jouer !");
+        break;
       case "mechanics":
         appendMechanicsBanner(evt.rolls || [], evt.facts || []);
         scrollFeedToBottom();
@@ -571,7 +574,9 @@
     if (!state.snapshot) return;
     followCombatTurn();
     if (IS_PLAYER_MODE && state.selectedPlayerId && !getSelectedPlayer()?.claimed) checkMyHero().catch(() => {});
-    if (!$("playerJoinModal").classList.contains("hidden")) renderJoinGrid();
+    if (!$("playerJoinModal").classList.contains("hidden")) window.Heroes.renderJoin();
+    window.Heroes.renderStart();
+    window.Heroes.renderIdle();
     updateSceneAudio();
     const camp = state.snapshot.campaign;
     const loc = state.snapshot.current_location;
@@ -628,16 +633,17 @@
           <div class="pj-card ${p.id === (shown?.id || "") ? "selected" : ""}" data-pid="${p.id}">
             <div class="pj-card-top">
               <div class="pj-name-wrap">
-                <div class="avatar-dot" style="background:${escapeHtml(p.avatar_color || "#d4a853")}">${escapeHtml(p.name.slice(0, 2).toUpperCase())}</div>
+                ${window.Heroes.portrait(p)}
                 <div>
                   <div class="pj-title">${escapeHtml(p.name)}</div>
                   <div class="pj-sub">${escapeHtml(p.race)} · ${escapeHtml(p.archetype)} Niv.${p.level}</div>
                 </div>
               </div>
-              <div class="pj-sub">CA ${p.ac}</div>
+              <div class="pj-sub">CA ${p.ac_now ?? p.ac}</div>
             </div>
-            ${p.claimed ? `<div class="pj-meta-row"><span class="pj-tag">📱 ${IS_PLAYER_MODE && p === active ? "Votre héros" : "Joué sur téléphone"}</span>
-              <button class="btn btn-sm btn-outline gm-only" data-release="${p.id}" title="Rendre ce héros disponible pour un autre téléphone">Libérer</button></div>` : ""}
+            <div class="pj-meta-row"><span class="pj-tag">${!p.claimed ? "" : IS_PLAYER_MODE && p === active ? "📱 Votre héros" : p.played_by === "table" ? "🖥️ Joué sur le PC" : "📱 Joué sur téléphone"}</span>
+              <span class="item-actions gm-only">${p.claimed ? `<button class="btn btn-sm btn-outline" data-release="${p.id}" title="Ce héros quitte l'histoire jusqu'à ce que quelqu'un le reprenne">Libérer</button>` : ""}
+              <button class="btn btn-sm btn-outline" data-remove-pj="${p.id}">Retirer</button></span></div>
             <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
             <div class="pj-meta-row">
               <span>❤️ ${p.hp}/${p.hp_max} PV</span>
@@ -660,6 +666,13 @@
         ev.stopPropagation();
         api(`/api/campaigns/${state.campaignId}/players/${btn.dataset.release}/release`, { method: "POST" })
           .catch((err) => toast(err.message));
+      };
+    });
+
+    $("partyList").querySelectorAll("[data-remove-pj]").forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        window.Heroes.remove(btn.dataset.removePj);
       };
     });
 
@@ -695,14 +708,21 @@
     }
   }
 
-  async function giveItem(hero, item, others) {
+  // Demande un compagnon. Rien si l'on annule.
+  async function askWho(title, people, verb = "Valider") {
     const dialog = $("giveDialog");
-    $("giveTitle").textContent = `Donner ${item.name}`;
-    $("giveTarget").innerHTML = others.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("");
+    $("giveTitle").textContent = title;
+    dialog.querySelector('[value="go"]').textContent = verb;
+    $("giveTarget").innerHTML = people.map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`).join("");
     dialog.returnValue = "";
     dialog.showModal();
     await new Promise((resolve) => dialog.addEventListener("close", resolve, { once: true }));
-    if (dialog.returnValue === "go") manageItem(hero, item.id || item.name, "give", $("giveTarget").value);
+    return dialog.returnValue === "go" ? people.find((p) => p.id === $("giveTarget").value) : null;
+  }
+
+  async function giveItem(hero, item, others) {
+    const target = await askWho(`Donner ${item.name}`, others, "Donner");
+    if (target) manageItem(hero, item.id || item.name, "give", target.id);
   }
 
   function openEditSheet(hero) {
@@ -711,6 +731,8 @@
     $("editRace").value = hero.race;
     $("editColor").value = /^#[0-9a-f]{6}$/i.test(hero.avatar_color) ? hero.avatar_color : "#d4a853";
     $("editBackstory").value = hero.backstory || "";
+    $("editLook").value = hero.look || "";
+    $("editGender").value = hero.gender || "";
     $("editSheetModal").classList.remove("hidden");
     $("editSheetForm").onsubmit = async (e) => {
       e.preventDefault();
@@ -725,6 +747,8 @@
             race: $("editRace").value,
             avatar_color: $("editColor").value,
             backstory: $("editBackstory").value,
+            look: $("editLook").value,
+            gender: $("editGender").value,
           }),
         });
         $("editSheetModal").classList.add("hidden");
@@ -788,14 +812,15 @@
 
     $("activeSheetBox").innerHTML = `
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <div class="section-mini-title">Fiche de ${escapeHtml(active.name)}${mine ? " (touchez une stat = dé D20)" : ""}</div>
+        <div class="hero-title">${window.Heroes.portrait(active, true)}<div class="section-mini-title">${escapeHtml(active.name)}${mine ? " (touchez une stat = dé D20)" : ""}</div></div>
         ${mine ? '<button class="btn btn-sm btn-outline" id="editSheetBtn">✏️ Modifier</button>' : ""}
       </div>
       ${condsHtml}
       <div class="stats-grid">${statsHtml}</div>
       <div class="section-mini-title">Compétences maîtrisées</div>
       <div class="muted" style="margin-bottom:10px;">${(active.proficient_skills || []).map(escapeHtml).join(", ") || "Aucune"}</div>
-      <div class="section-mini-title">Inventaire & Équipement</div>
+      ${window.Heroes.sheet(active, mine)}
+      <div class="section-mini-title" style="margin-top:10px;">Inventaire & Équipement</div>
       ${invHtml || '<div class="muted">Sac vide</div>'}
       ${mine && active.backstory ? `<div class="section-mini-title" style="margin-top:12px;">Histoire</div><div class="muted backstory">${escapeHtml(active.backstory)}</div>` : ""}
       ${mine ? `<div style="margin-top:10px;display:flex;gap:6px;">
@@ -805,6 +830,9 @@
     `;
     if (!mine) return;
     $("editSheetBtn").onclick = () => openEditSheet(active);
+    $("activeSheetBox").querySelectorAll("[data-sheet-cast]").forEach((btn) => {
+      btn.onclick = () => window.Heroes.castFromSheet(btn.dataset.sheetCast);
+    });
     $("activeSheetBox").querySelectorAll("[data-do]").forEach((btn) => {
       const item = active.inventory[Number(btn.dataset.item)];
       btn.onclick = () => {
@@ -1026,7 +1054,9 @@
     const tIdx = Number(combat.turn_index || 0);
     const livingEnemies = combatants.filter((c) => c.kind === "enemy" && c.alive && c.hp > 0);
     const actor = combatants[tIdx];
-    const waiting = actor?.kind === "player" && actor.hp > 0 && actor.id !== state.selectedPlayerId;
+    // Le joueur dont c'est le tour est parti : on peut agir, son héros se protège tout seul.
+    const waiting = actor?.kind === "player" && actor.hp > 0 && !actor.absent && actor.id !== state.selectedPlayerId;
+    const skipping = actor?.absent && actor.id !== state.selectedPlayerId;
     const lock = waiting ? "disabled" : "";
     const healOptions = (state.snapshot.players || [])
       .map((p) => `<option value="${p.id}" ${p.id === state.selectedPlayerId ? "selected" : ""}>${escapeHtml(p.name)} (${p.hp}/${p.hp_max} PV)</option>`)
@@ -1062,7 +1092,7 @@
     const weapons = (getSelectedPlayer()?.inventory || []).filter((i) => i.kind === "weapon")
       .sort((a, b) => !!b.equipped - !!a.equipped);
     const weaponOptions = weapons.map((w) => `<option ${w.name === state.combatWeapon ? "selected" : ""}>${escapeHtml(w.name)}</option>`).join("");
-    const canMove = actor?.kind === "player" && actor.hp > 0 && !waiting;
+    const canMove = actor?.kind === "player" && actor.hp > 0 && !waiting && !skipping;
     const steps = Number(combat.map?.steps_left || 0);
 
     $("combatPanelContent").innerHTML = `
@@ -1076,7 +1106,7 @@
 
       ${combat.map ? `<div class="battle-map ${state.mapBig ? "big" : ""}" id="battleMap">
         <div class="battle-map-bar">
-          <span class="muted">${canMove ? `👣 ${escapeHtml(actor.name)} : ${String(steps * 1.5).replace(".", ",")} m à parcourir` : waiting ? `⏳ Tour de ${escapeHtml(actor.name)}` : "Les ennemis jouent"}</span>
+          <span class="muted">${canMove ? `👣 ${escapeHtml(actor.name)} : ${String(steps * 1.5).replace(".", ",")} m à parcourir` : waiting ? `⏳ Tour de ${escapeHtml(actor.name)}` : skipping ? `💤 ${escapeHtml(actor.name)} n'est pas là : agissez à sa place dans l'ordre` : "Les ennemis jouent"}</span>
           <button class="btn btn-sm btn-outline" id="btnMapBig">${state.mapBig ? "✖ Réduire" : "🔍 Agrandir"}</button>
         </div>
         <div class="battle-map-canvas" id="battleMapCanvas"></div>
@@ -1097,7 +1127,8 @@
         <button class="btn btn-outline btn-sm" id="btnCombatHeal" ${lock}>🧪 Potion soin</button>
         <button class="btn btn-danger btn-sm" id="btnCombatFlee" ${lock}>🏃 Fuir</button>
       </div>
-      <label class="muted" style="display:block;margin-top:6px;">Potion pour
+      ${window.Heroes.combatButtons(waiting)}
+      <label class="muted" style="display:block;margin-top:6px;">Potion ou sort d'aide pour
         <select id="healTargetSelect">${healOptions}</select>
       </label>
       <div class="muted" style="margin-top:8px;font-size:11.5px;">
@@ -1106,6 +1137,11 @@
       </div>
     `;
 
+    window.Heroes.bindCombat(
+      $("combatPanelContent"),
+      () => livingEnemies.find((e) => e.id === $("combatTargetSelect").value),
+      () => state.snapshot.players.find((p) => p.id === $("healTargetSelect").value),
+    );
     if (combat.map) {
       $("btnMapBig").onclick = () => {
         state.mapBig = !state.mapBig;
@@ -1869,6 +1905,7 @@
     try {
       const info = await api("/api/system/info");
       state.system = info;
+      window.Heroes.setRules(info.rules);
       $("memoryMode").textContent = "Dernière recherche mémoire du serveur · " + (info.memory_mode || "en attente");
 
       const pOl = $("pillOllama");
@@ -2093,34 +2130,7 @@
     }
   }
 
-  function renderJoinGrid() {
-    $("joinPlayerGrid").innerHTML = (state.snapshot?.players || [])
-      .map((p) => {
-        const own = p.id === state.selectedPlayerId;
-        return `
-      <button class="btn btn-outline" data-pick-pj="${p.id}" ${p.claimed && !own ? "disabled" : ""}>
-        🛡️ ${escapeHtml(p.name)} (${escapeHtml(p.archetype)})${own ? " · vous" : p.claimed ? " · déjà pris" : ""}
-      </button>
-    `;
-      })
-      .join("");
-    $("joinPlayerGrid").querySelectorAll("[data-pick-pj]").forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          await claimHero(btn.dataset.pickPj);
-          $("playerJoinModal").classList.add("hidden");
-          toast(`Vous incarnez désormais ${getSelectedPlayer()?.name} !`);
-        } catch (err) {
-          toast(err.message);
-        }
-      };
-    });
-  }
-
-  function openPlayerJoinModal() {
-    renderJoinGrid();
-    $("playerJoinModal").classList.remove("hidden");
-  }
+  const openPlayerJoinModal = () => window.Heroes.openJoin();
 
   function setSkills(names) {
     $("pjSkills").querySelectorAll("[data-skill]").forEach((chip) => {
@@ -2138,10 +2148,10 @@
     $("pjBudget").classList.toggle("over-budget", left < 0);
   }
 
+  // Fiche libre, réservée au PC : univers sans magie, personnage hors règles.
   function openCreateModal() {
-    if (IS_PLAYER_MODE) for (const k of STATS) $(`stat${k}`).max = 17;
     showBudget();
-    $("playerJoinModal").classList.add("hidden");
+    $("heroModal").classList.add("hidden");
     $("createPlayerModal").classList.remove("hidden");
   }
 
@@ -2786,7 +2796,16 @@
     };
 
     // Création PJ
-    $("openCreatePlayerBtn").onclick = $("joinCreateNewBtn").onclick = openCreateModal;
+    window.Heroes.init({
+      api, state, toast, esc: escapeHtml, askWho, claim: claimHero, send: sendTextAction, selected: getSelectedPlayer,
+      get playerMode() { return IS_PLAYER_MODE; },
+      joined: (id) => {
+        selectPlayer(id);
+        renderAll();
+      },
+    });
+    $("openCreatePlayerBtn").onclick = openPlayerJoinModal;
+    $("freeSheetBtn").onclick = openCreateModal;
     $("changeHeroBtn").onclick = openPlayerJoinModal;
     $("testMicBtn").onclick = testMic;
     $("pjStats").oninput = showBudget;
