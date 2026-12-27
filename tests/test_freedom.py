@@ -179,6 +179,12 @@ class BrawlTests(Room):
         self.assertEqual(combat_intent.read(said, [foe], "marthe", fighting=True), ("attack", foe))
         self.assertIn("mains nues", combat_intent.improvised(said)["name"])
 
+    async def test_the_nearest_foe_is_a_clear_target(self) -> None:
+        foes = [{"id": "a", "name": "Zombie noyé", "kind": "enemy", "encounter_key": "k"},
+                {"id": "b", "name": "Zombie recousu", "kind": "enemy", "encounter_key": "k"}]
+        for fighting in (False, True):
+            self.assertEqual(combat_intent.read("J'attaque le plus proche avec mes dagues.", foes, fighting=fighting), ("attack", foes[0]))
+
     async def test_an_apology_ends_a_tavern_brawl(self) -> None:
         await self.brawl()
         await self.says("Bon ok on arrête, on se calme. Désolé madame.")

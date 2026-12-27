@@ -82,6 +82,8 @@ _DEFEND = re.compile(r"\b(?:me\s+(?:d[ée]fends|prot[èe]ge|cache|mets\s+(?:à|e
 _SCARE = re.compile(r"\bintimid\w*|\b(?:leur|lui|les?)\s+(?:faire|fais)\s+peur\b|\bterroris\w*|\beffra(?:ie|yer)\b", re.I)
 _BARE_HIT = re.compile(r"\b(?:tir|attaqu|frapp|cogn|recommenc)\w*(?:\s+(?:de\s+nouveau|[àa]\s+nouveau|encore|une\s+fois|dessus|"
                        r"une\s+(?:autre\s+)?fl[èe]che))*\s*[.!]*$", re.I)
+_NEAREST = re.compile(r"\b(?:attaqu|frapp|tir|charg|plant|fonc|cogn|tape|bute|tue)\w*\b.{0,20}\b(?:(?:le|la|l['’]|au|sur\s+le)\s*(?:\w+\s+)?(?:plus\s+proche|premier\s+venu|"
+                      r"plus\s+pr[èe]s)|tout\s+ce\s+qui\s+bouge|dans\s+le\s+tas)", re.I)
 _GROUP_HIT = re.compile(r"\b(?:je|on|nous)\s+les\s+(?:attaqu|frapp|cogn|charg)\w*\b", re.I)
 
 
@@ -316,7 +318,7 @@ def read(text: str, candidates: list[dict[str, Any]], speaker_id: str = "",
                 if verb == _KILL and target["id"] in held:
                     return "execute", target
                 return action, target
-    if any(_GROUP_HIT.search(c) for c in clauses):
+    if any(_GROUP_HIT.search(c) or _NEAREST.search(c) for c in clauses):
         # Une seule attaque par tour, dirigée vers un adversaire encore debout.
         group = [c for c in candidates if c["id"] not in held and (
             c.get("kind") == "enemy" if fighting else c.get("encounter_key"))]
