@@ -1003,6 +1003,7 @@ MÉCANIQUE : {facts_block}"""
         called: frozenset[str] = frozenset(),
         heard: str = "",
         thought: int = 1,
+        free_way: bool = False,
     ) -> dict[str, Any]:
         """Exécute une passe LLM streamée couplée en parallèle au worker FasterQwen3TTS sub-seconde."""
         loc_id = snapshot["campaign"].get("current_location_id", "")
@@ -1344,6 +1345,8 @@ MÉCANIQUE : {facts_block}"""
                 txt = watch.fix(txt)
                 if not txt:
                     return
+                if free_way and party.shut(txt):
+                    return  # Le jeu a déjà ouvert ce chemin : aucune porte ne l'arrête.
                 txt = brevity.tidy(txt)
                 if not opened and not watch.active and brevity.idle_opening(txt, [p["name"] for p in snapshot["players"]]):
                     opened, held_intro = True, txt  # Gardée seulement si rien d'autre ne suit.
@@ -2422,7 +2425,7 @@ MÉCANIQUE : {facts_block}"""
             facts=facts,
             budget=budget,
             called=near,
-            heard=player_text,
+            heard=player_text, free_way=bool(goal),
         )
 
         # Si le LLM a demandé un [ROLL:] / [COMBAT_START:] en ligne 1 (~0,35 s) :
@@ -2506,7 +2509,7 @@ MÉCANIQUE : {facts_block}"""
                 facts=facts,
                 budget=budget,
                 called=near,
-                heard=player_text,
+                heard=player_text, free_way=bool(goal),
                 thought=3,
             )
 
@@ -2529,7 +2532,7 @@ MÉCANIQUE : {facts_block}"""
                 campaign_id=campaign_id, snapshot=snapshot, actual_pid=actual_pid,
                 system_prompt=self._build_stable_system_prompt(snapshot["campaign"], resolved=True),
                 user_prompt=user_prompt, rolls_for_first_msg=rolls, allow_roll=False, emit=_emit,
-                t_turn_start=t_turn_start, facts=facts, budget=sized(), called=near, heard=player_text, thought=3)
+                t_turn_start=t_turn_start, facts=facts, budget=sized(), called=near, heard=player_text, free_way=bool(goal), thought=3)
         saved_messages = pass_res["messages"]
         if interlocutor and saved_messages and saved_messages[0]["speaker_id"] == interlocutor["id"]:
             npc_dialogue.record(self.db, interlocutor, actual_pname, speech, saved_messages[0]["text"])
@@ -2615,6 +2618,10 @@ MÉCANIQUE : {facts_block}"""
                     r"\b(?:barr\w+|bloqu\w+|ne\s+pouvez\s+pas|impossible)\b", narrated_turn_text, re.I):
                 goal = wanted  # Le trajet demandé a bien lieu, même si le modèle a oublié de l'écrire.
                 state_patch["move_to_location"] = wanted["id"]
+            if goal and party.shut(narrated_turn_text):
+                # Les joueurs ont entendu que la porte restait fermée : le jeu ne les fait pas entrer pour autant.
+                goal = None
+                state_patch.pop("move_to_location", None)
             fighting = bool(((self.db.get_campaign(campaign_id) or camp).get("combat") or {}).get("active"))
             held = self.db.get_player(actual_pid) if actual_pid else None
             prisoner = bool(held and "Prisonnier" in (held.get("conditions") or []))
