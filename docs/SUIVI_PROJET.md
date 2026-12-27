@@ -17,6 +17,7 @@
 - **Coups et menaces** : tout le monde peut être frappé, alliés compris (liste « Frapper un allié »). Une menace se joue aux dés, puis la cible cède, riposte, fuit, appelle ou refuse selon son caractère (`consequences.answer`).
 - **Gardes** : personne ne prévient la ville depuis un lieu de danger 2 ou plus.
 - **Passages** : le plus dangereux est signalé une fois, le raccourci reste permis.
+- **Portes** (`party.shut`) : si le récit laisse la porte fermée, le groupe n'entre pas. Si le jeu a déjà ouvert le chemin, la phrase qui le ferme est retirée.
 - **Actes refusés à tort** : un feu mis prend, la torche d'un compagnon s'allume, une réponse vide est redemandée.
 
 ### 27 décembre 2026 — Créer son héros, magie D&D et un héros par joueur

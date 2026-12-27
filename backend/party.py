@@ -289,6 +289,23 @@ _OPENED = re.compile(r"\b(?:s?['’]?ouvr\w*|ouverte?s?|c[èe]d\w*|pivot\w*|d[é
 _STUCK = re.compile(r"\b(?:ne\s+(?:s['’]ouvre|cède|bouge)|résist\w+|reste\w*\s+(?:ferm|clos|bloqu)\w*|refuse\b)", re.I)
 
 
+_LOCK = r"(?:porte|grille|battant|poign[ée]e|verrou|serrure|loquet|barre|trappe|herse|cadenas)"
+_SHUT = re.compile(
+    rf"\b{_LOCK}\b(?:(?!\bderri[èe]re\b)[^.!?]){{0,60}}?(?:(?<!pas )(?<!plus )(?<!jamais )(?:verrouill[ée]e?s?\b|enclench[ée]e?\b|ferm[ée]e?s?\s+(?:à\s+cl[ée]|de\s+l['’]ext[ée]rieur))|"
+    r"\bne\s+(?:tourne|s['’]ouvre|c[èe]de|bouge|bronche)\s+(?:pas|plus)|\brefuse\s+de\s+(?:s['’]ouvrir|c[ée]der|tourner|bouger)|"
+    r"\breste\s+(?:close|ferm[ée]e?|bloqu[ée]e?|muette|coinc[ée]e?)|\br[ée]siste\b)", re.IGNORECASE)
+_OTHER_DOOR = re.compile(r"\b(?:autre|deuxi[èe]me|seconde|derni[èe]re)\s+(?:porte|grille|trappe)\b", re.IGNORECASE)
+_THROUGH = re.compile(
+    r"(?<!ne )(?<!sans )\b(?:c[èe]de(?:nt)?|s['’]ouvre(?:nt)?|pivote|saute|franchi\w*|p[ée]n[èe]tr\w*|d[ée]bouch\w*|arriv\w+|"
+    r"entre(?:nt|z)?\s+(?:dans|enfin|un\s+par\s+un)|passe(?:nt|z)?\s+le\s+seuil)\b(?!\s+(?:pas|plus)\b)", re.IGNORECASE)
+
+
+def shut(story: str) -> bool:
+    """Le récit laisse le groupe devant une porte fermée : il ne peut pas être entré."""
+    told = [s for s in re.split(r"(?<=[.!?…])\s+", story) if not _OTHER_DOOR.search(s)]
+    return any(_SHUT.search(s) for s in told) and not any(_THROUGH.search(s) for s in told)
+
+
 def doors(engine: Any, campaign_id: str, text: str, story: str, *, failed: bool) -> None:
     """Retient ce qui vient d'être ouvert ou refermé dans ce lieu."""
     camp = engine.db.get_campaign(campaign_id) or {}

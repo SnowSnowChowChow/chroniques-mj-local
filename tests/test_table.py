@@ -384,6 +384,35 @@ class LengthTests(Scene):
         self.assertEqual("".join([t async for t in brevity.formatted(stream(), budget)]), "[NARRATEUR] Il pleut.")
         self.assertEqual(budget.sentences, 4)
 
+    def test_shut_doors_are_understood(self) -> None:
+        for text in ("La poignée ne tourne pas. Le verrou est enclenché depuis l'extérieur.", "La porte résiste, puis plus rien.",
+                     "La grille refuse de s'ouvrir.", "La porte est fermée à clé."):
+            self.assertTrue(party.shut(text), text)
+        for text in ("Le verrou résiste une seconde, puis cède avec un claquement.", "La porte n'est pas verrouillée.",
+                     "Vous franchissez le seuil. Au fond, une grille est verrouillée.", "La salle est vide.",
+                     "Une autre porte est fermée à clé.", "La porte bat contre la roche. L'air est froid."):
+            self.assertFalse(party.shut(text), text)
+
+    async def test_a_shut_door_keeps_the_party_outside(self) -> None:
+        self.alone()
+        made = self.db.upsert_location(self.cid, {"name": "La Remise", "danger_level": 1, "discovered": True, "connections": [self.here]})
+        here = self.db.get_location(self.here)
+        self.db.upsert_location(self.cid, {**here, "connections": [*here["connections"], made["id"]]})
+        state = '\n[STATE] {"move_to_location": "La Remise"}'
+        await self.says("J'ouvre la porte.", "[NARRATEUR] La poignée ne tourne pas. Le verrou est enclenché." + state)
+        self.assertEqual(self.db.get_campaign(self.cid)["current_location_id"], self.here)
+        await self.says("J'ouvre la porte.", "[NARRATEUR] Le battant s'ouvre sur des caisses." + state)
+        self.assertEqual(self.db.get_campaign(self.cid)["current_location_id"], made["id"])
+
+    async def test_no_door_stops_a_known_way(self) -> None:
+        self.alone()
+        made = self.db.upsert_location(self.cid, {"name": "La Remise", "danger_level": 1, "discovered": True, "connections": [self.here]})
+        here = self.db.get_location(self.here)
+        self.db.upsert_location(self.cid, {**here, "connections": [*here["connections"], made["id"]]})
+        res = await self.says("Je vais à la Remise.", "[NARRATEUR] La porte est fermée à clé. Des caisses montent jusqu'au plafond.")
+        self.assertEqual(self.db.get_campaign(self.cid)["current_location_id"], made["id"])
+        self.assertNotIn("clé", " ".join(m["text"] for m in res["messages"]))
+
     async def test_a_companion_lends_the_torch(self) -> None:
         self.db.update_player(self.friend["id"], {"inventory": [{"id": "t", "name": "Torche de résine", "kind": "misc", "quantity": 1}]})
         res = await self.says("J'allume la torche.")
