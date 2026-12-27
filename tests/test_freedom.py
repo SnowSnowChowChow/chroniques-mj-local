@@ -166,6 +166,35 @@ class FreedomTests(Room):
         self.assertFalse(any("Jet de" in f for f in result["facts"]))
 
 
+class BrawlTests(Room):
+    async def brawl(self) -> None:
+        self.npc("Marthe", role="Aubergiste", hp_max=60, hp=60)
+        await self.says("Je donne un coup de poing à Marthe.")
+        self.assertTrue(self.db.get_campaign(self.cid)["combat"]["active"])
+
+    async def test_a_second_punch_stays_a_punch(self) -> None:
+        await self.brawl()
+        said = "Je lui remets une droite dans la gueule."
+        foe = {"id": "marthe", "name": "Marthe", "role": "Aubergiste", "kind": "enemy"}
+        self.assertEqual(combat_intent.read(said, [foe], "marthe", fighting=True), ("attack", foe))
+        self.assertIn("mains nues", combat_intent.improvised(said)["name"])
+
+    async def test_an_apology_ends_a_tavern_brawl(self) -> None:
+        await self.brawl()
+        await self.says("Bon ok on arrête, on se calme. Désolé madame.")
+        self.assertFalse(self.db.get_campaign(self.cid)["combat"].get("active"))
+
+    async def test_leaving_ends_a_tavern_brawl(self) -> None:
+        await self.brawl()
+        await self.says("On se casse d'ici.")
+        self.assertFalse(self.db.get_campaign(self.cid)["combat"].get("active"))
+
+    async def test_a_fire_takes_even_during_a_fight(self) -> None:
+        await self.brawl()
+        result = await self.says("Je mets le feu à l'auberge avec ma torche.")
+        self.assertIn("🔥", " ".join(result["facts"]))
+
+
 class LengthTests(Room):
     async def test_a_trivial_gesture_gets_one_short_sentence(self) -> None:
         self.npc("Marthe")

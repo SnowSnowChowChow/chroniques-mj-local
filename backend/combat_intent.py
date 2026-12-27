@@ -15,12 +15,12 @@ from .story_director import affirmed_clauses as _affirmed
 
 _KILL = (r"d[ée]capit\w*|[ée]gorg\w*|ach[eè]v\w*|ex[ée]cut\w*|tu(?:e|er|ons)\b|"
          r"(?:tranch|coup)\w*\s+(?:la|sa)\s+(?:gorge|t[êe]te)|(?:bris|romp|tord)\w*\s+(?:la|sa)\s+nuque")
-_HIT = (r"(?:donn|met[st]?|mets|envoi|coll|ass[èe]n|port|flanqu)\w*\s+(?:\w+\s+){0,3}?coups?\b(?!\s+d(?:e\s+(?:main|pouce|fil|chance|balai)|['’]\s*(?:œil|oeil)))|"
+_HIT = (r"(?:donn|(?:re)?met[st]?|(?:re)?mets|envoi|coll|ass[èe]n|port|flanqu)\w*\s+(?:\w+\s+){0,3}?coups?\b(?!\s+d(?:e\s+(?:main|pouce|fil|chance|balai)|['’]\s*(?:œil|oeil)))|"
         r"(?:lanc|balanc|jet)\w*\b(?!.{0,20}\b(?:un|une|mon|des|les|le|quelques)\s+(?:\w+\s+)?(?:regard|œil|oeil|sourire|mot|dés?)s?\b)(?!.{0,20}\bcoups?\s+d['’]\s*(?:œil|oeil)).{0,40}?\b(?:sur|dans|contre|au\s+visage|[àa]\s+la\s+(?:t[êe]te|figure))|"
         r"[ée]trangl\w*|taillad\w*|foudroi\w*|fracass\w*|charcut\w*|attaqu\w*|frapp\w*|poignard\w*|transperc\w*|embroch\w*|cogn\w*|bless\w*|assomm\w*|"
         r"tir\w*\b.{0,40}?\b(?:sur|dans|dessus)|plant\w*\b.{0,40}?\bdans|jett\w*\s+sur|me\s+bats?\b.{0,40}?\bcontre|"
          r"tabass\w*|tap(?:e|er|es|ons)\b(?!.{0,18}\b(?:[ée]paule|porte|table|mains?|pieds?|discut\w*|dos|vitre|bois)\b)|"
-        r"(?:donn|met[st]?|mets|coll|envoi|balanc|flanqu|fou[st]?)\w*\s+(?:lui\s+)?(?:une?|mon|ma|des)\s+(?:\w+\s+)?(?:droite|beigne|patate|torgnole|mandale|poing|genou|coude)\b|"
+        r"(?:donn|(?:re)?met[st]?|(?:re)?mets|(?:re)?coll|envoi|balanc|flanqu|fou[st]?|décoch|rend[s]?)\w*\s+(?:lui\s+)?(?:une?|mon|ma|des)\s+(?:\w+\s+)?(?:droite|beigne|patate|torgnole|mandale|poing|genou|coude)\b|"
         r"enfonc\w*\b.{0,40}?\bdans|d[ée]coup\w*|[ée]ventr\w*|empal\w*|lac[èe]r\w*|viss\w*\s+(?:sa|la|son|le)\s+(?:t[êe]te|cr[âa]ne|gueule)")
 _GRAB = (r"attrap\w*|empoign\w*|agripp\w*|saisi\w*|captur\w*|immobilis\w*|ma[iî]tris\w*|ceintur\w*|"
          r"plaqu\w*|ligot\w*|coinc\w*\b(?=.{1,40}\bcontre\b)")
@@ -118,7 +118,9 @@ _YIELD = re.compile(
 _TRUCE = re.compile(
     r"\b(?:range|rengaine|rentre|baisse|abaisse)\w*\s+(?:mon|ma|mes|nos|notre|les)\s+(?:armes?|épées?|arcs?|arbalètes?|dagues?|haches?|"
     r"masses?|lames?)\b|\b(?:arr[êe]t|cess)\w*\s+(?:le\s+combat|de\s+(?:me|nous|se)\s+battre|de\s+(?:le|la|les)\s+frapper|"
-    r"de\s+l['’]attaquer)|\bfai[st]\w*\s+la\s+paix\b", re.I)
+    r"de\s+l['’]attaquer)|\bfai[st]\w*\s+la\s+paix\b|"
+    r"\b(?:range|baisse|abaisse)\w*\s+(?:mon|ma|mes)\s+(?:baguettes?|bâtons?|poings?|couteaux?|marteaux?)\b|\bon\s+(?:arrête|se\s+calme)\b|"
+    r"\b(?:je\s+)?(?:m['’]excuse|(?:suis\s+)?désolée?s?)\b|\b(?:demande|demander)\s+pardon\b|\bpardonne[sz]?[- ]moi\b", re.I)
 
 
 def truce(text: str) -> bool:
@@ -139,7 +141,7 @@ _CROSS = re.compile(
     r"\btravers\w*|\bcontourn\w*|\bfaufil\w*|\bd[ée]pass\w*|\b(?:cour\w*|fonc\w*|pass\w*)\b.{0,30}?\b(?:entre|derri[èe]re|"
     r"au\s+milieu|jusqu\w*|[àa]\s+travers|devant)\b", re.I)
 _STEP = re.compile(r"\bj['’](?:avanc|entr)\w*|\bm['’](?:approch|avanc|éloign|élanc)\w*|\bje\s+(?:recul|charg|bondi|saut)\w*", re.I)
-_FLEE = re.compile(r"\b(?:enfui\w*|fui[st]?|fuyons|fuir)\b|\bbat\w*\s+en\s+retraite\b", re.I)
+_FLEE = re.compile(r"\b(?:se|me)\s+(?:casse|barre|tire)\b(?!\s+(?:la|le|les|un|une|dessus|sur)\b)|\b[sm]['’]en\s+va(?:is)?\b|\b(?:enfui\w*|fui[st]?|fuyons|fuir)\b|\bbat\w*\s+en\s+retraite\b", re.I)
 
 
 def moves(text: str) -> str:

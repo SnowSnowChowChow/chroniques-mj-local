@@ -2188,10 +2188,13 @@ MÉCANIQUE : {facts_block}"""
                     and any(_RE_ESCAPE.search(c) or combat_intent.moves(c) for c in affirmed_clauses(player_text))
                     and not _RE_OBEY.search(player_text)):
                 gesture = "escape"  # « je pars à la forge » : un prisonnier ne sort pas sans jet
-            if started_in_combat and not gesture and not gone and not facts and combat_intent.truce(player_text):
+            if started_in_combat and not gesture and not gone and not facts and (
+                    combat_intent.truce(player_text) or combat_intent.moves(player_text) == "flee"
+                    or party.destination(self.engine, snapshot, player_text)):
+                # Demander pardon ou s'en aller devant quelqu'un qui n'a rien demandé : la bagarre s'arrête là.
                 facts.extend(self.engine.stop_assault(campaign_id))
                 if facts:
-                    allow_roll = False
+                    allow_roll = started_in_combat = False
                     snapshot = self.engine.get_snapshot(campaign_id)
             if started_in_combat and not gesture and not gone and not facts:
                 gesture = {"flee": "flee", "cross": "act", "move": "act"}.get(combat_intent.moves(player_text), "")
@@ -2377,7 +2380,8 @@ MÉCANIQUE : {facts_block}"""
             rolls, facts = skipped[0] + rolls, skipped[1] + facts
         # Peser les actes sans combat : « je prends un café » ne vaut pas « je mets le feu à la grange ».
         speaking_only = bool(interlocutor or quotes)
-        if player and not weighed and not speaking_only and not started_in_combat and not friend_hit and action_type == "narrative":
+        if player and not weighed and not speaking_only and not friend_hit and action_type == "narrative" and (
+                not started_in_combat or not gesture and consequences.read_words(player_text)[1] == "incendie"):
             present = snapshot["present_npcs"]
             victim = consequences.aimed(present, player_text)
             level, kind = consequences.weigh(player_text, victim)
