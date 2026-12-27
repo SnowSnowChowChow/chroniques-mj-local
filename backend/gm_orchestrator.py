@@ -1937,6 +1937,10 @@ MÉCANIQUE : {facts_block}"""
             return [], self.engine.imprison(
                 campaign_id, [p["id"] for p in self.db.list_players(campaign_id)
                               if p["id"] == player["id"] or combat_intent.yields(text) == "all"], "la garde")
+        if gesture == "yield" and combat_intent.yields(text) == "all":
+            # « On se rend » vaut pour tous : inutile d'attendre son tour.
+            first = self.engine.current_fighter(campaign_id) or {}
+            player = next((p for p in self.db.list_players(campaign_id) if p["id"] == first.get("id")), player)
         if gesture == "escape":
             return self.engine.break_free(campaign_id, player)
         if gesture == "release":
@@ -2198,8 +2202,13 @@ MÉCANIQUE : {facts_block}"""
                     or party.destination(self.engine, snapshot, player_text)):
                 # Demander pardon ou s'en aller devant quelqu'un qui n'a rien demandé : la bagarre s'arrête là.
                 facts.extend(self.engine.stop_assault(campaign_id))
+                if not facts and combat_intent.truce(player_text):
+                    p_rolls, p_facts = self.engine.plead(campaign_id, player)
+                    rolls.extend(p_rolls)
+                    facts.extend(p_facts)
                 if facts:
-                    allow_roll = started_in_combat = False
+                    allow_roll = False
+                    started_in_combat = bool(((self.db.get_campaign(campaign_id) or {}).get("combat") or {}).get("active"))
                     snapshot = self.engine.get_snapshot(campaign_id)
             if started_in_combat and not gesture and not gone and not facts:
                 gesture = {"flee": "flee", "cross": "act", "move": "act"}.get(combat_intent.moves(player_text), "")

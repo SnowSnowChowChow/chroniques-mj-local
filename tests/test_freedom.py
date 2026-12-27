@@ -212,6 +212,14 @@ class BrawlTests(Room):
         await self.says("Bon ok on arrête, on se calme. Désolé madame.")
         self.assertFalse(self.db.get_campaign(self.cid)["combat"].get("active"))
 
+    async def test_guards_can_be_calmed_with_a_roll(self) -> None:
+        for roll, going_on in ((1, True), (20, False)):
+            self.engine.start_combat(self.cid, consequences._guards(self.db.get_campaign(self.cid), 2))
+            with patch.object(self.engine.rng, "randint", return_value=roll):
+                await self.says("Désolé, on arrête, c'est un malentendu.")
+            self.assertEqual(bool(self.db.get_campaign(self.cid)["combat"].get("active")), going_on)
+            self.db.update_campaign(self.cid, {"combat": {}})
+
     async def test_leaving_ends_a_tavern_brawl(self) -> None:
         await self.brawl()
         await self.says("On se casse d'ici.")

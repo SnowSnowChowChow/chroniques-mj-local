@@ -865,6 +865,21 @@ class WorldEngine:
         names = ", ".join(c["name"] for c in foes)
         return [f"🕊️ Les armes se baissent : le combat cesse. {names} n'oublie pas pour autant.", *self.revive_downed(campaign_id)]
 
+    def plead(self, campaign_id: str, player: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+        """Calmer des gardes ou des gens armés qui ne sont pas des ennemis : un jet par round, sans perdre son tour."""
+        combat = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("combat") or {})
+        foes = [c for c in combat.get("combatants") or [] if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
+        if not combat.get("active") or not foes or not all(c.get("innocent") for c in foes) or combat.get("pleaded") == combat.get("round", 1):
+            return [], []
+        roll, summary = self.execute_skill_check(campaign_id, player["id"], stat="CHA", skill="Persuasion", dc=13, reason="Calmer tout le monde")
+        combat["pleaded"] = combat.get("round", 1)
+        combat["active"] = not roll["success"]
+        self.db.update_campaign(campaign_id, {"combat": combat})
+        names = ", ".join(c["name"] for c in foes)
+        if roll["success"]:
+            return [roll], [summary, f"🕊️ Les armes se baissent : le combat cesse. {names} attend des explications.", *self.revive_downed(campaign_id)]
+        return [roll], [summary, f"⚔️ {names} n'écoute pas : le combat continue."]
+
     # ---------- Reddition des héros ----------
     def _give_up(self, campaign_id: str, combat: dict[str, Any], player: dict[str, Any], everyone: bool) -> list[str]:
         foes = [c for c in combat["combatants"] if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
