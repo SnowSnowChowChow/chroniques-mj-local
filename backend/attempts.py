@@ -71,6 +71,7 @@ _SEARCH = re.compile(r"\b(?:fouill\w*|cherch\w*(?!\s+(?:à|un\s+moyen|qui|pourqu
                      r"explor\w*|perquisition\w*|pass\w*\s+au\s+peigne\s+fin)", re.I)
 _LISTEN = re.compile(r"\b[ée]cout\w*\s+(?:à\s+la|derri[èe]re|aux\s+portes?|les?\s+(?:conversations?|bruits?|rumeurs?)|si)\b|\btends?\s+l['’]oreille\b|"
                      r"\b(?:cherch|suis|suiv|relev|observ)\w*\s+(?:des|les|une?)\s+(?:traces?|empreintes?|indices?)\b", re.I)
+_TRAPS = re.compile(r"\b(?:regard|v[ée]rifi|cherch|rep[èe]r|guett)\w*\b.{0,40}\bpi[èe]ges?\b", re.I)
 _WRECK = re.compile(r"\b(?:cass|bris|renvers|saccag|d[ée]trui|d[ée]moli|fracass|vandalis|retourn)\w*\s+(?:\w+\s+){0,3}?"
                     r"(?P<what>(?:tables?|vaisselle|chaises?|fen[êe]tres?|vitres?|comptoir|statues?|meubles?|tonneaux?|tonneau|[ée]tag[èe]res?|bouteilles?|"
                     r"verres?|d[ée]cor|[ée]tals?|mobilier|autel|vitrail|vitraux|lanternes?|bancs?|tout\s+(?:ici|dans))\b)", re.I)
@@ -137,7 +138,7 @@ def read(text: str, snapshot: dict[str, Any], *, moving: bool = False) -> Attemp
         return Attempt("discrétion", "DEX", "Discrétion", 12 + (2 if len(present) > 3 else 0), "Passer inaperçu")
     if moving:
         return None
-    if _said(_LISTEN, clauses):
+    if _said(_LISTEN, clauses) or _TRAPS.search(text):
         return Attempt("fouille", "SAG", "Perception", 12, "Relever un détail", what=text)
     m = _said(_SEARCH, clauses)
     who = m and re.match(r"cherch", m[0], re.I) and consequences.aimed(snapshot.get("npcs") or present, text)  # chercher quelqu'un

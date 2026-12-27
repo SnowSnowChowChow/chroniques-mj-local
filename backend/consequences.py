@@ -386,7 +386,7 @@ def spread(engine: Any, campaign_id: str) -> list[str]:
     db = engine.db
     camp = db.get_campaign(campaign_id) or {}
     meta = copy.deepcopy(camp.get("director_meta") or {})
-    facts, changed = [], False
+    facts, changed, seized = [], False, ""
     fighting = bool((camp.get("combat") or {}).get("active"))
     # Personne ne va chercher la garde au fond d'une grotte : elle attend que le groupe revienne parmi les gens.
     remote = is_remote(db, camp)
@@ -397,12 +397,12 @@ def spread(engine: Any, campaign_id: str) -> list[str]:
         elif deed.get("arrest") and not remote:
             # Parler d'autre chose ne fait pas repartir la garde.
             deed["ignored"], changed = int(deed.get("ignored", 0)) + 1, True
-            spec = ", ".join(f"{g['name']}:16:14:4:1d8+1" for g in _guards(camp, 2))
-            step = {2: f"Les gardes n'ont pas bougé : ils exigent une réponse MAINTENANT de {deed['actor']} et barrent le passage.",
-                    4: f"Les gardes ont assez attendu : ils saisissent {deed['actor']}. [COMBAT_START: reason=Arrestation | enemies={spec}]"
-                    }.get(deed["ignored"])
-            if step:
-                meta["pending_events"] = (list(meta.get("pending_events") or []) + [f"[GARDES] {step}"])[-4:]
+            if deed["ignored"] == 2:
+                meta["pending_events"] = (list(meta.get("pending_events") or []) + [
+                    f"[GARDES] Les gardes n'ont pas bougé : ils exigent une réponse MAINTENANT de {deed['actor']} et barrent le "
+                    "passage. Ils n'emmènent encore personne."])[-4:]
+            elif deed["ignored"] >= 4:
+                deed["arrest"], seized = False, deed["actor"]
         if deed.get("guards") and age >= {"douce": 3 * GUARDS_AFTER, "dure": GUARDS_AFTER // 2}.get(severity(), GUARDS_AFTER) and not fighting and not remote:
             deed["guards"], deed["arrest"], changed = False, True, True
             spec = ", ".join(f"{g['name']}:16:14:4:1d8+1" for g in _guards(camp, 2))
@@ -422,6 +422,9 @@ def spread(engine: Any, campaign_id: str) -> list[str]:
             facts.append(f"📣 La nouvelle se répand : {deed['what']}. {len(heard)} personne(s) l'apprennent.")
     if changed:
         db.update_campaign(campaign_id, {"director_meta": meta})
+    if seized:
+        facts.append(f"🚨 La garde n'attend plus : elle vient saisir {seized}. On peut se rendre, fuir ou se battre.")
+        facts += engine.enlist(campaign_id, _guards(camp, 2), "Arrestation")[1]
     return facts
 
 

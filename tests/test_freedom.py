@@ -215,7 +215,7 @@ class WatchTests(Room):
         self.wanted()
         for _ in range(4):
             consequences.spread(self.engine, self.cid)
-        self.assertIn("COMBAT_START", " ".join(self.db.get_campaign(self.cid)["director_meta"]["pending_events"]))
+        self.assertTrue(self.db.get_campaign(self.cid)["combat"]["active"])
 
 
 class LengthTests(Room):
