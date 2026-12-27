@@ -274,6 +274,10 @@ def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, A
 def crossroads(engine: Any, snapshot: dict[str, Any], text: str) -> list[dict[str, Any]]:
     """Plusieurs passages encore inconnus et aucun choix du joueur : le MJ les montre, il ne choisit pas."""
     here = snapshot.get("current_location") or {}
+    if any(re.search(r"\bchang\w*\s+de\s+(?:salle|pièce|endroit|lieu)\b", c, re.I) for c in affirmed_clauses(text)):
+        # Il veut partir sans dire où : toutes les sorties ouvertes, connues ou non.
+        return [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or [])
+                and not engine.director.is_sealed(snapshot["campaign"]["id"], l)]
     if not (combat_intent.moves(text) or re.search(r"\b(?:explor|avanc|continu|poursuiv|suiv)\w*", text or "", re.I)):
         return []
     if here.get("id") in ((snapshot["campaign"].get("director_meta") or {}).get("ways_shown") or []):

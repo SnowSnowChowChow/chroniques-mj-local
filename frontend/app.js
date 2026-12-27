@@ -2053,7 +2053,7 @@
     $("setTtsEngine").value = info.settings.tts_engine;
     $("setSttModel").value = info.settings.stt_model;
     $("setAudioBroadcast").value = info.settings.audio_broadcast_mode;
-    $("setThink").value = String(info.settings.llm_think_tokens ?? 150);
+    $("setThink").value = String(info.settings.llm_think_tokens ?? 0);
     $("setSeverity").value = info.settings.severity || "normale";
     $("setTtsEnabled").checked = !!info.settings.tts_enabled;
     $("setLanEnabled").checked = info.lan_enabled !== false;

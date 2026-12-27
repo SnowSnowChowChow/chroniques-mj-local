@@ -126,7 +126,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "embed_model": os.environ.get("MJ_EMBED_MODEL", "embeddinggemma-2:270m"),
     "llm_temperature": 0.65,
     # Réflexion cachée du MJ avant chaque réponse, en jetons (62 par seconde environ). 0 : réponse immédiate.
-    "llm_think_tokens": int(os.environ.get("MJ_THINK_TOKENS", "150")),
+    "llm_think_tokens": int(os.environ.get("MJ_THINK_TOKENS", "0")),
     # Suites des mauvaises actions : « douce », « normale » ou « dure ».
     "severity": os.environ.get("MJ_SEVERITY", "normale"),
     "llm_num_ctx": int(os.environ.get("MJ_LLM_NUM_CTX", "16384")),
