@@ -47,7 +47,7 @@ _KIND = re.compile(r"\b(?:donn|offr|tend)\w*\s+(?!un\s+coup|une\s+(?:gifle|claqu
 _WRECK = re.compile(r"\b(?:cass|bris|renvers|saccag|d[ée]trui|d[ée]moli|vandalis)\w*\s+(?:\w+\s+){0,3}?(?:tables?|vaisselle|chaises?|fen[êe]tres?|vitres?|"
                     r"comptoir|statues?|meubles?|tonn\w+|[ée]tag[èe]res?|bouteilles?|verres?|mobilier|[ée]tals?|vitrail|vitraux|bancs?|tout\s+(?:ici|dans))\b", re.I)
 _TRIVIAL = re.compile(
-    r"\b(?:bois|commande|sirote|mange|goûte|m['’]assois|m['’]assieds|salue|souris|bâille|remercie|hoche|me\s+sers|"
+    r"\b(?:bois|commande|sirote|mange|goûte|m['’]assois|m['’]assieds|salue|souris|bâille|remercie|hoche|me\s+sers|m['’]étire|(?:finis|vide|termine|pose|lève)\s+mon\s+verre|range\s+(?:mon|ma|mes)\s+\w+|"
     r"(?:prends|prendre)\s+(?:un|une|mon|le)\s+(?:café|thé|verre|chope|bière|repas|chaise|siège))\b", re.I)
 
 _LABEL = {

@@ -2441,6 +2441,7 @@ MÉCANIQUE : {facts_block}"""
                 return brevity.Budget(10, 210, why="l'épilogue de toute la partie")
             return brevity.plan(player_text, facts, fighting=bool((snapshot.get("combat") or {}).get("active")) or started_in_combat,
                                 events=bool(turn_director_events), arriving=bool(goal), choices=len(choices),
+                                trivial=not interlocutor and consequences.read_words(player_text)[1] == "banal",
                                 discovering=self._discovering(snapshot, player_text, goal, choices),
                                 level=consequences.weigh(player_text, victim, gesture)[0] if weight or gesture in (
                                     "attack", "seize", "execute") else 0)

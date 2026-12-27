@@ -154,7 +154,7 @@ def refrains(texts: list[str], known: set[str]) -> list[str]:
 
 
 def plan(text: str, facts: list[str], *, fighting: bool = False, events: bool = False, arriving: bool = False,
-         discovering: bool = False, choices: int = 0, level: int = 0) -> Budget:
+         discovering: bool = False, choices: int = 0, level: int = 0, trivial: bool = False) -> Budget:
     """Place accordée au tour : une phrase pour un geste banal, un vrai récit quand il se passe beaucoup de choses."""
     said, why, room = text or "", [], 0
     if any(f.startswith(_BIG) for f in facts):
@@ -186,5 +186,7 @@ def plan(text: str, facts: list[str], *, fighting: bool = False, events: bool = 
         budget.npc_sentences, budget.npc_words = 2, 24
     elif _TELL.search(said):
         budget.npc_sentences, budget.npc_words = 5, 90
+    if trivial and not (why or facts or fighting or arriving):
+        return Budget(2, 24, 1, 16, "")  # « Je finis mon verre » : deux phrases courtes, et on rend la main.
     budget.free = not (why or fighting or hits or arriving)
     return budget

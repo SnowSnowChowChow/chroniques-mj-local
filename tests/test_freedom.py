@@ -166,6 +166,14 @@ class FreedomTests(Room):
         self.assertFalse(any("Jet de" in f for f in result["facts"]))
 
 
+class LengthTests(Room):
+    async def test_a_trivial_gesture_gets_one_short_sentence(self) -> None:
+        self.npc("Marthe")
+        result = await self.says("Je finis mon verre.", "[NARRATEUR] Le verre est vide. La salle bourdonne. Le feu crépite.\n[PNJ:Marthe|calme] "
+                                                        "Encore un ? La nuit sera longue. Le vent se lève et la mer aussi.")
+        self.assertEqual([m["text"] for m in result["messages"]], ["Le verre est vide. La salle bourdonne.", "Encore un ?"])
+
+
 class GateTests(Room):
     async def test_a_false_sentence_is_rewritten_before_anyone_sees_it(self) -> None:
         self.npc("Marthe")
