@@ -142,11 +142,25 @@ class HeroArtTests(unittest.IsolatedAsyncioTestCase):
         item = hero_art.order(hero(race="Goblin", archetype="Mage", look="une cicatrice sur la joue",
                                    inventory=[{"name": "Bâton d'ambre", "kind": "weapon", "equipped": True}]))
         self.assertEqual(item["key"], "magenta")
-        for words in ("goblin", "wizard", "staff", "cicatrice sur la joue", "Fully clothed"):
+        for words in ("goblin", "wizard", "staff", "scar on cheek", "Fully clothed"):
             self.assertIn(words, item["prompt"])
+        self.assertIn("dark skin, long white hair", hero_art.order(hero(look="Peau sombre, longs cheveux blancs"))["prompt"])
         self.assertIn("woman", hero_art.order(hero())["prompt"])
         self.assertIn("half-elf", hero_art.order(hero(race="Demi-Elfe"))["prompt"])
         self.assertIn("science-fiction", hero_art.order(hero(), "Cyberpunk")["prompt"])
+
+    def test_recognisable_failures_are_refused(self) -> None:
+        def picture(*shapes) -> Image.Image:
+            figure = Image.new("RGBA", (896, 1152))
+            for box, color in shapes:
+                ImageDraw.Draw(figure).rectangle(box, fill=color)
+            return figure
+
+        body = ((250, 150, 650, 1152), (90, 60, 50, 255))
+        hero_art.check(picture(body))
+        for bad in ([], [((250, 400, 650, 1152), (90, 60, 50, 255))], [body, ((0, 500, 60, 1152), (240, 240, 240, 255))]):
+            with self.assertRaises(RuntimeError):
+                hero_art.check(picture(*bad))
 
     def test_the_automatic_tests_never_use_the_graphics_card(self) -> None:
         with patch.dict("os.environ", {"CHRONIQUES_DATA_DIR": "x"}):

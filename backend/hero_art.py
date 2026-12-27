@@ -35,7 +35,8 @@ from .default_campaign import PLAYER_TEMPLATES
 logger = logging.getLogger("chroniques.hero_art")
 
 STYLE = ("{world} character portrait, painterly digital oil painting, visible brushwork, dramatic chiaroscuro on the figure, "
-         "muted colors, head and torso centered, both shoulders and arms fully inside the frame, looking toward the viewer, "
+         "muted colors, waist-up framing cropped at the hips, whole head and hair visible, both shoulders and arms fully inside the frame, "
+         "looking toward the viewer, "
          "isolated cut-out figure on a plain uniform flat pure bright {key} chroma key background, no shadow on the background, "
          "no text, no border, no watermark.")
 # Nom du fichier de secours, mots reconnus dans la fiche, description.
@@ -44,11 +45,11 @@ SPECIES = (
     ("elfe", r"elf\w*|drow", "slender elf with long pointed ears and fine angular features"),
     ("nain", r"nain\w*", "stocky broad-shouldered dwarf with strong features"),
     ("halfelin", r"halfelin\w*|hobbit\w*", "small halfling with curly hair and a round friendly face, adult"),
-    ("gnome", r"gnome\w*", "small adult gnome with fine lively features, large bright eyes and slightly pointed ears"),
+    ("gnome", r"gnome\w*", "small middle-aged gnome with a mature lined face, lively bright eyes and slightly pointed ears"),
     ("gobelin", r"gobelin\w*|goblin\w*|hobgobelin\w*", "small goblin with dull olive skin, very large pointed ears, long nose and sly yellow eyes"),
     ("orc", r"(?:demi )?(?:orc|orque)s?", "powerful orc with grey-green skin, heavy jaw and short lower tusks"),
     ("goliath", r"goliath\w*|geante?", "huge muscular goliath with stone-grey skin and dark tribal markings on the face"),
-    ("drakeide", r"drakeide\w*|dragon\w*", "dragonborn with a scaled bronze dragon head, no hair, reptilian eyes"),
+    ("drakeide", r"drakeide\w*|dragon\w*", "dragonborn, a humanoid with a real living dragon head, long scaled snout, scaly skin and reptilian eyes, not a helmet, not a mask"),
     ("tieffelin", r"tieff?elin\w*|tiefling", "tiefling with dusky red skin, curved ram-like horns and glowing eyes"),
     ("humain", r"humain\w*", "human"),
 )
@@ -71,11 +72,31 @@ WEAPONS = (
     (r"lances?|hallebardes?|piques?", "a spear"), (r"batons?|baguettes?|sceptres?", "a wooden staff"),
     (r"epees?|rapieres?|lames?|sabres?|cimeterres?", "a sword"), (r"pistolets?|fusils?|blasters?", "a firearm"),
 )
+# Le peintre suit mal une description en français : les mots d'apparence les plus courants lui sont traduits.
+WORDS = tuple((re.compile(rf"\b(?:{fr})\b", re.I), en) for fr, en in (
+    (r"cheveux|chevelure", "hair"), (r"barbes?", "beard"), (r"moustaches?", "moustache"), (r"yeux|regard", "eyes"), (r"peau", "skin"),
+    (r"écailles?", "scales"), (r"cornes?", "horns"), (r"oreilles?", "ears"), (r"nez", "nose"), (r"cicatrices?|balafres?", "scar"),
+    (r"tatouages?|tatouée?s?", "tattoos"), (r"boucles|bouclée?s?|frisée?s?", "curly"), (r"nattée?s?|tressée?s?|tresses?|nattes?", "braided"),
+    (r"ébouriffée?s?", "messy"), (r"rasée?s?|chauves?", "shaved bald"), (r"lunettes", "glasses"), (r"défenses", "tusks"),
+    (r"blond(?:e|s|es)?", "blond"), (r"rou(?:x|sse|sses)", "ginger red"), (r"brun(?:e|s|es)?|châtains?", "brown"),
+    (r"noir(?:e|s|es)?", "black"), (r"blanc(?:he|s|hes)?", "white"), (r"gris(?:e|es)?", "grey"), (r"rouges?", "red"), (r"bleu(?:e|s|es)?", "blue"),
+    (r"vert(?:e|s|es)?", "green"), (r"jaunes?", "yellow"), (r"violet(?:te|s|tes)?", "purple"), (r"dorée?s?", "golden"),
+    (r"cuivrée?s?", "copper"), (r"sombres?|foncée?s?", "dark"), (r"clair(?:e|s|es)?|pâles?", "pale"), (r"long(?:ue|s|ues)?", "long"),
+    (r"court(?:e|s|es)?", "short"), (r"grand(?:e|s|es)?", "large"), (r"petit(?:e|s|es)?", "small"), (r"énormes?", "huge"),
+    (r"jeunes?", "young"), (r"vieux|vieille|âgée?", "old"), (r"mince|maigre|fine?", "slim"), (r"trapue?", "stocky"), (r"musclée?", "muscular"),
+    (r"capes?|manteau", "cloak"), (r"capuche", "hood"), (r"robe", "robe"), (r"veste", "jacket"), (r"chapeau", "hat"), (r"fourrures?", "fur"),
+    (r"cotte de mailles|chemise de mailles", "chainmail"), (r"armure", "armour"), (r"cuir", "leather"), (r"épaules?", "shoulders"),
+    (r"visage", "face"), (r"joue", "cheek"), (r"souriante?|sourire", "smiling"), (r"homme", "man"), (r"femme", "woman"),
+    (r"avec|aux?|à la", "with"), (r"et", "and"), (r"sur l[ae']s?|sur", "on"), (r"dans l[ae]", "on the"), (r"colorée?", "colourful"),
+))
+_NOUNS = "hair|beard|moustache|eyes|skin|scales|horns|cloak|robe|jacket|hat|armour"
+_TRAITS = ("curly|braided|messy|blond|ginger red|brown|black|white|grey|red|blue|green|yellow|purple|golden|copper|dark|pale|long|short|"
+           "large|small|colourful|leather")
 _WOMAN = (r"femme|fille|elle|guerriere|voleuse|magicienne|sorciere|pretresse|druidesse|rodeuse|chasseuse|barde femme|roublarde|"
           r"paladine|humaine|naine|halfeline|tieffeline|gobeline|drakeide femme|ancienne|nee|soeur|heritiere|aventuriere|guerisseuse|erudite|eclaireuse")
 _MAN = r"homme|garcon|il|guerrier|voleur|magicien|sorcier|pretre|rodeur|chasseur|humain|nain|ancien|frere|heritier|aventurier|guerisseur|erudit|eclaireur"
 
-START_S, EACH_S, WAKE_S = 25.0, 18.0, 25.0  # premières estimations, remplacées par les durées mesurées
+START_S, EACH_S, WAKE_S = 15.0, 18.0, 12.0  # premières estimations, remplacées par les durées mesurées
 IMAGE_LIMIT_S = 90
 MAX_WAIT_S = 240  # au-delà, la partie passe avant les portraits
 KEEP_OPEN_S = 45  # le peintre reste prêt un moment : un autre joueur finit souvent sa fiche juste après
@@ -89,6 +110,13 @@ def _species(race: str) -> tuple[str, str]:
 
 def _clean(text: str, size: int) -> str:
     return re.sub(r"[\"{}<>\[\]\s]+", " ", str(text or "")).strip()[:size]
+
+
+def _english(text: str) -> str:
+    for words, english in WORDS:
+        text = words.sub(english, text)
+    # « skin dark » → « dark skin » : l'adjectif français suit le nom, et le peintre le raterait.
+    return re.sub(rf"\b({_NOUNS})((?: (?:{_TRAITS}))+)\b", lambda m: f"{m[2].strip()} {m[1]}", text)
 
 
 def _gender(player: dict[str, Any]) -> str:
@@ -119,18 +147,18 @@ def order(player: dict[str, Any], genre: str = "") -> dict[str, Any]:
     held = next((tv.plain(i.get("name", "")) for i in bag if i.get("kind") == "weapon" and i.get("equipped")), "")
     weapon = next((w for words, w in WEAPONS if re.search(rf"\b(?:{words})\b", held)), "")
     armor = next((_clean(i.get("name"), 40) for i in bag if i.get("kind") == "armor"), "")
-    look, past = _clean(player.get("look"), 200), _clean(player.get("backstory"), 240)
+    look, past = _english(_clean(player.get("look"), 200)), _clean(player.get("backstory"), 240)
     parts = [f"One single adult {_gender(player)} hero, {body or f'of the species « {race} »'}, {dress}."]
+    if look:
+        parts.append(f"Most important, exact appearance: {look}.")
     if armor:
         parts.append(f"Wearing: {armor}.")
     if weapon:
         parts.append(f"Holding {weapon} low in front of the body, below the shoulders.")
-    if look:
-        parts.append(f"Appearance, described in French, to follow closely: {look}.")
     if past:
         parts.append(f"Background in French, only for mood and attitude: {past}.")
-    parts.append("Fully clothed, face fully visible, nothing covering the face, nothing above the head.")
-    greens = name in ("gobelin", "orc", "drakeide") or re.search(r"\b(?:vert\w*|emeraude|druid\w*|rodeu\w*)\b", tv.plain(f"{job} {look} {race}"))
+    parts.append("Fully clothed with the chest covered, head and face fully visible.")
+    greens = name in ("gobelin", "orc", "drakeide") or re.search(r"\b(?:vert\w*|emeraude|druid\w*|rodeu\w*)\b", tv.plain(f"{job} {look} {player.get('look', '')} {race}"))
     key = "magenta" if greens else "green"
     style = STYLE.format(world="Dark science-fiction" if future else "Dark fantasy", key=key)
     return {"prompt": " ".join(parts).replace("  ", " ") + " " + style, "key": key}
@@ -190,18 +218,43 @@ def find_face(figure: Image.Image) -> list[float]:
     return [round(min(0.75, max(0.25, center)), 3), round(min(0.6, top / high + 0.115), 3), 0.42]
 
 
+def check(figure: Image.Image) -> None:
+    """Refuse les ratés reconnaissables : fond non retiré, tête absente, cadre blanc peint autour du héros."""
+    pixels = np.asarray(figure)
+    solid = pixels[..., 3] > 128
+    if not 0.12 < solid.mean() < 0.92:
+        raise RuntimeError(f"Détourage impossible ({solid.mean():.0%} de l'image).")
+    high, wide = solid.shape
+    rows = np.flatnonzero(solid[:, int(wide * 0.2):int(wide * 0.8)].sum(axis=1) > wide * 0.1)
+    if not rows.size or rows[0] > high * 0.25:
+        raise RuntimeError("Tête absente de l'image.")
+    edge = np.concatenate([solid[:, :wide // 12], solid[:, -wide // 12:]], axis=1)
+    light = np.concatenate([pixels[:, :wide // 12, :3], pixels[:, -wide // 12:, :3]], axis=1).min(axis=2) > 190
+    if (edge & light).mean() > 0.08:
+        raise RuntimeError("Cadre blanc peint autour du héros.")
+
+
 def finish(picture: Image.Image, key: str, stem: str) -> None:
     """Détoure la peinture, puis en tire le portrait et le visage rond du pion."""
     figure = build_images.cut_out(picture, key)
-    cover = float((np.asarray(figure.getchannel("A")) > 128).mean())
-    if not 0.12 < cover < 0.92:
-        raise RuntimeError(f"Détourage impossible ({cover:.0%} de l'image).")
+    check(figure)
     dest = {kind: _file(kind, stem) for kind in KINDS}
     for path in dest.values():
         path.parent.mkdir(parents=True, exist_ok=True)
     figure.save(dest["silhouettes"], quality=90)
     build_images.portrait_of(dest["silhouettes"], dest["portraits"])
     build_images.face_token(dest["portraits"], find_face(figure), dest["jetons"])
+
+
+def paint_hero(painter: Any, item: dict[str, Any], seed: int, stem: str) -> None:
+    """Une peinture ratée est refaite une fois."""
+    for last in (False, True):
+        try:
+            return finish(painter.paint(item, seed + last), item["key"], stem)
+        except RuntimeError as exc:
+            if last:
+                raise
+            logger.info("Portrait à refaire : %s", exc)
 
 
 class Painter:
@@ -375,8 +428,7 @@ class Studio:
                     await asyncio.to_thread(self.painter.open)
                     item = order(step["player"], step["genre"])
                     seed = zlib.crc32(f"{step['id']}{began}".encode())
-                    picture = await asyncio.to_thread(self.painter.paint, item, seed)
-                    await asyncio.to_thread(finish, picture, item["key"], tv.hero_stem(step["id"]))
+                    await asyncio.to_thread(paint_hero, self.painter, item, seed, tv.hero_stem(step["id"]))
                     step["state"] = "pret"
                     if not cold:
                         self.durations.append(time.time() - began)
@@ -470,7 +522,8 @@ class Studio:
         """État de l'écran « Création de l'univers en cours »."""
         from .llama_service import llama_service
 
-        waking = llama_service.is_loading()
+        # Le rangement du peintre dure quelques secondes : l'écran ne doit pas s'éteindre entre lui et le MJ.
+        waking = llama_service.is_loading() or self.gate.locked() or bool(self.opening and not self.opening.done())
         active = bool(self.steps) and (self.busy or waking)
         if self.steps and not active and llama_service.is_loaded():
             self.steps = []
@@ -531,7 +584,7 @@ def main() -> int:
             began = time.time()
             painter.open()
             item = order(who)
-            finish(painter.paint(item, zlib.crc32(stem.encode()) + (int(began) if args.redo else 0)), item["key"], stem)
+            paint_hero(painter, item, zlib.crc32(stem.encode()) + (int(began) if args.redo else 0), stem)
             print(f"[{n}/{len(todo)}] {stem} {who.get('name', '')} ({time.time() - began:.0f} s)", flush=True)
     finally:
         painter.close()
