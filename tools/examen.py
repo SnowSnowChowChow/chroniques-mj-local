@@ -5,6 +5,7 @@
 
 Les questions et la partie d'origine sont dans data/examen/ (jamais publiées) :
 - examen.json  : {"campagne": id, "base": "partie.db", "scenario": "fichier.json", "cas": [...]}
+- "avant" d'un cas : répliques glissées plus tôt dans la partie, pour vérifier ce dont le MJ se souvient ; "base" : une autre partie
 - partie.db    : copie d'une vraie partie, jamais modifiée
 - notes/       : une feuille de résultats par passage
 
@@ -113,13 +114,17 @@ def grade(case: dict[str, Any], r: dict[str, Any], earlier: list[str]) -> list[s
 
 
 class Exam:
-    def __init__(self, folder: Path, code: Path, work: Path) -> None:
+    def __init__(self, folder: Path, code: Path, work: Path, voice: bool = False) -> None:
         self.folder, self.code, self.work = folder, code, work
         self.sheet = json.loads((folder / "examen.json").read_text(encoding="utf8"))
         self.cid = self.sheet["campagne"]
+        self.voice = voice
         work.mkdir(parents=True, exist_ok=True)
         shutil.copytree(folder.parent / "scenarios", work / "scenarios", dirs_exist_ok=True)
-        (work / "settings.json").write_text(json.dumps({"tts_enabled": False}), encoding="utf8")
+        shutil.rmtree(work / "audio_cache", ignore_errors=True)  # une voix déjà en cache fausserait les temps
+        if voice:
+            shutil.copytree(folder.parent / "voice_bank", work / "voice_bank", dirs_exist_ok=True)
+        (work / "settings.json").write_text(json.dumps({"tts_enabled": voice}), encoding="utf8")
         models = sorted((folder.parent / "models").rglob("*UD-IQ2_XS-00001-of-*.gguf")) or sorted(
             (folder.parent / "models").rglob("*.gguf"))
         os.environ.setdefault("MJ_LLAMA_MODEL", str(models[0]))
@@ -136,7 +141,7 @@ class Exam:
         path, cid = self.work / "chroniques.db", self.cid
         for ext in ("", "-wal", "-shm"):
             Path(f"{path}{ext}").unlink(missing_ok=True)
-        shutil.copy2(self.folder / self.sheet["base"], path)
+        shutil.copy2(self.folder / case.get("base", self.sheet["base"]), path)
         c = sqlite3.connect(path)
         c.row_factory = sqlite3.Row
         row = next((dict(r) for r in c.execute(
@@ -152,6 +157,16 @@ class Exam:
         said = {r["speaker_name"]: r["location_id"] for r in c.execute(
             "select * from messages where campaign_id=? and role='npc' and rowid<? order by rowid", (cid, row["rowid"]))}
         c.execute("delete from messages where campaign_id=? and rowid>=?", (cid, row["rowid"]))
+        heroes = {r["name"]: r["id"] for r in c.execute("select id,name from players where campaign_id=?", (cid,))}
+        people = {r["name"]: r["id"] for r in c.execute("select id,name from npcs where campaign_id=?", (cid,))}
+        for i, scene in enumerate(case.get("avant") or []):
+            at = next(r["created_at"] for r in c.execute("select * from messages where campaign_id=? and role='player' order by created_at", (cid,))
+                      if scene["apres"] in r["text"])
+            for j, (who, text) in enumerate(scene["lignes"]):
+                role, sid, name = ("player", heroes[who], who) if who in heroes else ("npc", people.get(who, "x"), who) if who != "MJ" else (
+                    "narrator", "narrator", "Maître du Jeu")
+                c.execute("insert into messages (id,campaign_id,role,speaker_id,speaker_name,text,location_id,created_at) values (?,?,?,?,?,?,?,?)",
+                          (f"ex_{i}_{j}", cid, role, sid, name, text, spot(scene["ou"]), at - 1 + 0.01 * (10 * i + j)))
         c.execute("delete from social_facts where campaign_id=?", (cid,))
         c.execute("update players set owner='examen-'||id where campaign_id=? and owner=''", (cid,))  # tous étaient joués ce soir-là
         for table in ("memories", "story_flags"):
@@ -206,6 +221,7 @@ class Exam:
         from backend.gm_orchestrator import GMOrchestrator
         from backend.memory import MemoryManager
         from backend.world_engine import WorldEngine
+        self.cid = case.get("campagne", self.sheet["campagne"])
         db, row = self.stage(case)
         engine = WorldEngine(db)
         engine.rng = random.Random(seed)
@@ -218,8 +234,16 @@ class Exam:
         before, earlier = self.look(db), [m["text"] for m in db.list_messages(self.cid)[-24:] if m["role"] != "player"]
         start = time.time()
 
-        async def emit(_: dict[str, Any]) -> None:
-            return None
+        blanks, heard_until = [], 0.0
+
+        async def emit(event: dict[str, Any]) -> None:
+            """Écoute comme la table : un paquet qui arrive après la fin du précédent laisse un blanc."""
+            nonlocal heard_until
+            if event.get("type") == "voice_pcm_chunk" and event.get("pcm_b64"):
+                now, size = time.time(), len(event["pcm_b64"]) * 0.75 / 2 / float(event.get("sr") or 24000)
+                if heard_until and now > heard_until + 0.05:
+                    blanks.append(now - heard_until)
+                heard_until = max(now, heard_until) + size
 
         out = await gm.handle_player_turn(self.cid, row["speaker_id"], row["speaker_name"], case.get("joueur") or row["text"], emit=emit)
         total = time.time() - start
@@ -240,16 +264,22 @@ class Exam:
                            for c in (now.get("combat") or {}).get("combatants") or []),
              "premier": (out.get("timings") or {}).get("t_first_sentence") or 0, "total": total,
              "repris": (out.get("timings") or {}).get("rewritten", 0)}
+        r["son"] = (out.get("timings") or {}).get("t_first_audio") or 0
+        r["blanc"], r["blancs"] = round(max(blanks, default=0), 2), round(sum(blanks), 2)
         r["mots"] = words(r["texte"])
         r["manque"] = grade(case, r, earlier)
         return r
 
-    async def run(self, name: str, think: int, times: int, only: str) -> None:
+    async def run(self, name: str, think: int, times: int, only: str, more: dict[str, str] | None = None) -> None:
         cases = [c for c in self.sheet["cas"] if not only or re.search(only, c["id"]) or re.search(only, c["theme"])]
         self.config.settings._data["llm_think_tokens"] = think
+        self.config.settings._data.update({k: json.loads(v) for k, v in (more or {}).items()})
         notes = self.folder / "notes"
         notes.mkdir(exist_ok=True)
         print("modèle prêt :", await self.llama.ensure_running(300), flush=True)
+        if self.voice:
+            from backend.tts_service import tts_service
+            await tts_service.warmup()
         results = []
         try:
             for n in range(times):
@@ -259,9 +289,9 @@ class Exam:
                     except Exception as exc:  # une panne est une mauvaise réponse, pas la fin de l'examen
                         r = {"texte": "", "manque": [f"panne : {type(exc).__name__} {exc}"], "faits": [], "voix": [], "mots": 0,
                              "premier": 0, "total": 0, "repris": 0}
-                    kept = {k: r[k] for k in ("texte", "manque", "faits", "voix", "mots", "premier", "total", "repris")}
+                    kept = {k: r[k] for k in ("texte", "manque", "faits", "voix", "mots", "premier", "total", "repris", "son", "blanc", "blancs") if k in r}
                     results.append({"id": case["id"], "theme": case["theme"], "fois": n, **kept})
-                    print(f"{'OK ' if not r['manque'] else 'RATÉ'} {case['id']} ({r['total']:.0f}s, {r['mots']} mots) {' | '.join(r['manque'])}", flush=True)
+                    print(f"{'OK ' if not r['manque'] else 'RATÉ'} {case['id']} ({r['total']:.0f}s, voix {r.get('son', 0):.1f}s, {r['mots']} mots) {' | '.join(r['manque'])}", flush=True)
                     (notes / f"{name}.json").write_text(json.dumps({"reflexion": think, "reponses": results}, ensure_ascii=False, indent=1), encoding="utf8")
         finally:
             await self.llama.stop()
@@ -282,6 +312,14 @@ def show(folder: Path, names: list[str]) -> None:
         print(f"{theme:28}{line}")
     for label, pick in (("1re phrase (s)", "premier"), ("réponse (s)", "total"), ("mots", "mots"), ("reprises", "repris")):
         print(f"{label:28}" + "".join(f"{sum(a[pick] or 0 for a in s) / max(1, len(s)):>18.1f}" for s in sheets.values()))
+    for label, share in (("1er son (s)", 0.5), ("1er son, 95 % sous", 0.95), ("1er son, pire", 1.0)):
+        line = ""
+        for sheet in sheets.values():
+            heard = sorted(a.get("son") or 0 for a in sheet if a.get("son"))
+            line += f"{heard[min(len(heard) - 1, int(share * len(heard)))] if heard else 0:>18.1f}"
+        print(f"{label:28}{line}")
+    for label, key, pick in (("blancs par réponse (s)", "blancs", lambda x: sum(x) / max(1, len(x))), ("pire blanc (s)", "blanc", lambda x: max(x, default=0))):
+        print(f"{label:28}" + "".join(f"{pick([a.get(key) or 0 for a in s if a.get('son')]):>18.1f}" for s in sheets.values()))
     faults: dict[str, list[int]] = defaultdict(lambda: [0] * len(names))
     for i, sheet in enumerate(sheets.values()):
         for a in sheet:
@@ -302,11 +340,13 @@ def main() -> None:
     parser.add_argument("--reflexion", type=int, default=0)
     parser.add_argument("--fois", type=int, default=1)
     parser.add_argument("--seulement", default="", help="expression sur l'identifiant ou le thème")
+    parser.add_argument("--voix", action="store_true", help="fabrique aussi la voix et mesure le premier son")
+    parser.add_argument("--reglage", action="append", default=[], help="nom=valeur, un réglage du jeu pour ce passage")
     args = parser.parse_args()
     if args.ordre == "comparer":
         return show(args.dossier, args.noms)
     work = args.travail or args.dossier / "travail"
-    asyncio.run(Exam(args.dossier, args.code.resolve(), work).run(args.nom, args.reflexion, args.fois, args.seulement))
+    asyncio.run(Exam(args.dossier, args.code.resolve(), work, args.voix).run(args.nom, args.reflexion, args.fois, args.seulement, dict(r.split("=", 1) for r in args.reglage)))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,15 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 27 décembre 2026 (soir) — Mémoire mot à mot, réflexion par défaut, lecture deux fois plus rapide
+
+- **Mémoire** (`backend/recall.py`) : le MJ et les personnages retrouvent les vraies répliques d'avant, pas seulement ce que le modèle avait noté en base. Un personnage ne reçoit
+  que les échanges auxquels il a répondu. Le MJ relit aussi au moins 16 répliques après un déplacement. Souvenirs justes à l'examen : 1 sur 9 avant, 25 sur 28 après.
+- **Réflexion** : `llm_think_tokens` vaut 150 par défaut. 300 et une relecture du brouillon ont été essayés : pas plus justes, et plus lents.
+- **Vitesse** : llama-server lit par paquets de 2048 (`-b`, `-ub`), deux fois plus vite, sans VRAM en plus. Plafond voulu par les joueurs : premier son sous 15 s, tours lents compris.
+- **2 ou 4 bits** : Réglages, « Modèle GGUF », indique les bits. Le 4 bits (UD-IQ4_XS, 19 Go) tient avec la voix sur 12 Go de VRAM mais remplit les 32 Go de RAM. Le 2 bits reste le défaut.
+- **Mesurer** : `--voix` dans `tools/examen.py` et `tools/partie.py` donne le délai du premier son ; `--reglage nom=valeur` essaie un réglage.
+
 ### 27 décembre 2026 — Liberté d'agir, contrôle du récit et fin de partie
 
 - **Verdict du jeu** (`backend/attempts.py`) : avant le récit, le jeu lit l'action et répond « impossible, parce que… », « réussi » ou « aux dés ». Vol, fouille,
@@ -25,7 +34,7 @@
 
 ### 27 décembre 2026 — Réflexion cachée, longueur selon la scène, coups et menaces
 
-- **Réflexion** : réglage `llm_think_tokens` (PC, Réglages). 0 = aucune (par défaut depuis le 27 décembre 2026 : 71/80 à l’examen contre 72/80 avec 150, et trois secondes de moins), 150 = courte, 300 = moyenne. Elle précède chaque récit et chaque dialogue, trois fois plus courte quand le résultat est déjà tranché. Jamais affichée, enregistrée ni lue (`llama_service`, `brevity.formatted`).
+- **Réflexion** : réglage `llm_think_tokens` (PC, Réglages). 0 = aucune, 150 = courte (par défaut), 300 = moyenne. Elle précède chaque récit et chaque dialogue, trois fois plus courte quand le résultat est déjà tranché. Jamais affichée, enregistrée ni lue (`llama_service`, `brevity.formatted`).
 - **Mesures** (20 phrases réelles, carte partagée avec d'autres programmes) : premier mot en 5,5 s sans réflexion, 9,6 s avec 150, 11,3 à 14,4 s avec 300. Les erreurs ne baissent pas nettement ; les actes risqués passent plus souvent par les dés. À remesurer sur une partie entière.
 - **Longueur** (`backend/brevity.py`) : le jeu impose la taille quand il connaît la situation (combat, arrivée, fouille). Sinon le MJ annonce `[FORMAT: …]` parmi expéditif, dialogue, normal, grande scène, et le jeu coupe au-delà.
 - **Tics** : phrase d'ouverture qui répète l'action retirée, mesures creuses (« de deux centimètres ») effacées, groupes de mots récents interdits.

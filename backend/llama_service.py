@@ -189,6 +189,9 @@ class LlamaServerManager:
                 "--reasoning", "auto",
                 "--no-reasoning-preserve",
                 "-t", str(threads),
+                # Les experts restés en RAM se lisent par gros paquets : contexte lu deux fois plus vite, sans VRAM en plus.
+                "-b", "2048",
+                "-ub", str(int(settings.get("llama_ubatch", 2048))),
                 "--fit", "on",
                 "--fit-target", str(fit_target),
             ]

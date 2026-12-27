@@ -27,7 +27,7 @@ from .llama_service import llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
 from . import (attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, npc_dialogue, off_game, party,
-               social_memory, spellcraft, srd, topics, tv, witness)
+               recall, social_memory, spellcraft, srd, topics, tv, witness)
 from .story_director import affirmed_clauses
 from .voice_bank import voice_bank
 from .world_engine import WorldEngine, _to_int
@@ -626,8 +626,8 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             if len(scene_msgs) >= 36:
                 break
             same_loc = (not cur_loc_id) or (not m.get("location_id")) or (m.get("location_id") == cur_loc_id)
-            # Toujours conserver au moins les 10 derniers messages (transition propre si on vient d'arriver)
-            if same_loc or len(scene_msgs) < 10:
+            # Toujours conserver au moins les 16 derniers messages (transition propre si on vient d'arriver)
+            if same_loc or len(scene_msgs) < 16:
                 scene_msgs.append(m)
             else:
                 break
@@ -641,8 +641,9 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                 r_short = ", ".join(f"{r.get('label', 'Dé')}={r.get('total')}" for r in m["rolls"][:2])
                 roll_tag = f" [Dés: {r_short}]"
             earlier = "[LIEU PRÉCÉDENT] " if m.get("location_id") and m["location_id"] != cur_loc_id else ""
-            history_lines.append(f"{earlier}{who}: {m['text'][:600]}{roll_tag}")
+            history_lines.append(f"{earlier}{who}: {m['text'][:300 if earlier else 600]}{roll_tag}")
         history = "\n".join(history_lines)
+        past = recall.past(self.db.list_messages(camp["id"], limit=2000), player_text, snapshot, skip={m["id"] for m in scene_msgs})
         absent = [n["name"] for n in snapshot["npcs"] if n.get("location_id") != cur_loc_id
                   and n.get("name") and n["name"].casefold() in history.casefold()
                   and n["id"] not in {c["id"] for c in called or []}]
@@ -824,7 +825,7 @@ Respecte qui a fait chaque promesse. Les faits du moteur priment sur les résum�
 Si le joueur part ou s'écarte vers un sous-lieu (ex: ruisseau, arrière-cour), les PNJ restés en arrière NE PARLENT PLUS. Pour tout trajet vers un autre lieu, indique dans [STATE] move_to_location avec l'identifiant de destination et elapsed_minutes en minutes.{anti_rep_line}
 MÉMOIRE INSTANTANÉE DE LA SCÈNE ({len(history_lines)} répliques) :
 {history or '(Début)'}
-COMBAT : {combat_block}{captives_line}{events_line}
+COMBAT : {combat_block}{captives_line}{events_line}{past}
 ACTION ({actual_pname}) : "{player_text}"
 {frame}
 MÉCANIQUE : {facts_block}"""
@@ -2482,6 +2483,8 @@ MÉCANIQUE : {facts_block}"""
                 told=talks[interlocutor["id"]]["told"] if interlocutor["id"] in talks else (),
                 left=talks[interlocutor["id"]]["left"] if interlocutor["id"] in talks else (),
                 ending=topics.order(talks[interlocutor["id"]]) if interlocutor["id"] in talks else "",
+                past=recall.with_npc([m for m in self.db.list_messages(campaign_id, limit=2000) if m["id"] != player_msg["id"]],
+                                     interlocutor, speech),
             )
         elif quotes:
             allow_roll = False

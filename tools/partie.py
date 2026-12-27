@@ -19,10 +19,13 @@ from pathlib import Path
 from typing import Any
 
 
-def prepare(data: Path, work: Path, code: Path) -> None:
+def prepare(data: Path, work: Path, code: Path, voice: bool = False) -> None:
     work.mkdir(parents=True, exist_ok=True)
     shutil.copytree(data / "scenarios", work / "scenarios", dirs_exist_ok=True)
-    (work / "settings.json").write_text(json.dumps({"tts_enabled": False}), encoding="utf8")
+    (work / "settings.json").write_text(json.dumps({"tts_enabled": voice}), encoding="utf8")
+    shutil.rmtree(work / "audio_cache", ignore_errors=True)  # une voix déjà en cache fausserait les temps
+    if voice:
+        shutil.copytree(data / "voice_bank", work / "voice_bank", dirs_exist_ok=True)
     models = sorted((data / "models").rglob("*UD-IQ2_XS-00001-of-*.gguf")) or sorted((data / "models").rglob("*.gguf"))
     os.environ.setdefault("MJ_LLAMA_MODEL", str(models[0]))
     os.environ.update(CHRONIQUES_DATA_DIR=str(work), MJ_LLAMA_PORT="18099", MJ_LLM_BACKEND="llama_cpp")
@@ -48,6 +51,10 @@ def begin(folder: Path, base: Path, pack: str) -> str:
     return cid
 
 
+async def _silence(event: dict[str, Any]) -> None:
+    """Sans destinataire, le jeu ne fabriquerait pas la voix."""
+
+
 async def play(folder: Path, cid: str, think: int, lines: list[list[str]], config: Any) -> None:
     from backend.database import Database
     from backend.gm_orchestrator import GMOrchestrator
@@ -68,7 +75,7 @@ async def play(folder: Path, cid: str, think: int, lines: list[list[str]], confi
         text = text.lstrip("! ")
         start = time.time()
         try:
-            out, error = await gm.handle_player_turn(cid, hero["id"], hero["name"], text), ""
+            out, error = await gm.handle_player_turn(cid, hero["id"], hero["name"], text, emit=_silence), ""
             await gm.settle_background(cid)
         except Exception as exc:  # la table verrait ce message et rejouerait
             out, error = {}, f"{type(exc).__name__} : {exc}"
@@ -78,13 +85,13 @@ async def play(folder: Path, cid: str, think: int, lines: list[list[str]], confi
         entry = {
             "tour": n, "heros": hero["name"], "dit": text, "refus": error, "lieu": (snap["current_location"] or {}).get("name", ""),
             "reponse": [[m.get("speaker_name") if m.get("role") == "npc" else "", m["text"]] for m in told], "faits": out.get("facts") or [],
-            "premier": times.get("t_first_sentence") or 0, "total": round(time.time() - start, 1), "repris": times.get("rewritten", 0),
+            "premier": times.get("t_first_sentence") or 0, "son": times.get("t_first_audio") or 0, "total": round(time.time() - start, 1), "repris": times.get("rewritten", 0),
             "indices": len(snap["director"]["clues_found"]), "etapes": sum(x["status"] == "resolved" for x in snap["director"]["nodes"]),
             "combat": bool(snap["combat"].get("active")), "pv": {p["name"]: p["hp"] for p in snap["players"]}, "fin": bool(snap["ending"]),
         }
         with log.open("a", encoding="utf8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        print(f"\n[{folder.name} {n}] @{entry['lieu']} {hero['name']} : {text}  ({entry['premier']:.0f}/{entry['total']:.0f}s"
+        print(f"\n[{folder.name} {n}] @{entry['lieu']} {hero['name']} : {text}  ({entry['premier']:.1f}/son {entry['son']:.1f}/{entry['total']:.0f}s"
               f"{', repris' if entry['repris'] else ''}, {entry['indices']} indices, {entry['etapes']} étapes{', COMBAT' if entry['combat'] else ''})")
         for f in entry["faits"]:
             print("   ", f[:170])
@@ -104,6 +111,10 @@ async def run(args: argparse.Namespace) -> None:
     games = json.loads(args.phrases.read_text(encoding="utf-8-sig"))
     if not await llama_service.llama_service.ensure_running(300):
         raise SystemExit("Le modèle ne démarre pas.")
+    if args.voix:
+        from backend.tts_service import tts_service
+        await tts_service.warmup()
+        await llama_service.llama_service.warmup()  # comme au lancement du jeu
     try:
         for name, game in games.items():
             folder = args.dossier / name
@@ -124,8 +135,9 @@ def main() -> None:
     parser.add_argument("--scenario", required=True)
     parser.add_argument("--phrases", type=Path, required=True)
     parser.add_argument("--garder", action="store_true", help="laisse le modèle chargé pour le paquet suivant")
+    parser.add_argument("--voix", action="store_true", help="fabrique aussi la voix et mesure le premier son")
     args = parser.parse_args()
-    prepare(args.donnees, args.dossier / "travail", here)
+    prepare(args.donnees, args.dossier / "travail", here, args.voix)
     asyncio.run(run(args))
 
 

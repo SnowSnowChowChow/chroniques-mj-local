@@ -2034,6 +2034,10 @@
       $("setLlmBackend").value = info.settings.llm_backend || "llama_cpp";
     }
     const ggufs = info.llm?.gguf_models || [];
+    const bits = (name) => {
+      const n = /(?:^|[-_])I?Q(\d)(?:_|$)/i.exec(name)?.[1];
+      return n ? `${n} bits, ` : "";
+    };
     if ($("setLlamaModel")) {
       $("setLlamaModel").innerHTML = ggufs.length
         ? ggufs
@@ -2041,7 +2045,7 @@
               (g) =>
                 `<option value="${escapeHtml(g.path)}" ${
                   g.path === (info.llm?.llama_model_path || info.settings.llama_model_path) ? "selected" : ""
-                }>${escapeHtml(g.name)} (${g.size_gb} Go)</option>`
+                }>${escapeHtml(g.name)} (${bits(g.name)}${g.size_gb} Go)</option>`
             )
             .join("")
         : `<option value="">Aucun modèle .gguf dans data/models/</option>`;
@@ -2053,7 +2057,7 @@
     $("setTtsEngine").value = info.settings.tts_engine;
     $("setSttModel").value = info.settings.stt_model;
     $("setAudioBroadcast").value = info.settings.audio_broadcast_mode;
-    $("setThink").value = String(info.settings.llm_think_tokens ?? 0);
+    $("setThink").value = String(info.settings.llm_think_tokens ?? 150);
     $("setSeverity").value = info.settings.severity || "normale";
     $("setTtsEnabled").checked = !!info.settings.tts_enabled;
     $("setLanEnabled").checked = info.lan_enabled !== false;
