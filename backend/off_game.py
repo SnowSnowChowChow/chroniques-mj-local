@@ -133,7 +133,7 @@ SYSTEM = (
 RULES = (
     "Action risquée : dé à 20 faces + bonus, à comparer à une difficulté ; 20 = réussite critique, 1 = échec critique. "
     "Attaque : dé à 20 faces + bonus contre la classe d'armure (CA). Les combats se jouent chacun son tour. "
-    "Repos court : un quart des points de vie. Nuit complète : tous les points de vie. Le temps qui passe et les échecs font avancer les menaces. "
+    "Repos court : les dés de vie rendent une partie des points de vie. Nuit complète : tous les points de vie et tous les sorts. Un tour de magie est à volonté, un autre sort coûte un emplacement de son niveau. Le temps qui passe et les échecs font avancer les menaces. "
     "À 0 point de vie, un héros est inconscient jusqu'à ce qu'on le soigne. "
     "Boutons de la table : Annuler le tour, Repos, Résumé MJ, Indice MJ."
 )

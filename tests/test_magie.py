@@ -349,6 +349,17 @@ class PartyTests(_Access):
         self.assertTrue(any("n'est pas à la table" in n for n in notes))
         self.assertEqual(self.engine.current_fighter(self.cid)["id"], self.friend["id"])
 
+    def test_a_connected_phone_is_present_even_if_the_pc_looks_at_the_hero(self) -> None:
+        self.ana.post(f"{self.url}/players/{self.hero['id']}/claim")
+        hero = self.db.get_player(self.hero["id"])
+        self.enterContext(patch.object(main, "AWAY_AFTER", -1))
+        with self.pc.websocket_connect(f"wss://localhost/ws/{self.cid}?role=host&player_id={hero['id']}") as ws:
+            ws.receive_json()
+            self.assertTrue(main.hub.is_away(self.cid, hero))
+        with self.ana.websocket_connect(f"wss://192.168.1.10:8443/ws/{self.cid}?role=player") as ws:
+            ws.receive_json()
+            self.assertFalse(main.hub.is_away(self.cid, hero))
+
     def test_the_sheet_and_catalog_reach_the_phone(self) -> None:
         rules = self.ana.get("/api/system/info").json()["rules"]
         self.assertEqual(len(rules["classes"]), 8)

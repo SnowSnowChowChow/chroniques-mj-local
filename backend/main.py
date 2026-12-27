@@ -103,6 +103,7 @@ class ConnectionHub:
     def __init__(self) -> None:
         self._rooms: dict[str, dict[WebSocket, dict[str, Any]]] = defaultdict(dict)
         self._turn_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self._devices: dict[WebSocket, str] = {}  # téléphone derrière chaque connexion
         self._last_seen: dict[str, float] = {}
         self._born = time.monotonic()
         self.table_campaign = ""  # partie ouverte sur le PC : les téléphones la suivent
@@ -117,16 +118,19 @@ class ConnectionHub:
     def get_turn_lock(self, campaign_id: str) -> asyncio.Lock:
         return self._turn_locks[campaign_id]
 
-    async def connect(self, campaign_id: str, ws: WebSocket, meta: dict[str, Any]) -> None:
+    async def connect(self, campaign_id: str, ws: WebSocket, meta: dict[str, Any], device: str = "") -> None:
         await ws.accept()
+        self._devices[ws] = device if meta.get("role") != "host" else ""
         self._rooms[campaign_id][ws] = meta
         if meta.get("role") == "host":
             tv.screens.follow(campaign_id)
+        self._check_absents(campaign_id)
         await self.broadcast_presence(campaign_id)
 
     async def disconnect(self, campaign_id: str, ws: WebSocket) -> None:
         if campaign_id in self._rooms and ws in self._rooms[campaign_id]:
-            self.seen(self._rooms[campaign_id].pop(ws).get("player_id", ""))
+            self._rooms[campaign_id].pop(ws)
+            self._gone(campaign_id, ws)
             await self.broadcast_presence(campaign_id)
 
     async def update_meta(self, campaign_id: str, ws: WebSocket, patch: dict[str, Any]) -> None:
@@ -134,13 +138,36 @@ class ConnectionHub:
             self._rooms[campaign_id][ws].update(patch)
             await self.broadcast_presence(campaign_id)
 
+    def _gone(self, campaign_id: str, ws: WebSocket) -> None:
+        hero = db.player_of(campaign_id, self._devices.pop(ws, ""))
+        if hero:
+            self.seen(hero["id"])
+            self._check_absents(campaign_id)
+
+    def _check_absents(self, campaign_id: str) -> None:
+        """Passé le délai, les écrans doivent savoir qu'ils peuvent jouer sans les absents."""
+        if not ((db.get_campaign(campaign_id) or {}).get("combat") or {}).get("active"):
+            return
+        task = asyncio.create_task(self._tell_away(campaign_id))
+        _background.add(task)
+        task.add_done_callback(_background.discard)
+
+    async def _tell_away(self, campaign_id: str) -> None:
+        await asyncio.sleep(AWAY_AFTER + 1)
+        camp = db.get_campaign(campaign_id)
+        if camp and (camp.get("combat") or {}).get("active"):
+            await self.broadcast(campaign_id, {"type": "state_update", "state": engine.get_snapshot(campaign_id)})
+
     def seen(self, player_id: str) -> None:
         self._last_seen[player_id] = time.monotonic()
 
     def is_away(self, campaign_id: str, hero: dict[str, Any]) -> bool:
         """Joué sur un téléphone qui n'est plus là. Un écran verrouillé un instant ne compte pas."""
-        if hero.get("played_by") != "phone" or any(m.get("player_id") == hero["id"] for m in self.presence_list(campaign_id)):
+        if hero.get("played_by") != "phone":
             return False
+        for ws in self._rooms.get(campaign_id, {}):
+            if (db.player_of(campaign_id, self._devices.get(ws, "")) or {}).get("id") == hero["id"]:
+                return False
         return time.monotonic() - self._last_seen.get(hero["id"], self._born) > AWAY_AFTER
 
     def presence_list(self, campaign_id: str) -> list[dict[str, Any]]:
@@ -181,12 +208,13 @@ class ConnectionHub:
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.seen((room.pop(ws, None) or {}).get("player_id", ""))
+            room.pop(ws, None)
+            self._gone(campaign_id, ws)
 
 
+_background: set[asyncio.Task[None]] = set()
 hub = ConnectionHub()
 engine.is_away = hub.is_away
-_background: set[asyncio.Task[None]] = set()
 feedback_recorder = feedback.Feedback()
 
 
@@ -1661,7 +1689,7 @@ async def event_stream(request: Request, campaign_id: str) -> StreamingResponse:
 
     async def feed():
         try:
-            await hub.connect(campaign_id, stream, meta)  # type: ignore[arg-type]
+            await hub.connect(campaign_id, stream, meta, _device(request))  # type: ignore[arg-type]
             state = WorldEngine.redact_snapshot_for_player(engine.get_snapshot(campaign_id))
             yield f"data: {json.dumps({'type': 'state_update', 'state': state}, ensure_ascii=False)}\n\n"
             while not stream.closed:
@@ -1692,7 +1720,7 @@ async def websocket_endpoint(websocket: WebSocket, campaign_id: str):
         "player_id": player_id,
         "player_name": player_name,
     }
-    await hub.connect(campaign_id, websocket, meta)
+    await hub.connect(campaign_id, websocket, meta, websocket.cookies.get(DEVICE_COOKIE, ""))
     if is_gm:
         await hub.table_opens(campaign_id)
     try:

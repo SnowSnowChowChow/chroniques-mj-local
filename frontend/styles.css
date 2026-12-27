@@ -1414,5 +1414,7 @@ input[type="color"] { width: 100%; height: 34px; padding: 2px; border-radius: 8p
 .start-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .idle-hero { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 13px; }
 .idle-hero span { flex: 1; min-width: 0; }
-#idleHeroes { padding: 0 12px; }
+#idleHeroes { padding: 0 12px; flex-shrink: 0; max-height: 40%; overflow-y: auto; }
+#idleHeroes summary { padding: 8px 0; font-size: 12.5px; color: var(--gold-bright); cursor: pointer; }
+.power > div, .hero-title > :last-child { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 980px) { #heroSteps .chip { min-height: 38px; font-size: 13.5px; } }

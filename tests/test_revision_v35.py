@@ -35,6 +35,7 @@ class Table(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         self.enterContext(patch.dict(settings._data, tts_enabled=False))
         self.enterContext(patch.object(MemoryManager, "_embed", AsyncMock(return_value=None)))
+        self.enterContext(patch.object(main.studio, "enabled", False))  # un essai n'occupe jamais la carte graphique
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.db = Database(root / "partie.db")
         self.engine = WorldEngine(self.db, rng=random.Random(4))

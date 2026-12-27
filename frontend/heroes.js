@@ -232,11 +232,13 @@ window.Heroes = (() => {
   function renderIdle() {
     const box = $("idleHeroes");
     const list = app.playerMode ? [] : app.state.snapshot.idle_players || [];
+    const open = box.querySelector("details")?.open;
     box.innerHTML = list.length
-      ? `<div class="section-mini-title">Sans joueur, hors de l'histoire</div>${list.map((p) => `<div class="idle-hero"><span>${app.esc(p.name)} <small class="muted">${app.esc(p.archetype)}</small></span>
+      ? `<details><summary>Sans joueur, hors de l'histoire (${list.length})</summary>${list.map((p) => `<div class="idle-hero"><span>${app.esc(p.name)} <small class="muted">${app.esc(p.archetype)}</small></span>
           <button type="button" class="btn btn-sm btn-outline" data-play="${p.id}">Jouer ici</button>
-          <button type="button" class="btn btn-sm btn-outline" data-remove="${p.id}">Retirer</button></div>`).join("")}`
+          <button type="button" class="btn btn-sm btn-outline" data-remove="${p.id}">Retirer</button></div>`).join("")}</details>`
       : "";
+    if (open && list.length) box.querySelector("details").open = true;
     box.querySelectorAll("[data-play]").forEach((btn) => (btn.onclick = () => once(() => app.claim(btn.dataset.play))));
     box.querySelectorAll("[data-remove]").forEach((btn) => (btn.onclick = () => remove(btn.dataset.remove)));
   }

@@ -8,6 +8,17 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 27 décembre 2026 — Créer son héros, magie D&D et un héros par joueur
+
+Détail et écarts avec les règles officielles : `docs/REGLES_DND.md`.
+
+- **Départ** : aucune partie n'impose plus de héros. Création en trois étapes, ou héros tout prêt d'un bouton (`backend/ready_heroes.py`, `frontend/heroes.js`).
+- **Un joueur, un héros** : `db.list_players(cid)` ne rend que le groupe en jeu, `everyone=True` rend aussi les héros sans joueur (`idle_players` dans l'état de partie). Le PC les joue ou les retire.
+- **Absents** : après 45 secondes sans le téléphone, le combat avance sans attendre (`engine.skip_away`).
+- **Règles** (`backend/srd.py`, SRD 5.2.1) : 8 classes, 10 espèces, une trentaine de sorts, emplacements, repos, niveaux 1 à 5. `backend/spellcraft.py` applique les sorts, dits à voix haute ou par bouton (`action_type="cast"`).
+- **Commencer** : `POST /start` marque la partie lancée et prévient l'atelier de portraits.
+- **Essais** : `tests/test_magie.py`. Les autres essais demandent deux héros avec `heroes=True` ou `tests/starters.py`.
+
 ### 27 décembre 2026 — Portrait des héros et « Création de l'univers en cours »
 
 - **À la création** (`backend/hero_art.py`) : chaque nouveau héros est peint en local d'après son espèce, sa classe, son équipement et sa description, dès que sa fiche est validée. La carte ne contient pas le peintre et le MJ à la fois : `llama_service.ensure_running` attend la fin des portraits, puis charge le MJ.

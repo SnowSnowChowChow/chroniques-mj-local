@@ -67,11 +67,15 @@ Le serveur démarre deux accès simultanés :
 
 ### Jouer à plusieurs, chacun sur son téléphone
 1. Ouvrez la partie sur le PC. Chaque joueur scanne le QR Code, puis touche **Tester mon micro**.
-2. Il choisit un héros libre ou en crée un. Ce héros est réservé à son téléphone, même s'il recharge la page.
+2. Il crée son héros en trois étapes (espèce, classe, nom) ou prend un héros tout prêt d'un bouton. Ce héros est réservé à son téléphone, même s'il recharge la page.
 3. Il maintient **action** ou **question** pour parler. Si deux joueurs parlent en même temps, le MJ les traite l'un après l'autre.
 4. Dans **Ma Fiche**, il modifie son personnage et peut équiper, donner ou jeter un objet. Les fiches des autres sont en lecture seule.
 
-Le PC pilote tous les héros. **Libérer** rend un héros disponible si un joueur part ou change de téléphone.
+5. Quand chacun a son héros, touchez **Tout le monde est là : commencer**.
+
+Une partie démarre sans héros imposé, et ceux que personne ne joue restent hors de l'histoire. Le PC peut en jouer un, le **libérer** ou le **retirer**. Un joueur parti ne bloque pas le combat : son héros se défend en attendant.
+
+Classes, espèces, sorts et écarts avec les règles officielles : [docs/REGLES_DND.md](docs/REGLES_DND.md).
 
 ### Écran télé (Fire Stick)
 La télé montre le décor du lieu, les personnages et les sous-titres, les jets de dés et la carte de combat. Elle joue la musique d'ambiance et les voix de synthèse du MJ et des PNJ.
@@ -130,3 +134,7 @@ Même commande pour les autres fichiers `tests/test_*.py`. La partie libre de 10
 - **World Engine impartial (façon Voyage.io)** : 6 stats (`FOR/DEX/CON/INT/SAG/CHA`), compétences, jets D20 avec critiques (1 et 20), combat au tour par tour avec initiative, PV, CA, dégâts calculés en Python, inventaire, potions, XP et montée de niveau.
 - **Directeur d'Histoire & Catalogue de 50 Scénarios Humains (Anti-Slop)** : 50 vrais PDF classés en 5 catégories (**Cyberpunk, Fantasy, Warhammer, Cthulhu, Médiéval-Fantastique**) compilables en 1 clic avec `Qwen 4` + 2 scénarios Creative Commons prêts (*La Flèche Aveugle au Ciel*, *Lady Blackbird*) pilotés par un graphe de nœuds, des indices, des *flags*, des horloges de menace (*Blades in the Dark*) et des secrets PNJ avec conditions de craquage.
 - **Studio Créateur d'Univers Libre** : démarrez dans *Les Cendres de Val-d'Ombre* ou créez n'importe quel univers (Dark Fantasy, Cyberpunk, Space Opera, Horreur 1925, Pirates) en 1 clic.
+
+## Règles de jeu
+
+This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode.
