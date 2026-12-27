@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 from . import feedback, hero_sheet, tv, visible
+from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
     AUDIO_CACHE_DIR,
@@ -198,6 +199,7 @@ async def lifespan(_app: FastAPI):
     try:
         yield
     finally:
+        await studio.close()
         await llama_service.stop()
 
 
@@ -229,6 +231,39 @@ def _shown_npc(npc_id: str) -> dict[str, Any] | None:
 
 
 tv.screens.find_npc = _shown_npc
+
+
+async def _portrait_ready(campaign_id: str) -> None:
+    await hub.broadcast(campaign_id, {"type": "state_update", "state": engine.get_snapshot(campaign_id)})
+
+
+def _has_started(campaign_id: str) -> bool:
+    return any(m.get("role") == "player" for m in db.list_messages(campaign_id))
+
+
+studio.players = db.list_players
+studio.genre = tv.screens.genre
+studio.current = lambda: tv.screens.campaign_id or tv.screens.latest()
+studio.started = _has_started
+studio.changed = _portrait_ready
+
+
+@app.get("/api/studio")
+async def studio_progress(request: Request) -> dict[str, Any]:
+    """Écran « Création de l'univers en cours », lu par le PC, les téléphones et la télé."""
+    if not (tv._allowed(request) or getattr(request.state, "has_key", False)):
+        raise HTTPException(status_code=401, detail="Appareil non autorisé.")
+    out = studio.progress()
+    if _is_gm(request):
+        cid = studio.current()
+        out["missing"] = [p["name"] for p in studio.missing(cid)] if cid and not out["active"] and studio.available() else []
+    return out
+
+
+@app.post("/api/studio/paint")
+async def studio_paint() -> dict[str, Any]:
+    """Réservé au MJ : peint maintenant les portraits qui manquent, même en cours de partie."""
+    return {"painting": studio.paint_now(studio.current())}
 
 
 def _is_gm(request: Request) -> bool:
@@ -959,7 +994,10 @@ async def edit_sheet(request: Request, campaign_id: str, player_id: str, req: Sh
         _need_hero(request, campaign_id, player_id)
         if patch.get("name"):
             _check_name(campaign_id, patch["name"], player_id)
+        before = _need_player(campaign_id, player_id)
         player = db.update_player(player_id, patch)
+        if any(before.get(k) != player.get(k) for k in ("race", "archetype", "look", "gender")):
+            studio.request(campaign_id, player, redo=True)
         combat = (_need_campaign(campaign_id).get("combat") or {})
         fighter = next((c for c in combat.get("combatants") or [] if c["id"] == player_id), None)
         if fighter and patch.get("name"):
@@ -1072,6 +1110,7 @@ async def create_player(request: Request, campaign_id: str, req: CreatePlayerReq
     player = db.create_player(campaign_id, data)
     if not _is_gm(request):
         db.claim_player(campaign_id, player["id"], _device(request))
+    studio.request(campaign_id, player)
     snap = engine.get_snapshot(campaign_id)
     await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
     return _visible(request, {"player": player, "state": snap})

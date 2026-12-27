@@ -141,6 +141,10 @@ class LlamaServerManager:
             self._last_error = "Aucun modèle GGUF trouvé dans data/models/"
             return False
 
+        # Les portraits des héros passent d'abord : la carte ne contient pas le peintre et le MJ à la fois.
+        from .hero_art import studio
+
+        await studio.before_llm()
         async with self._lock:
             # Déjà lancé avec le bon modèle ?
             if (
@@ -256,6 +260,12 @@ class LlamaServerManager:
             except Exception as exc:
                 logger.warning("Warmup ping llama-server ignoré: %s", exc)
         return self.status()
+
+    def is_loaded(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def is_loading(self) -> bool:
+        return self._state == "loading"
 
     def is_busy(self) -> bool:
         return self._infer_lock.locked()

@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any
 
-from . import battle_map, belongings, consequences, tv, visible
+from . import battle_map, belongings, consequences, hero_art, tv, visible
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -140,6 +140,8 @@ class WorldEngine:
             n for n in npcs if current_loc and n["location_id"] == current_loc["id"] and n["is_alive"]
         ]
 
+        genre = f"{camp.get('genre', '')} {camp.get('title', '')}"
+        faces = {p["id"]: hero_art.dress(p, genre)["image"] for p in players}
         combat = camp.get("combat") or {}
         if combat.get("active") and combat.get("combatants"):
             if self._ensure_map(camp, combat):
@@ -149,11 +151,10 @@ class WorldEngine:
             me = next((c for c in combat["combatants"] if fighter and c["id"] == fighter["id"]), None)
             left = self._steps_left(combat, me) if me else 0
             combat["map"]["steps_left"] = left
-            genre = f"{camp.get('genre', '')} {camp.get('title', '')}"
             combat["map"]["image"] = tv.battle_ground((current_loc or {}).get("name", ""), combat["map"]["theme"], genre)
             combat["map"]["bystanders"] = self._bystanders(combat, present_npcs)
             for c in combat["combatants"]:
-                c["image"] = tv.face_url("jetons", c["name"], genre)
+                c["image"] = faces[c["id"]] if c["id"] in faces else tv.face_url("jetons", c["name"], genre)
             combat["map"]["reach"] = [list(cell) for cell, path in battle_map.explore(combat, me, left).items()
                                       if path] if me else []
 

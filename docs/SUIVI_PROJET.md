@@ -8,6 +8,15 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 27 décembre 2026 — Portrait des héros et « Création de l'univers en cours »
+
+- **À la création** (`backend/hero_art.py`) : chaque nouveau héros est peint en local d'après son espèce, sa classe, son équipement et sa description, dès que sa fiche est validée. La carte ne contient pas le peintre et le MJ à la fois : `llama_service.ensure_running` attend la fin des portraits, puis charge le MJ.
+- **MJ déjà chargé** : avant le premier tour, il se retire, puis revient. En cours de partie, rien ne s'interrompt : le PC propose « Peindre maintenant », sinon le portrait est peint au prochain lancement.
+- **Secours** : une peinture ratée ou trop longue ne bloque jamais la partie. Le héros prend le visage peint de son espèce (« Passe-partout héros elfe »).
+- **Écran de chargement** (`frontend/studio.js`, `GET /api/studio`) : même bloc sur la télé, les téléphones et le PC, avec les portraits qui apparaissent un à un. Un joueur qui remplit sa fiche n'est pas interrompu.
+- **État de partie** : chaque héros porte `image` (visage rond), `portrait`, `cutout` et `art` (`pret` ou `attente`). Les fichiers sont rangés à l'identifiant du héros, dans `data/tele`, hors du dépôt.
+- **Peinture d'avance** : `python -m backend.hero_art --presets`, hors partie. `CHRONIQUES_PAINT=0` coupe l'atelier ; il l'est toujours pendant les tests.
+
 ### 27 décembre 2026 — Corrections après la première vraie partie
 
 Les 112 actions d'une soirée à six héros ont été relues une par une avec les remarques vocales. Le bilan détaillé dévoile l'intrigue : il reste dans `data/remarques/`, hors du dépôt.

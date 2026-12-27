@@ -234,6 +234,15 @@ def media_url(kind: str, name: str, light: str = "") -> str:
     return _url(kind, match) if match else ""
 
 
+def hero_stem(hero_id: str) -> str:
+    return f"Héros {re.sub(r'[^A-Za-z0-9_-]', '', hero_id)}"
+
+
+def hero_url(kind: str, hero_id: str) -> str:
+    """Image d'un héros, rangée à son identifiant : deux héros du même nom ne se partagent pas un visage."""
+    return media_url(kind, hero_stem(hero_id)) if hero_id else ""
+
+
 # Figurants que l'histoire fait surgir sans prénom : « Premier garde », « Garde1 », « Villageoise ».
 _EXTRAS = (
     ("garde", r"gardes?|soldats?|milicien|sentinelle|patrouilleur"),
@@ -476,8 +485,8 @@ class Screens:
         genre = self.genre(self.campaign_id or self.latest())
         return {
             "id": speaker_id or plain(name), "name": name, "role": npc.get("title", npc.get("role", "")),
-            "color": npc.get("avatar_color", "#d4a853"), "image": face_url("portraits", name, genre),
-            "cutout": face_url("silhouettes", name, genre),
+            "color": npc.get("avatar_color", "#d4a853"), "image": hero_url("portraits", speaker_id) or face_url("portraits", name, genre),
+            "cutout": hero_url("silhouettes", speaker_id) or face_url("silhouettes", name, genre),
             "look": look_of(name, npc.get("role", ""), npc.get("personality", ""), npc.get("voice_speaker", "")),
         }
 
@@ -498,6 +507,7 @@ _OPEN = [
     ("GET", re.compile(r"/tv/media/[a-z]+/[^/]+")),
     ("POST", re.compile(r"/api/tv/pair")),
     ("GET", re.compile(r"/api/tv/status")),
+    ("GET", re.compile(r"/api/studio")),
     ("WS", re.compile(r"/ws-tv")),
 ]
 
