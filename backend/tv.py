@@ -244,7 +244,8 @@ def _media_files(kind: str) -> list[Path]:
         stamp = folder.stat().st_mtime_ns
     except OSError:
         return []
-    if _listings.get(folder, (0, []))[0] != stamp:
+    # Deux images posées au même instant ont la même date : un dossier tout juste modifié est toujours relu.
+    if _listings.get(folder, (0, []))[0] != stamp or time.time_ns() - stamp < 2_000_000_000:
         _listings[folder] = (stamp, sorted(
             p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in MEDIA_KINDS[kind]))
     return _listings[folder][1]
