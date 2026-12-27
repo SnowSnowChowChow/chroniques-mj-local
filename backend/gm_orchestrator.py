@@ -777,6 +777,8 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                "d'emblée qu'il n'est pas là." if absent else "")
             + "".join(f"\nTOUT PRÈS : {c['name']} ({c.get('title', c['role'])}) peut arriver maintenant et répondre. Le groupe le CONNAÎT DÉJÀ : il ne se présente pas. Avec "
                       f"[PNJ:{c['name']}|émotion]. Montre son arrivée, puis fais-le parler." for c in called or [])
+            + (f"\n🧭 {who['name']} est ICI MÊME : montre où il se tient, le groupe ne va nulle part." if (
+                who := party.sought(snapshot, player_text)) and who["location_id"] == loc.get("id") else "")
             + party.scene_state(snapshot) + attempts.scene(snapshot) + witness.prompt(self.db, snapshot, player_text)
             + self.engine.director.lead(camp["id"], player_text) + attempts.FREEDOM
             + "".join(f"\nÀ TERRE : {p['name']} est inconscient, VIVANT, et peut être soigné ou se relever."
@@ -2232,7 +2234,9 @@ MÉCANIQUE : {facts_block}"""
         if not attempt and action_type == "narrative" and player and int(player["hp"]) > 0 and not (
                 gesture or friend_hit or looting or shared or interlocutor or quotes or facts
                 or combat_intent.threatens(player_text) or _drunk_potion(player, player_text)):
-            attempt = attempts.read(player_text, snapshot, moving=bool(goal or choices or combat_intent.moves(player_text)))
+            lacking = attempts.unowned(self.db, campaign_id, snapshot, player_text)
+            attempt = attempts.Attempt("impossible", why_not=f"personne dans le groupe n'a de {lacking}") if lacking else attempts.read(
+                player_text, snapshot, moving=bool(goal or choices or combat_intent.moves(player_text)))
             if started_in_combat and attempt and attempt.kind not in attempts.MID_FIGHT:
                 attempt = None
         # 3. Si action de combat explicite via bouton UI → exécution déterministe immédiate (0 ms LLM)

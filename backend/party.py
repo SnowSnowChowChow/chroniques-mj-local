@@ -216,6 +216,21 @@ def _names_place(clause: str, places: list[dict[str, Any]]) -> dict[str, Any] | 
     return found[0] if len(found) == 1 else None
 
 
+_SEEK = re.compile(r"\b(?:cherch\w*|trouv\w*|voir|rejoin\w*|retrouv\w*|parler\s+(?:à|avec)|rendre\s+visite\s+à)\s+(?P<who>[^,.;!?]+)", re.I)
+
+
+def sought(snapshot: dict[str, Any], text: str) -> dict[str, Any] | None:
+    """« On va chercher Rodrik » : la personne, si le groupe la connaît et sait donc qui demander."""
+    for clause in affirmed_clauses(text):
+        m = _SEEK.search(clause)
+        if m and (_GOING.search(clause) or re.search(r"\b(?:je|on|nous)\s+(?:le\s+|la\s+)?cherch", clause, re.I)):
+            said = m["who"].casefold()
+            for n in snapshot["npcs"]:
+                if n["is_alive"] and n.get("met_by_party") and any(re.search(rf"\b{re.escape(w)}\b", said) for w in _own_words(n["name"])[:1]):
+                    return n
+    return None
+
+
 def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, Any] | None:
     """Où le joueur emmène le groupe, quand il le dit clairement et que le chemin est connu."""
     camp, here = snapshot["campaign"], snapshot.get("current_location") or {}
@@ -223,6 +238,10 @@ def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, A
         return None
     places = [l for l in snapshot["locations"] if l["discovered"]]
     going = False
+    person = sought(snapshot, text)
+    if person:
+        there = next((l for l in places if l["id"] == person["location_id"] and l["id"] != here["id"]), None)
+        return there if there and engine.can_travel(camp["id"], there["id"])[0] else None
     for clause in affirmed_clauses(text):
         going = going or bool(_GOING.search(clause))
         if not going:

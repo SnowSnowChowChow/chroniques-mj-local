@@ -10,7 +10,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import starters  # noqa: E402
 from test_consequences import Scene  # noqa: E402
 
-from backend import attempts, combat_intent, consequences, control, ending, tv, witness  # noqa: E402
+from backend import attempts, combat_intent, consequences, control, ending, party, tv, witness  # noqa: E402
 from backend.config import SCENARIOS_DIR, settings  # noqa: E402
 from backend.gm_orchestrator import llama_service  # noqa: E402
 from backend.npc_dialogue import DialogueError  # noqa: E402
@@ -83,6 +83,21 @@ class FreedomTests(Room):
         self.db.update_npc(npc["id"], {"location_id": "loin"})
         result = await self.says("Marthe, viens là tout de suite.")
         self.assertIn("n'est pas ici", " ".join(result["facts"]))
+
+    async def test_an_object_not_found_yet_cannot_be_shown(self) -> None:
+        self.npc("Marthe")
+        self.db.upsert_story_node(self.cid, {"node_key": "x", "title": "X", "node_type": "clue", "status": "available", "location_id": "loin",
+                                             "clues": [{"id": "c1", "text": "Un sceptre est caché dans le puits."}]})
+        result = await self.says("Je lui montre le sceptre.")
+        self.assertIn("Impossible", " ".join(result["facts"]))
+
+    async def test_looking_for_someone_goes_where_they_are(self) -> None:
+        npc = self.npc("Marthe", met_by_party=True)
+        here = self.engine.get_snapshot(self.cid)["current_location"]["id"]
+        self.db.upsert_location(self.cid, {"id": "loin", "name": "Loin", "description": ".", "discovered": True, "connections": [here]})
+        self.db.update_npc(npc["id"], {"location_id": "loin", "met_by_party": True})
+        goal = party.destination(self.engine, self.engine.get_snapshot(self.cid), "On va chercher Marthe.")
+        self.assertEqual((goal or {}).get("id"), "loin")
 
     async def test_an_insult_or_spit_is_never_ignored(self) -> None:
         marthe = self.npc("Marthe", role="Aubergiste")

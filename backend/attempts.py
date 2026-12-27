@@ -92,6 +92,31 @@ def impossible(text: str) -> str:
     return ""
 
 
+_SHOWS = re.compile(r"\b(?:montr|sor[st]|brandi|donn|tend|pos|d[ée]pos|jett|lis|ouvr|br[ûu]l)\w*\s+(?:(?:lui|leur)\s+)?(?:le|la|les|l['’]|mon|ma|mes)\s*(?P<what>\w{5,})", re.I)
+
+
+def unowned(db: Any, campaign_id: str, snapshot: dict[str, Any], text: str) -> str:
+    """« Je lui montre le grimoire » avant de l'avoir trouvé : l'objet manquant, ou ''."""
+    here = (snapshot.get("current_location") or {}).get("id")
+    found, hidden = "", ""
+    for node in db.list_story_nodes(campaign_id):
+        for c in node.get("clues") or []:
+            if isinstance(c, dict):
+                if c.get("found") or node["location_id"] == here:
+                    found += f" {c.get('text')} {c.get('title', '')}"
+                else:
+                    hidden += f" {c.get('text')}"
+    for p in snapshot["players"]:
+        found += " ".join(f" {i.get('name')} {i.get('description')}" for i in p.get("inventory") or [])
+    for n in snapshot.get("present_npcs") or []:
+        found += f" {n['name']} {n.get('role', '')}"
+    for clause in combat_intent.affirmed_clauses(text):
+        m = _SHOWS.search(clause) if _ME.search(clause) else None
+        if m and _stems(m["what"]) & _stems(hidden) and not _stems(m["what"]) & _stems(found):
+            return m["what"]
+    return ""
+
+
 def read(text: str, snapshot: dict[str, Any], *, moving: bool = False) -> Attempt | None:
     """La tentative contenue dans la phrase, ou None : le MJ juge alors s'il faut un jet."""
     if not text or "?" in text and not _ME.search(text):
