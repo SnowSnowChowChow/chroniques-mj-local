@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from .database import Database, new_id
+from .voice_bank import voice_bank
 
 
 PLAYER_TEMPLATES: list[dict[str, Any]] = [
@@ -373,9 +374,9 @@ def seed_default_fantasy_campaign(db: Database, force: bool = False, heroes: boo
             "time_of_day": "Crépuscule",
             "weather": "Pluie fine et brume cendreuse",
             "narrator_voice": {
-                "speaker": "Ryan",
+                "speaker": voice_bank.narrator_voice() or "Ryan",
                 "style": "Voix grave, cinématique et posée de conteur de dark fantasy, diction claire en français.",
-                "fx": "narrator",
+                "fx": "titan" if voice_bank.narrator_voice() else "narrator",
             },
         }
     )

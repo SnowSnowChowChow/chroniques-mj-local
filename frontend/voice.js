@@ -11,8 +11,37 @@ window.ChroniquesVoice = (() => {
     return float32;
   }
 
+  // Échos très courts du titan : une seule chaîne par contexte, pour qu'ils se prolongent d'un paquet à l'autre.
+  const titans = new WeakMap();
+  function titanInput(ctx) {
+    let input = titans.get(ctx);
+    if (input) return input;
+    input = ctx.createGain();
+    const out = ctx.createBiquadFilter();
+    out.type = "lowshelf";
+    out.frequency.value = 130;
+    out.gain.value = 2.5;
+    out.connect(ctx.destination);
+    for (const [seconds, level] of [[0, 0.8], [0.0073, 0.28], [0.0119, 0.196]]) {
+      const delay = ctx.createDelay(0.05);
+      delay.delayTime.value = seconds;
+      const gain = ctx.createGain();
+      gain.gain.value = level;
+      input.connect(delay);
+      delay.connect(gain);
+      gain.connect(out);
+    }
+    titans.set(ctx, input);
+    return input;
+  }
+
   function connectFxChain(ctx, src, fx) {
     const key = fx || "none";
+    if (key === "titan") {
+      src.playbackRate.value = 0.92;
+      src.connect(titanInput(ctx));
+      return 0.92;
+    }
     if (key === "narrator") {
       const eq = ctx.createBiquadFilter();
       eq.type = "lowshelf";

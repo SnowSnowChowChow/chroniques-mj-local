@@ -330,6 +330,9 @@ FRENCH_VOICE_PRESETS: list[dict[str, Any]] = [
 # Catalogue complet des 200 voix françaises naturelles (18 historiques + 182 archétypes physiques & accents)
 ALL_VOICE_PRESETS: list[dict[str, Any]] = build_full_200_voice_catalog(FRENCH_VOICE_PRESETS)
 
+# Voix choisie pour le narrateur. Présente dans la banque, elle passe avant celle du scénario.
+NARRATOR_VOICE = "narrateur_titan"
+
 # Correspondance automatique des anciens IDs CustomVoice (Ryan, Uncle_Fu, etc.) vers la Banque FR
 LEGACY_SPEAKER_MAP: dict[str, str] = {
     "Ryan": "narrateur_cinema",
@@ -578,6 +581,10 @@ class VoiceBankManager:
 
     def has_ready_bank(self) -> bool:
         return any(e.get("locked") for e in self._entries.values())
+
+    def narrator_voice(self) -> str:
+        """La voix du narrateur choisie pour la table, ou vide si elle n'est pas installée."""
+        return NARRATOR_VOICE if self._entries.get(NARRATOR_VOICE, {}).get("locked") else ""
 
     def list_catalog(self) -> list[dict[str, Any]]:
         """Retourne les 200+ voix du catalogue complet (verrouillées ou non)."""
