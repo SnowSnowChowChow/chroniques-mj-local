@@ -27,7 +27,7 @@ from .llama_service import llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
 from . import (attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, manner, npc_dialogue, off_game, party,
-               recall, rooms, social_memory, spellcraft, srd, topics, tv, witness)
+               props, recall, rooms, social_memory, spellcraft, srd, topics, tv, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
 from .world_engine import WorldEngine, _to_int
@@ -789,7 +789,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                       f"[PNJ:{c['name']}|émotion]. Montre son arrivée, puis fais-le parler." for c in called or [])
             + (f"\n🧭 {who['name']} est ICI MÊME : montre où il se tient, le groupe ne va nulle part." if (
                 who := party.sought(snapshot, player_text)) and who["location_id"] == loc.get("id") else "")
-            + rooms.prompt(snapshot, entered) + party.scene_state(snapshot) + attempts.scene(snapshot) + witness.prompt(self.db, snapshot, player_text)
+            + rooms.prompt(snapshot, entered) + party.scene_state(snapshot) + props.prompt(snapshot) + attempts.scene(snapshot) + witness.prompt(self.db, snapshot, player_text)
             + self.engine.director.lead(camp["id"], player_text) + attempts.FREEDOM
             + "".join(f"\nÀ TERRE : {p['name']} est inconscient, VIVANT, et peut être soigné ou se relever."
                       for p in snapshot["players"] if int(p["hp"]) <= 0)
@@ -1044,6 +1044,7 @@ MÉCANIQUE : {facts_block}"""
         omitted_gesture = opened = False
         gate = control.Gate(facts or [], witness.Ears(self.db, snapshot, heard))
         gate.private = rooms.inside(snapshot["campaign"]) and not any(f.startswith("🚪") for f in facts or [])
+        ledger = props.Ledger(snapshot, facts or [], heard)
         gate.used = bool(interlocutor)  # Une parole directe est relue ailleurs, d'un seul bloc.
         held_intro = ""
         watch = blows.Watch(facts or [], [p["name"] for p in snapshot["players"]],
@@ -1378,7 +1379,9 @@ MÉCANIQUE : {facts_block}"""
                     return
             if gate.repeats(txt):
                 return
-            why = gate.fault(txt, "" if use_narrator else declared_speaker["speaker_id"])
+            if not (txt := ledger.fix(txt, "" if use_narrator else declared_speaker["speaker_id"])):
+                return
+            why = gate.fault(txt, "" if use_narrator else declared_speaker["speaker_id"]) or (use_narrator and ledger.fault(txt)) or ""
             if why:
                 gate.refuse(txt, why)
                 return
@@ -1387,6 +1390,7 @@ MÉCANIQUE : {facts_block}"""
                 return
 
             if use_narrator:
+                ledger.hear(txt)
                 await _activate_voice("narrator", "narrator", "Maître du Jeu", "grave et immersif")
             else:
                 await _activate_voice(
@@ -2985,6 +2989,10 @@ MÉCANIQUE : {facts_block}"""
             )
             end_facts.extend(soc_facts)
 
+        if player and not quotes:
+            end_facts.extend(props.record(
+                self.engine, campaign_id, scene_before, player_text, saved_messages, facts, actor=actual_pid,
+                paid=bool(looting or shared) or any(_to_int(u.get("gold_delta")) for u in state_patch.get("player_updates") or [] if isinstance(u, dict))))
         rooms.tidy(self.engine, campaign_id)
         stag_facts, _ = ([], []) if quotes else self.engine.director.finalize_turn(
             campaign_id,

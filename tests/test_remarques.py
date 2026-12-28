@@ -47,7 +47,8 @@ class Bargain(Room):
 
     def test_what_counts_as_bargaining(self) -> None:
         for said in ("Dix écus par personne ce n'est pas assez. Nous voulons cinquante par personne.", "Exiger l'avance en or",
-                     "Et si je vous propose un deal à 20 pièces d'or par personne ?", "C'est trop cher, baissez votre prix."):
+                     "Et si je vous propose un deal à 20 pièces d'or par personne ?", "C'est trop cher, baissez votre prix.",
+                     "Gaspar, donne-nous une avance de dix pièces."):
             self.assertTrue(attempts.haggles(said), said)
         for said in ("Je veux une chambre pour la nuit.", "Combien de pièces d'or proposez-vous ?", "On avance vers la porte.",
                      "Je demande où est le port.", "J'accepte les dix pièces."):

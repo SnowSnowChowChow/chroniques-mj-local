@@ -18,6 +18,9 @@
   chacun retrouve sa place ; sortir met aussi fin à la bagarre si la fuite réussit. Les indices du lieu d'origine restent accessibles.
 - **Façons de parler** (`backend/manner.py`) : phrases simples pour tous, et une manière propre à chaque métier. « Parle : … » dans `personality` la remplace.
 - **Indices** : un indice gardé par un jet n'est plus donné au MJ avant la réussite. Une fouille réussie montre ce que le scénario a prévu dans la pièce, pas une invention.
+- **Argent, portes et objets** (`backend/props.py`) : chaque phrase est relue avant la voix. Une somme fausse est corrigée, des pièces remises dans le récit changent vraiment de bourse,
+  une porte fermée ne claque pas deux fois, et personne ne prend sans jet ce qu'un héros porte. Ce qui est trouvé entre dans l'inventaire. Les verbes et objets reconnus sont une liste.
+- **Mort précoce** : tuer l'adversaire final avant d'avoir ouvert le dénouement ne termine plus la partie.
 - **Résumé** : il reçoit les bourses et les prix réels, et ne note un accord que si un héros l'a donné.
 - **Bouton Remarque** : présent d'office à chaque partie, même après un redémarrage. On peut l'enlever.
 

@@ -89,7 +89,7 @@ _EACH = re.compile(r"\b(?:par\s+(?:personne|t[êe]te|h[ée]ros)|chacun)", re.I)
 _TOO_LITTLE = re.compile(r"\b(?:pas|gu[èe]re)\s+(?:assez|suffisant|beaucoup)|\btrop\s+(?:peu|cher|ch[èe]re|maigre)|\binsuffisant", re.I)
 _MONEY = re.compile(r"\b(?:prix|pay\w*|paie\w*|pi[èe]ces?|or|[ée]cus?|r[ée]compense|offre|somme|argent|salaire|cher)\b", re.I)
 _DEMAND = re.compile(r"\b(?:ve(?:ux|ut)|voulons|voudr\w*|exig\w*|r[ée]clam\w*|demand\w*|propos\w*|pr[ée]f[èe]r\w*|faut|faudr\w*|n[ée]goci\w*|marchand(?:e|er|ons)\b|"
-                     r"deal|obten\w*|fai(?:s|tes)-(?:nous|moi)|baiss\w*|augment\w*|doubl\w*)\b", re.I)
+                     r"deal|(?:donn|vers|avanc|pay|accord)\w*-(?:nous|moi)|obten\w*|fai(?:s|tes)-(?:nous|moi)|baiss\w*|augment\w*|doubl\w*)\b", re.I)
 _ADVANCE = re.compile(r"\b(?:une?\s+|l['’]\s*|d['’]\s*|notre\s+)avance\b(?!\s+sur\s+(?:eux|lui))|\bacompte\b", re.I)
 _BETTER = re.compile(r"\b(?:acompte|rabais|r[ée]duction|ristourne|moins\s+cher|un\s+(?:bon\s+|meilleur\s+)?prix|davantage|(?:double|moiti[ée])\b|"
                      r"plus\s+(?:d['’](?:or|argent)|de\s+pi[èe]ces|cher)|(?:meilleure?|plus\s+grosse?)\s+(?:r[ée]compense|paie|offre|part))|"
@@ -388,6 +388,11 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
             meta = copy.deepcopy(camp["director_meta"])
             meta["rooms"][camp["current_location_id"]]["found"] = True
             db.update_campaign(campaign_id, {"director_meta": meta})
+            from . import props
+            if item := props.found(thing):  # L'objet est vraiment à lui : personne ne le reprend d'un mot.
+                bag = [*(db.get_player(hero["id"]).get("inventory") or []), {"id": new_id("item"), "name": item, "kind": "misc", "quantity": 1}]
+                db.update_player(hero["id"], {"inventory": bag})
+                facts.append(f"🎒 {name} trouve et garde : {item}.")
         elif won:
             order = ("Il a bien cherché : donne un détail vrai et utile de ce lieu, ou dis franchement qu'il n'y a rien de plus. "
                      "N'invente ni passage, ni trésor, ni papier, ni preuve contre quelqu'un.")
