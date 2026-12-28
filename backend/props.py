@@ -156,7 +156,7 @@ _KEEP = 8
 
 
 def _noun(name: str) -> str:
-    """« Sangle de cuir » : sangle. Le mot qui permet de reconnaître l'objet dans une phrase."""
+    """« Lettre déchirée » : lettre. Le mot qui permet de reconnaître l'objet dans une phrase."""
     return next((w.casefold().rstrip("sx") for w in re.findall(r"[^\W\d_]{3,}", name)), "")
 
 
