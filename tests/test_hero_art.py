@@ -46,6 +46,9 @@ class FakePainter:
         self.log.append("paint")
         return painting()
 
+    def describe(self, ask: str) -> str:
+        return ""
+
     def close(self) -> None:
         self.ready = False
         self.log.append("close")
@@ -59,6 +62,8 @@ class HeroArtTests(unittest.IsolatedAsyncioTestCase):
         self.loaded = False
         for p in (patch.object(tv, "MEDIA_DIR", Path(self.dir.name)),
                   patch.object(tts_service, "make_room", lambda _until: None),
+                  patch.object(tts_service, "warmup", self._voice),
+                  patch.object(hero_art, "KEEP_OPEN_S", 0.05),
                   patch.object(llama_service, "active_backend", lambda: "llama_cpp"),
                   patch.object(llama_service, "is_loaded", lambda: self.loaded),
                   patch.object(llama_service, "stop", self._stop),
@@ -69,6 +74,10 @@ class HeroArtTests(unittest.IsolatedAsyncioTestCase):
     async def _stop(self) -> None:
         self.loaded = False
         self.studio.painter.log.append("mj parti")
+
+    async def _voice(self) -> dict:
+        self.studio.painter.log.append("voix")
+        return {}
 
     async def _load(self) -> bool:
         await self.studio.before_llm()
@@ -120,7 +129,13 @@ class HeroArtTests(unittest.IsolatedAsyncioTestCase):
         self.loaded = True
         s.request("c1", self.heroes[0])
         await s.task
-        self.assertEqual(s.painter.log, ["mj parti", "open", "paint", "close", "mj chargé"])
+        self.heroes.append(hero("pj_2"))
+        s.request("c1", self.heroes[1])  # le deuxième joueur valide : le peintre est resté là
+        await s.task
+        self.assertEqual(s.painter.log, ["mj parti", "open", "paint", "open", "paint"])
+        await asyncio.sleep(0.3)
+        self.assertEqual(s.painter.log[5:], ["close", "mj chargé", "voix"])
+        self.assertFalse(s.progress()["active"])
         s = self.make()
         s.started = lambda _c: True
         late = hero("pj_9")
@@ -130,6 +145,22 @@ class HeroArtTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s.paint_now("c1"), 1)
         await s.task
         self.assertTrue(hero_art.painted(late) and self.loaded)
+
+    async def test_the_painter_settles_in_while_the_sheet_is_filled(self) -> None:
+        s = self.make()
+        self.loaded = True
+        s.prepare("c1")
+        await s.task
+        self.assertFalse(s.progress()["active"])
+        self.assertEqual(s.painter.log, ["mj parti", "open"])
+        s.request("c1", self.heroes[0])
+        s.begin("c1")
+        await s.opening
+        self.assertEqual(s.painter.log[2:], ["open", "paint", "close", "mj chargé", "voix"])
+        s = self.make()
+        s.started = lambda _c: True
+        s.prepare("c1")
+        self.assertIsNone(s.task)
 
     async def test_ready_heroes_keep_their_portrait_even_renamed(self) -> None:
         s = self.make()
@@ -148,6 +179,34 @@ class HeroArtTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("woman", hero_art.order(hero())["prompt"])
         self.assertIn("half-elf", hero_art.order(hero(race="Demi-Elfe"))["prompt"])
         self.assertIn("science-fiction", hero_art.order(hero(), "Cyberpunk")["prompt"])
+
+    def test_every_detail_reaches_the_painter(self) -> None:
+        who = hero(race="Tieffelin", archetype="Barbare", look="peau violette, robe de bal verte et un violon; perroquet, ultra sexy",
+                   inventory=[{"name": "Hache", "kind": "weapon", "equipped": True}])
+        lines = hero_art.details(who)
+        self.assertEqual(lines, ["peau violette", "robe de bal verte", "un violon", "parrot", "ultra sexy"])
+        told = hero_art.read_details("1. purple skin\n2. green ball gown\n3. holding a violin\n5. very sexy", lines)
+        self.assertEqual(told, ["purple skin", "green ball gown", "holding a violin", "parrot"])
+        item = hero_art.order(who, "", told)
+        self.assertIn("purple skin, green ball gown, holding a violin", item["prompt"])
+        for gone in ("red skin", "barbarian", "axe", "sexy"):
+            self.assertNotIn(gone, item["prompt"])
+        self.assertEqual(item["key"], "blue")  # ni vert ni magenta : ils partiraient avec le fond
+        self.assertIn("curved ram-like horns", hero_art.order(who, "", ["missing a horn"])["prompt"])
+
+    def test_a_species_keeps_its_skin_when_described(self) -> None:
+        orc = hero(race="Orc", archetype="Rôdeur", gender="femme", look="barbe grise")
+        self.assertIn("inhuman grey-green skin", hero_art.order(orc, "", ["grey beard"])["prompt"])
+        self.assertIn("inhuman blue skin", hero_art.order(orc, "", ["blue skin"])["prompt"])
+        self.assertNotIn("inhuman", hero_art.order(hero(race="Humain"), "", ["grey beard"])["prompt"])
+        self.assertNotIn("bare-chested", hero_art.read_details("1. always bare-chested", ["toujours torse nu"], True)[0])
+        self.assertEqual(["bare-chested"], hero_art.read_details("1. bare-chested", ["torse nu"]))
+
+    def test_the_blue_background_goes_away(self) -> None:
+        picture = Image.new("RGB", (896, 1152), (20, 40, 250))
+        ImageDraw.Draw(picture).rectangle((250, 150, 650, 1152), fill=(150, 60, 150))
+        cut = hero_art.build_images.cut_out(picture, "blue")
+        self.assertEqual((cut.getpixel((450, 600))[3], cut.getpixel((100, 600))[3]), (255, 0))
 
     def test_recognisable_failures_are_refused(self) -> None:
         def picture(*shapes) -> Image.Image:

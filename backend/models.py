@@ -25,7 +25,7 @@ class CreatePlayerRequest(BaseModel):
     template_id: str | None = None
     weapon_name: str = Field(default="", max_length=40)
     weapon_stat: Literal["FOR", "DEX", "INT"] = "FOR"
-    look: str = Field(default="", max_length=200)
+    look: str = Field(default="", max_length=500)
     gender: Gender = ""
     class_id: str = ""
     species_id: str = ""
@@ -48,7 +48,7 @@ class SheetRequest(BaseModel):
     race: str | None = Field(default=None, min_length=1, max_length=60)
     backstory: str | None = Field(default=None, max_length=2000)
     avatar_color: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
-    look: str | None = Field(default=None, max_length=200)
+    look: str | None = Field(default=None, max_length=500)
     gender: Gender | None = None
 
 

@@ -98,6 +98,7 @@ window.Heroes = (() => {
     hide("playerJoinModal");
     show("heroModal");
     render();
+    post("/players/prepare").catch(() => {}); // le peintre s'installe pendant que la fiche se remplit
   }
 
   // Tout ce que le joueur ne touche pas garde la valeur conseillée pour sa classe.
@@ -149,12 +150,13 @@ window.Heroes = (() => {
     return `
       <p class="hero-sum">${species().icon} ${app.esc(species().name)} · ${c.icon} ${app.esc(c.name)}</p>
       <label>Son nom<input type="text" data-text="name" maxlength="60" autocomplete="off" value="${app.esc(draft.name)}" placeholder="Ex : Goubix" /></label>
+      <label>À quoi il ressemble (facultatif)<textarea data-text="look" rows="3" maxlength="500" placeholder="Ex : petit et maigre, cheveux roux en bataille, cicatrice sur la joue, long manteau rouge, un corbeau sur l'épaule, sourire moqueur">${app.esc(draft.look)}</textarea>
+        <small class="muted">Son portrait est peint d'après ces mots. Séparez les détails par des virgules : corps, visage, tenue, objet en main, humeur.</small></label>
       ${c.kits.length > 1 ? `<div><div class="section-mini-title">Son équipement</div><div class="preset-chips">${c.kits
         .map((k) => `<button type="button" class="chip ${k.id === draft.kit ? "active" : ""}" data-kit="${k.id}" aria-pressed="${k.id === draft.kit}">${app.esc(k.name)}</button>`).join("")}</div></div>` : ""}
       <div class="muted">🎒 ${kit().items.map(app.esc).join(", ")}</div>
       ${c.powers.length || magic ? `<div><div class="section-mini-title">Ce qu'il sait faire</div><ul class="hero-powers">
         ${told(c.powers, c.powers.map((p) => p.id))}${told(c.small, draft.cantrips)}${told(c.spells, draft.spells)}</ul></div>` : ""}
-      <label>À quoi il ressemble (facultatif)<input type="text" data-text="look" maxlength="200" autocomplete="off" value="${app.esc(draft.look)}" placeholder="Ex : petit, cicatrice, manteau rouge" /></label>
       <div class="preset-chips">${[["homme", "Homme"], ["femme", "Femme"], ["", "Sans préciser"]]
         .map(([v, t]) => `<button type="button" class="chip ${draft.gender === v ? "active" : ""}" data-gender="${v}" aria-pressed="${draft.gender === v}">${t}</button>`).join("")}</div>
       <details ${draft.open ? "open" : ""} id="heroMore"><summary>Régler les détails (déjà remplis pour vous)</summary>

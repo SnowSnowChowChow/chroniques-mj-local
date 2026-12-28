@@ -8,6 +8,14 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 28 décembre 2026 (nuit) — Portraits d'après la description du joueur
+
+- **Détail par détail** (`backend/hero_art.py`) : la description de l'onglet de création (500 caractères) est coupée aux virgules, traduite ligne par ligne par le petit modèle de texte du
+  peintre, puis remplace les traits, la tenue et l'arme habituels de l'espèce et de la classe. La couleur de peau est répétée, sinon un orc décrit devient humain.
+- **Attente** : ouvrir la création prépare le peintre. Il reste prêt 150 s entre deux héros, puis le MJ et la voix reviennent. Environ 20 s par héros (partie du 28 : 22, 19 et 20 s).
+- **Limites** : ni nudité ni détail sexuel. Une corne ou une oreille manquante est souvent ignorée.
+- **Tests** : ajouter `MJ_UNDERSTAND=0`, `MJ_CAST=0` et `CHRONIQUES_PAINT=0` à `MJ_LLM_BACKEND=off`, sinon 12 tests échouent à tort. `test_api`, `test_story_director` et `test_world_engine` se lancent directement, pas avec `unittest`.
+
 ### 28 décembre 2026 (soir) — Qwen 4 et rien d'autre
 
 - **Un seul MJ** : le remplacement silencieux par `qwen3.5:9b` (Ollama) est supprimé, comme le choix du moteur dans les réglages. Seuls les fichiers Qwen 4 de `data/models` sont proposés.

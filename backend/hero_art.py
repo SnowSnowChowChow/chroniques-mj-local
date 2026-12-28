@@ -28,7 +28,7 @@ import numpy as np
 from PIL import Image
 
 from . import build_images, tv
-from .config import DB_PATH
+from .config import DB_PATH, settings
 from .database import Database
 from .default_campaign import PLAYER_TEMPLATES
 
@@ -96,10 +96,43 @@ _WOMAN = (r"femme|fille|elle|guerriere|voleuse|magicienne|sorciere|pretresse|dru
           r"paladine|humaine|naine|halfeline|tieffeline|gobeline|drakeide femme|ancienne|nee|soeur|heritiere|aventuriere|guerisseuse|erudite|eclaireuse")
 _MAN = r"homme|garcon|il|guerrier|voleur|magicien|sorcier|pretre|rodeur|chasseur|humain|nain|ancien|frere|heritier|aventurier|guerisseur|erudit|eclaireur"
 
-START_S, EACH_S, WAKE_S = 15.0, 18.0, 12.0  # premières estimations, remplacées par les durées mesurées
+# Le joueur écrit en français, avec ses mots et ses fautes. Le modèle de texte du peintre traduit détail par détail :
+# en lui demandant une fiche entière, il oublie et invente.
+BRIEF = """You translate the French notes a player wrote about a fantasy hero into English, for a portrait painter.
+Translate each numbered line literally and completely, with its exact colours. Correct typos. Add nothing. Write English only. A mood or character trait becomes a facial expression.
+
+Hero: orc man warrior
+1. gros nez casé
+2. tusks en or
+3. un oeil crevé caché sous un bandeau
+4. habillé d'un kilt a carreaux bleu
+5. rusé
+Answer:
+1. big broken nose
+2. golden tusks
+3. one blind eye hidden under an eye patch
+4. dressed in a blue checkered kilt
+5. cunning expression
+
+Hero: {who}
+{lines}
+Answer:
+"""
+# Mots que le modèle traduit mal : donnés d'avance en anglais.
+_TRICKY = tuple((re.compile(rf"\b(?:{fr})\b", re.I), en) for fr, en in (
+    (r"d[ée]fenses?", "tusk"), (r"tresses?|nattes?", "braids"), (r"chignon", "hair bun"), (r"perroquet", "parrot"), (r"balafres?", "scar")))
+_UNFIT = re.compile(r"\b(?:nude|naked|topless|sexy|sexual\w*|seducti\w*|sensual\w*|lingerie|bikini|underwear|breasts?|cleavage|busty|child|kid|baby face)\b", re.I)
+_DRESSED = re.compile(r"\b(?:dress(?:ed)?|gown|robes?|coat|shirt|armou?r|jacket|apron|tunic|(?:chain)?mail|kilt|suit|uniform|doublet|vest|"
+                      r"clothe[sd]|clothing|outfit|costume|furs|rags|toga|kimono|overalls|sweater)\b", re.I)
+_HELD = re.compile(r"\b(?:holding|holds|carrying|wielding|in (?:his |her |the |its )?(?:hands?|arms)|swords?|axes?|hammer|mace|dagger|knife|bow|crossbow|"
+                   r"spear|staff|wand|shield|violin|lute|guitar|flute|harp|drum|book|ladle|sabre|saber|rapier|scythe|whip|pistol|torch|lantern)\b", re.I)
+_BARE = re.compile(r"\b(?:bare[- ]?(?:chest|breast|torso)(?:ed)?|(?:chest|torso) (?:bare|exposed|uncovered)|shirtless|without (?:a )?(?:shirt|top))\b", re.I)
+_LOST = re.compile(r"\b(?:missing|lost|without|no|broken|cut|torn)\b", re.I)
+
+START_S, EACH_S, WAKE_S = 15.0, 20.0, 12.0  # premières estimations, remplacées par les durées mesurées
 IMAGE_LIMIT_S = 90
 MAX_WAIT_S = 240  # au-delà, la partie passe avant les portraits
-KEEP_OPEN_S = 45  # le peintre reste prêt un moment : un autre joueur finit souvent sa fiche juste après
+KEEP_OPEN_S = 150  # le peintre reste prêt un moment : un autre joueur finit souvent sa fiche juste après
 KINDS = {"silhouettes": "webp", "portraits": "jpg", "jetons": "webp"}
 
 
@@ -134,32 +167,87 @@ def _gender(player: dict[str, Any]) -> str:
     return ""
 
 
-def order(player: dict[str, Any], genre: str = "") -> dict[str, Any]:
-    """Commande passée au peintre, à partir de ce que le joueur a écrit sur sa fiche."""
+def details(player: dict[str, Any]) -> list[str]:
+    """« Petit, cicatrice et cape rouge » → les détails un par un."""
+    look = _clean(player.get("look"), 500)
+    for words, english in _TRICKY:
+        look = words.sub(english, look)
+    return [part.strip(" -*") for part in re.split(r"[,;.!]+| et (?=(?:un|une|des|les|la|le)\b)", look) if part.strip(" -*")][:20]
+
+
+def brief(player: dict[str, Any], lines: list[str]) -> str:
+    who = " ".join(filter(None, (_species(player.get("race", ""))[0] or _clean(player.get("race"), 40), _gender(player),
+                                 _clean(player.get("archetype"), 40))))
+    return BRIEF.format(who=who, lines="\n".join(f"{n}. {line}" for n, line in enumerate(lines, 1)))
+
+
+def read_details(text: str, lines: list[str], woman: bool = False) -> list[str]:
+    """Un détail anglais par détail français. Une ligne oubliée est traduite mot à mot, une ligne déplacée est retirée."""
+    told = dict(re.findall(r"(?m)^\s*(\d+)[.)] *(.+?)\s*$", str(text or "")))
+    out = []
+    for n, line in enumerate(lines, 1):
+        said = _clean(re.sub(r"[^\x20-\x7e]+", " ", told.get(str(n), "")), 160).strip(" .") or _english(line)
+        said = re.sub(r"\b(?:(?:little|small|young) )?girl\b", "young adult woman", re.sub(r"\b(?:(?:little|small|young) )?boy\b", "young adult man", said))
+        if woman:
+            said = _BARE.sub("bare arms and midriff, chest wrapped in cloth bands", said)
+        if not _UNFIT.search(said):
+            out.append(said)
+    return out
+
+
+def _body(described: str, told: list[str]) -> str:
+    """L'allure de l'espèce, sans les traits que le joueur a décrits lui-même : une peau violette remplace la peau rouge."""
+    head, _, rest = described.partition(" with ")
+    own = " ".join(part for part in told if not _LOST.search(part)).lower()
+    kept = [part for part in re.split(r", | and ", rest) if part
+            and not any(word in part and word in own for word in ("skin", "eyes", "hair", "horn", "ears", "nose", "tusk", "face"))]
+    kept = [part for part in told if re.search(r"\bskin\b", part)][:1] + kept  # dite deux fois, la couleur de peau est respectée
+    return f"{head} with {', '.join(kept)}" if kept else head
+
+
+def background(told: str, name: str) -> str:
+    """Couleur du fond à retirer : jamais une couleur que porte le héros, sinon elle partirait avec."""
+    if not (name in ("gobelin", "orc", "drakeide") or re.search(r"green|emerald|olive|teal|turquoise|moss|lea(?:f|ves)", told, re.I)):
+        return "green"
+    if not re.search(r"pink|purple|violet|magenta|fuchsia|lilac|lavender|mauve", told, re.I):
+        return "magenta"
+    return "green" if re.search(r"blue|azure|turquoise|teal", told, re.I) else "blue"
+
+
+def order(player: dict[str, Any], genre: str = "", told: list[str] | None = None) -> dict[str, Any]:
+    """Commande passée au peintre. Ce que le joueur a écrit remplace les traits, la tenue et l'arme habituels."""
     future = bool(re.search(rf"\b(?:{tv._FUTURE})", tv.plain(genre)))
+    if told is None:
+        told = read_details("", details(player), _gender(player) == "woman")
     name, body = _species(player.get("race", ""))
     race, job = _clean(player.get("race"), 40), _clean(player.get("archetype"), 40)
     flat = tv.plain(job)
-    dress = next((d for words, d in CLASSES if re.search(rf"\b(?:{words})\b", flat)), "")
-    if future or not dress:
-        dress = f"an adventurer whose trade is « {job or 'aventurier'} », dressed accordingly"
+    outfit = next((d for words, d in CLASSES if re.search(rf"\b(?:{words})\b", flat)), "")
+    if future or not outfit:
+        outfit = f"an adventurer whose trade is « {job or 'aventurier'} », dressed accordingly"
     bag = player.get("inventory") or []
     held = next((tv.plain(i.get("name", "")) for i in bag if i.get("kind") == "weapon" and i.get("equipped")), "")
     weapon = next((w for words, w in WEAPONS if re.search(rf"\b(?:{words})\b", held)), "")
     armor = next((_clean(i.get("name"), 40) for i in bag if i.get("kind") == "armor"), "")
-    look, past = _english(_clean(player.get("look"), 200)), _clean(player.get("backstory"), 240)
-    parts = [f"One single adult {_gender(player)} hero, {body or f'of the species « {race} »'}, {dress}."]
+    look, past = ", ".join(told), _clean(player.get("backstory"), 240)
+    kin = re.split(r" with |, ", body)[0].split()[-1] + " " if name not in ("", "humain") else ""
+    parts = [f"One single adult {_gender(player)} {kin}hero, {_body(body, told) or f'of the species « {race} »'}."]
     if look:
-        parts.append(f"Most important, exact appearance: {look}.")
-    if armor:
-        parts.append(f"Wearing: {armor}.")
-    if weapon:
+        skin = re.search(r"[\w-]+(?: \w+)? skin", body)  # répétée avec le reste, sinon un orc décrit sans sa peau devient humain
+        if skin and not re.search(r"\b(?:scales?|fur)\b", look, re.I):
+            own = next((part for part in told if re.search(r"\bskin\b", part, re.I)), skin[0].removeprefix("with "))
+            look = f"inhuman {own} covering the whole face, neck and hands, {look}"
+        parts.append(f"Most important, exact appearance, every detail clearly visible: {look}.")
+    dressed = _DRESSED.search(look)
+    if not dressed:
+        parts.append(f"Dressed as {outfit}" + (f", with {armor}." if armor else "."))
+    if weapon and not _HELD.search(look):
         parts.append(f"Holding {weapon} low in front of the body, below the shoulders.")
-    if past:
+    if past and not look:
         parts.append(f"Background in French, only for mood and attitude: {past}.")
     parts.append("Fully clothed with the chest covered, head and face fully visible.")
-    greens = name in ("gobelin", "orc", "drakeide") or re.search(r"\b(?:vert\w*|emeraude|druid\w*|rodeu\w*)\b", tv.plain(f"{job} {look} {player.get('look', '')} {race}"))
-    key = "magenta" if greens else "green"
+    green_job = not dressed and re.search(r"\b(?:druid\w*|rodeu\w*)\b", flat)
+    key = background(f"{'green ' if green_job else ''}{look}", name)
     style = STYLE.format(world="Dark science-fiction" if future else "Dark fantasy", key=key)
     return {"prompt": " ".join(parts).replace("  ", " ") + " " + style, "key": key}
 
@@ -246,6 +334,18 @@ def finish(picture: Image.Image, key: str, stem: str) -> None:
     build_images.face_token(dest["portraits"], find_face(figure), dest["jetons"])
 
 
+def commission(painter: Any, player: dict[str, Any], genre: str = "") -> dict[str, Any]:
+    """Lit la description du joueur, puis rédige la commande. Sans lecture possible, les mots courants sont traduits un à un."""
+    lines = details(player)
+    said = ""
+    if lines:
+        try:
+            said = painter.describe(brief(player, lines))
+        except (OSError, RuntimeError, ValueError) as exc:
+            logger.warning("Description de %s non lue : %s", player.get("name", ""), exc)
+    return order(player, genre, read_details(said, lines, _gender(player) == "woman"))
+
+
 def paint_hero(painter: Any, item: dict[str, Any], seed: int, stem: str) -> None:
     """Une peinture ratée est refaite une fois."""
     for last in (False, True):
@@ -292,6 +392,9 @@ class Painter:
     def paint(self, item: dict[str, Any], seed: int) -> Image.Image:
         return build_images.paint(item["prompt"], seed, build_images.SIZES["silhouettes"], IMAGE_LIMIT_S)
 
+    def describe(self, ask: str) -> str:
+        return build_images.write(ask)
+
     def _close(self) -> None:
         proc, self.proc, was_ready, self.ready = self.proc, None, self.ready, False
         if proc:
@@ -328,7 +431,9 @@ class Studio:
         self.opening: asyncio.Task | None = None
         self.closing: asyncio.Task | None = None
         self.voice_hold: threading.Event | None = None
+        self.owed = False  # le MJ a laissé sa place avant la partie : il revient quand plus personne ne crée de héros
         self.gate = asyncio.Lock()
+        self.leaving = asyncio.Lock()
         self.players: Callable[[str], list[dict[str, Any]]] = lambda _cid: []
         self.genre: Callable[[str], str] = lambda _cid: ""
         self.current: Callable[[], str] = lambda: ""
@@ -351,14 +456,26 @@ class Studio:
                 return
             from .llama_service import llama_service
 
-            if llama_service.active_backend() == "llama_cpp" and llama_service.is_loaded():
+            if llama_service.active_backend() == "llama_cpp" and (llama_service.is_loaded() or llama_service.is_loading()):
                 if self.started(campaign_id):
                     return  # partie en cours : peint au prochain lancement, ou quand le MJ le demande
+                self.owed = True
                 self._launch(campaign_id, [player], swap=True)
             else:
                 self._launch(campaign_id, [player])
         except Exception:
             logger.exception("Portrait non commandé")
+
+    def prepare(self, campaign_id: str) -> None:
+        """Un joueur ouvre la création de héros : le peintre s'installe pendant qu'il remplit sa fiche."""
+        from .llama_service import llama_service
+
+        if (not self.available() or llama_service.active_backend() != "llama_cpp" or self.started(campaign_id)
+                or self.painter.ready or (self.task and not self.task.done())):
+            return
+        swap = llama_service.is_loaded() or llama_service.is_loading()
+        self.owed = self.owed or swap
+        self._launch(campaign_id, [], swap=swap)
 
     def paint_now(self, campaign_id: str) -> int:
         """Demande du MJ en cours de partie : le MJ IA est mis de côté, puis rechargé."""
@@ -379,7 +496,7 @@ class Studio:
                 if not self.started(campaign_id):
                     self.paint_now(campaign_id)
             else:
-                await llama_service.ensure_running()
+                await self._reload()
 
         if self.enabled and llama_service.active_backend() == "llama_cpp":
             self.opening = asyncio.get_running_loop().create_task(go())
@@ -409,6 +526,7 @@ class Studio:
     async def _run(self, swap: bool) -> None:
         from .llama_service import llama_service
 
+        stay = not swap or self.owed  # avant la partie, le peintre attend les héros suivants au lieu de rappeler le MJ
         try:
             if swap:
                 for _ in range(120):  # laisse finir la phrase en cours
@@ -419,6 +537,12 @@ class Studio:
                 await llama_service.stop()
             if self.closing:
                 self.closing.cancel()
+            if not self.steps:  # personne à peindre encore : le peintre s'installe d'avance
+                await self._quiet_voice()
+                try:
+                    await asyncio.to_thread(self.painter.open)
+                except Exception as exc:
+                    logger.warning("Peintre non préparé : %s", exc)
             while step := next((s for s in self.steps if s["state"] == "attente"), None):
                 began = time.time()
                 step.update(state="peinture", began=began)
@@ -426,7 +550,7 @@ class Studio:
                     await self._quiet_voice()
                     cold = not self.painter.ready
                     await asyncio.to_thread(self.painter.open)
-                    item = order(step["player"], step["genre"])
+                    item = await asyncio.to_thread(commission, self.painter, step["player"], step["genre"])
                     seed = zlib.crc32(f"{step['id']}{began}".encode())
                     await asyncio.to_thread(paint_hero, self.painter, item, seed, tv.hero_stem(step["id"]))
                     step["state"] = "pret"
@@ -448,15 +572,27 @@ class Studio:
                     except Exception:
                         logger.exception("Écrans non prévenus")
         finally:
-            if swap:
+            if not stay:
                 await self._release()
             self.busy = False
-            if not swap and not self.stopped:
+            if stay and not self.stopped:
                 self.closing = asyncio.get_running_loop().create_task(self._close_later())
-        if swap and any(s["state"] == "attente" for s in self.steps):  # arrivé pendant le rangement
+        if not stay and any(s["state"] == "attente" for s in self.steps):  # arrivé pendant le rangement
             await self._run(True)
-        elif swap:
-            await llama_service.ensure_running()
+        elif not stay:
+            await self._reload()
+
+    async def _reload(self) -> None:
+        """Rappelle le MJ, puis la voix : dans cet ordre, les deux tiennent sur la carte et la première phrase n'attend pas."""
+        from .llama_service import llama_service
+        from .tts_service import tts_service
+
+        self.owed = False
+        if await llama_service.ensure_running() and settings.get("tts_enabled", True) and settings.get("tts_engine") != "browser":
+            try:
+                await tts_service.warmup()
+            except Exception as exc:
+                logger.warning("Voix non préparée : %s", exc)
 
     async def _quiet_voice(self) -> None:
         """La voix occupe aussi la carte : elle attend que le peintre ait rangé ses affaires."""
@@ -467,17 +603,22 @@ class Studio:
             await asyncio.to_thread(tts_service.make_room, self.voice_hold)
 
     async def _release(self) -> None:
-        try:
-            await asyncio.to_thread(self.painter.close)
-        finally:
-            if self.voice_hold:
-                self.voice_hold.set()
-                self.voice_hold = None
+        async with self.leaving:  # la minuterie et le retour du MJ peuvent ranger au même instant : une seule fois suffit
+            try:
+                if self.painter.ready or self.painter.proc:
+                    await asyncio.to_thread(self.painter.close)
+            finally:
+                if self.voice_hold:
+                    self.voice_hold.set()
+                    self.voice_hold = None
 
     async def _close_later(self) -> None:
         await asyncio.sleep(KEEP_OPEN_S)
         if not self.busy:
             await self._release()
+            if self.owed and not self.stopped:
+                self.steps = []  # retour discret : l'écran de chargement ne s'affiche pas
+                self.opening = asyncio.get_running_loop().create_task(self._reload())
 
     async def before_llm(self) -> None:
         """Appelé avant de charger le MJ : finit les portraits en attente, puis lui laisse toute la carte."""
@@ -511,7 +652,7 @@ class Studio:
 
     async def close(self) -> None:
         self.stopped = True
-        for task in (self.task, self.closing):
+        for task in (self.task, self.closing, self.opening):
             if task and not task.done():
                 task.cancel()
         await self._release()
@@ -583,7 +724,7 @@ def main() -> int:
         for n, (stem, who) in enumerate(todo, 1):
             began = time.time()
             painter.open()
-            item = order(who)
+            item = commission(painter, who)
             paint_hero(painter, item, zlib.crc32(stem.encode()) + (int(began) if args.redo else 0), stem)
             print(f"[{n}/{len(todo)}] {stem} {who.get('name', '')} ({time.time() - began:.0f} s)", flush=True)
     finally:

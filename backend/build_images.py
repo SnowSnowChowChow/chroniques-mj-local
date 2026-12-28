@@ -102,25 +102,42 @@ def _graph(prompt: str, seed: int, size: tuple[int, int]) -> dict[str, Any]:
     }
 
 
-def paint(prompt: str, seed: int, size: tuple[int, int], limit: float = 300) -> Image.Image:
-    job = json.loads(_call("/prompt", {"prompt": _graph(prompt, seed, size)}))["prompt_id"]
+def _result(graph: dict[str, Any], kind: str, limit: float) -> list[Any]:
+    """Confie un travail à ComfyUI et attend ce que rend son nœud « out »."""
+    job = json.loads(_call("/prompt", {"prompt": graph}))["prompt_id"]
     end = time.time() + limit
     while time.time() < end:
         done = json.loads(_call(f"/history/{job}")).get(job)
         if done:
-            shots = done.get("outputs", {}).get("out", {}).get("images")
-            if not shots:
-                raise RuntimeError(f"Image refusée par ComfyUI : {json.dumps(done.get('status'))[:600]}")
-            return Image.open(io.BytesIO(_call("/view?" + urllib.parse.urlencode(shots[0])))).convert("RGB")
+            found = done.get("outputs", {}).get("out", {}).get(kind)
+            if not found:
+                raise RuntimeError(f"Travail refusé par ComfyUI : {json.dumps(done.get('status'))[:600]}")
+            return found
         time.sleep(0.4)
-    raise TimeoutError("Image trop longue à peindre.")
+    raise TimeoutError("ComfyUI met trop longtemps à répondre.")
+
+
+def paint(prompt: str, seed: int, size: tuple[int, int], limit: float = 300) -> Image.Image:
+    shot = _result(_graph(prompt, seed, size), "images", limit)[0]
+    return Image.open(io.BytesIO(_call("/view?" + urllib.parse.urlencode(shot)))).convert("RGB")
+
+
+def write(prompt: str, words: int = 260, limit: float = 60) -> str:
+    """Fait écrire un court texte au modèle qui lit les commandes du peintre (Qwen 3, 4B) : il est déjà chargé pour l'image."""
+    clip = _graph("", 0, (64, 64))["clip"]
+    return str(_result({
+        "clip": clip,
+        "text": {"class_type": "TextGenerateV2", "inputs": {
+            "clip": ["clip", 0], "prompt": prompt, "max_length": words, "sampling_mode": "off", "thinking": False}},
+        "out": {"class_type": "PreviewAny", "inputs": {"source": ["text", 0]}},
+    }, "text", limit)[0])
 
 
 def cut_out(picture: Image.Image, key: str) -> Image.Image:
-    """Retire le fond uni vert ou magenta, avec des bords doux et sans reflet de couleur."""
+    """Retire le fond uni vert, bleu ou magenta, avec des bords doux et sans reflet de couleur."""
     rgb = np.asarray(picture, dtype=np.float32)
     red, green, blue = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-    tint = green - np.maximum(red, blue) if key == "green" else np.minimum(red, blue) - green
+    tint = {"green": green - np.maximum(red, blue), "blue": blue - np.maximum(red, green)}.get(key, np.minimum(red, blue) - green)
     edge = np.zeros(tint.shape, bool)
     edge[:60, :] = edge[:300, :40] = edge[:300, -40:] = True
     back = np.median(rgb[edge], axis=0)
@@ -141,6 +158,9 @@ def cut_out(picture: Image.Image, key: str) -> Image.Image:
     if key == "green":
         limit = np.maximum(clean[..., 0], clean[..., 2])
         clean[..., 1] = np.where(near, np.minimum(clean[..., 1], limit), clean[..., 1])
+    elif key == "blue":
+        limit = np.maximum(clean[..., 0], clean[..., 1])
+        clean[..., 2] = np.where(near, np.minimum(clean[..., 2], limit), clean[..., 2])
     else:
         for channel in (0, 2):
             limit = clean[..., 1] + 18

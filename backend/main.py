@@ -1048,6 +1048,14 @@ async def take_ready_hero(request: Request, campaign_id: str, req: ReadyHeroRequ
     return await _join(request, campaign_id, data)
 
 
+@app.post("/api/campaigns/{campaign_id}/players/prepare")
+async def prepare_portrait(campaign_id: str) -> dict[str, Any]:
+    """Un joueur commence sa fiche : le peintre s'installe pendant ce temps."""
+    _need_campaign(campaign_id)
+    studio.prepare(campaign_id)
+    return {"ok": True}
+
+
 @app.post("/api/campaigns/{campaign_id}/start")
 async def start_story(request: Request, campaign_id: str) -> dict[str, Any]:
     """Tout le monde a son héros : l'histoire peut commencer."""
