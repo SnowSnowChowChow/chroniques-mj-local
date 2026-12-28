@@ -393,7 +393,7 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
                      "N'invente ni passage, ni trésor, ni papier, ni preuve contre quelqu'un.")
         else:
             facts.append("🔍 Rien trouvé pour l'instant, et du temps perdu. On peut chercher autrement.")
-            order = "Il ne trouve rien : dis-le simplement. Aucun objet n'est abîmé."
+            order = "Il ne trouve rien : dis-le simplement, sans affirmer qu'il n'y a rien à trouver. Aucun objet n'est abîmé."
     elif a.kind == "discrétion":
         facts.append(f"🤫 Personne ne remarque {name}." if won else f"👀 {name} se fait remarquer.")
     elif a.kind == "marchandage":

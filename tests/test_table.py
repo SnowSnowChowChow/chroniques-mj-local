@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from test_consequences import Scene  # noqa: E402
 
-from backend import blows, brevity, combat_intent, consequences, party, visible  # noqa: E402
+from backend import blows, brevity, combat_intent, consequences, ending, party, visible  # noqa: E402
 from backend.gm_orchestrator import _not_french  # noqa: E402
 
 
@@ -314,6 +314,19 @@ class EndingTests(Scene):
         _, events = self.engine.director.close_settled_finale(self.cid)
         self.assertIn("ÉPILOGUE", events[0])
         self.assertEqual(self.engine.director.close_settled_finale(self.cid), ([], []))
+
+    def test_a_death_on_the_first_evening_settles_nothing(self) -> None:
+        lair = self.db.upsert_location(self.cid, {"name": "La Tour Creuse", "discovered": False})
+        boss = self.npc("Ozgur")
+        node = self.db.upsert_story_node(self.cid, {
+            "node_key": "node_fin", "title": "Fin", "location_id": lair["id"], "node_type": "climax", "status": "locked",
+            "required_flags": ["verite"], "encounter": {"enemies": [{"name": "Ozgur"}]}})
+        self.db.update_npc(boss["id"], {"is_alive": False, "hp": 0})
+        for _ in range(4):
+            self.assertEqual(self.engine.director.close_settled_finale(self.cid), ([], []))
+            self.assertEqual(ending.settle(self.engine, self.cid), [])
+        self.db.update_story_node(node["id"], {"status": "available"})  # Le groupe a compris : l'affaire se conclut.
+        self.assertTrue(self.engine.director.close_settled_finale(self.cid)[1])
 
     def test_an_opening_scene_is_done_once_the_group_leaves_for_the_next(self) -> None:
         nxt = self.db.upsert_location(self.cid, {"name": "Le Gué", "discovered": True})

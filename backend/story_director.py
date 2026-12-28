@@ -222,7 +222,10 @@ class StoryDirector:
         return facts
 
     def close_settled_finale(self, campaign_id: str) -> tuple[list[str], list[str]]:
-        """L'adversaire du dénouement est mort ailleurs : l'histoire se conclut au lieu d'attendre un mort."""
+        """L'adversaire du dénouement est mort ailleurs : l'histoire se conclut au lieu d'attendre un mort.
+
+        Tant que le dénouement est verrouillé, le groupe n'a pas compris l'affaire : tuer quelqu'un au premier soir ne la règle pas.
+        """
         camp = self.db.get_campaign(campaign_id) or {}
         npcs = {n["name"].casefold(): n for n in self.db.list_npcs(campaign_id)}
         facts: list[str] = []
@@ -231,7 +234,7 @@ class StoryDirector:
             foes = (node.get("encounter") or {}).get("enemies") or []
             names = [str(e.get("name") if isinstance(e, dict) else e).casefold() for e in foes]
             culprits = [npcs[n] for n in names if n in npcs]
-            if (node["node_type"] != "climax" or node["status"] == "resolved" or not culprits
+            if (node["node_type"] != "climax" or node["status"] in ("resolved", "locked") or not culprits
                     or node["location_id"] == home(camp) or any(n["is_alive"] for n in culprits)):
                 continue
             facts.extend(self.resolve_node(campaign_id, node["id"])[1])

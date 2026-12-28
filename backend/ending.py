@@ -103,7 +103,7 @@ def settle(engine: Any, campaign_id: str) -> list[str]:
     won = set(meta.get("encounters_won") or [])
     npcs = {n["name"].casefold(): n for n in db.list_npcs(campaign_id)}
     for node in db.list_story_nodes(campaign_id):
-        if node["node_type"] != "climax" or node["status"] == "resolved":
+        if node["node_type"] != "climax" or node["status"] == "resolved" or node["status"] == "locked" and node["node_key"] not in won:
             continue
         foes = [str(e.get("name") if isinstance(e, dict) else e).casefold() for e in (node.get("encounter") or {}).get("enemies") or []]
         known = [npcs[f] for f in foes if f in npcs]
