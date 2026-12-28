@@ -26,7 +26,7 @@ from .database import Database, new_id
 from .llama_service import llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
-from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, manner, npc_dialogue, off_game, party,
+from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, manner, names, npc_dialogue, off_game, party,
                props, recall, rooms, social_memory, spellcraft, srd, topics, tv, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
@@ -758,7 +758,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         captives = self.engine.captives(camp["id"])
         captives_line = "".join(
             f"\nOTAGES : {c['name']} est maîtrisé par {c['by_name']}. Il peut parler, mais ne peut NI esquiver, NI reculer, "
-            "NI attaquer, NI s'échapper." for c in captives.values())
+            "NI attaquer, NI s'échapper. Garde exactement ce nom pour le faire parler." for c in captives.values())
         jailed = [p["name"] for p in snapshot["players"] if "Prisonnier" in (p.get("conditions") or [])]
         if jailed:
             captives_line += (
@@ -829,11 +829,13 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             + "\n" + (budget or brevity.Budget()).order() + " Ensuite [STATE], [MEMORY], [SUGGESTIONS]."
         )
         gone = [n["name"] for n in snapshot.get("npcs") or [] if n.get("met_by_party") and not n.get("is_alive", True)]
+        gone += [c["name"] for c in combat.get("combatants") or [] if c["kind"] == "enemy" and c["name"] not in gone
+                 and (not c.get("alive", True) or int(c["hp"]) <= 0) and not c.get("fled") and c.get("location_id") == loc.get("id")]
         asked_line = ("\n❓ C'EST UNE QUESTION SUR L'AVENTURE, pas un geste. Réponds-y dès la première phrase, franchement et avec les noms exacts, "
                       "d'après ce que les héros ont vu, entendu ou promis (journal, souvenirs, quêtes). Si les héros l'ignorent, dis-le et cite qui "
                       "ou quel lieu pourrait les renseigner. Pas de décor, aucun PNJ ne répond à la place." if asks else "") + (
-                      f"\n☠️ MORTS, ils ne font plus rien : {', '.join(gone)}." if gone and cast else "")
-        if cast:
+                      f"\n☠️ MORTS, ils ne font plus rien : {', '.join(gone)}. Aucun autre nom ne les remplace." if gone and settings.get("gm_understand") else "")
+        if settings.get("gm_understand"):
             # Le récit suit volontiers le joueur dans un lieu où le jeu ne l'a pas emmené : le rappel vient en dernier, juste avant d'écrire.
             place = f"{loc.get('name', 'ici')} : {(loc.get('description') or '')[:170]}"
             if leaving and combat.get("active") and not goal:
@@ -879,6 +881,7 @@ MÉCANIQUE : {facts_block}"""
         fighters = [c for c in (snapshot.get("combat") or {}).get("combatants") or [] if c["kind"] == "enemy"]
         here = [*(snapshot.get("present_npcs") or []), *sorted(fighters, key=lambda c: not c.get("alive", True))]
         for pool in (here, snapshot.get("npcs") or []):
+            clean = names.right(clean, [n["name"] for n in pool])
             found = _same_person(clean, [n["name"] for n in pool])
             if found >= 0:
                 return "npc", pool[found]["id"], pool[found]["name"]
@@ -1326,6 +1329,9 @@ MÉCANIQUE : {facts_block}"""
             if re.search(r"\d\s*PV\b|\bPV\s*:?\s*\d|\bpas de dégâts\b", piece or ""):
                 return
             txt = re.sub(r"\[?\bPNJ\s*:\s*\|\s*\]?", " ", blows.french(piece or "")).strip().strip('"«»')
+            txt = names.right(txt, [*(n["name"] for n in snapshot["npcs"]), *(p["name"] for p in snapshot["players"]),
+                                    *(l["name"] for l in snapshot["locations"])],
+                              declared_speaker["speaker_name"] if declared_speaker["role"] == "npc" else "")
             if "]" in txt and "[" not in txt:
                 txt = txt.replace("]", "")
             if not txt or not re.search(r"\w", txt):
@@ -1934,6 +1940,12 @@ MÉCANIQUE : {facts_block}"""
                   any(re.search(rf"\b{re.escape(part)}\b", text, re.I) for part in n["name"].split()
                       if len(part) >= 3 and not _COMMON_FIRST.match(part))]
         gesture, target = combat_intent.read(text, candidates + absent, speaker, set(held), fighting=bool(combat.get("active")))
+        if not combat.get("active"):
+            tied = [c for c in candidates if c["id"] in held]
+            if not gesture and len(tied) == 1 and combat_intent.strikes_on(text):
+                gesture, target = "attack", tied[0]  # « J'attaque encore » : le seul qui soit encore à leur merci.
+            if gesture in ("attack", "execute") and target and target["id"] in held:
+                return gesture, {**target, "held": True}
         if target and gesture == "attack" and target["id"] in npcs:
             return gesture, target  # Présent mais hors de la mêlée : il y entre malgré lui.
         if not target and not gesture and not combat.get("active") and (several := combat_intent.unclear(text, candidates)):
@@ -2042,6 +2054,9 @@ MÉCANIQUE : {facts_block}"""
                          target: dict[str, Any] | None, text: str, weapon: str = "",
                          spell: str = "") -> tuple[list[dict[str, Any]], list[str]]:
         if gesture == "attack" and not ((self.db.get_campaign(campaign_id) or {}).get("combat") or {}).get("active"):
+            if target.get("held") and not spell:
+                return self.engine.strike_captive(campaign_id, player, target, weapon or combat_intent.weapon_named(
+                    text, player.get("inventory") or []), self._improvised(player, text))
             # Frapper quelqu'un ouvre le combat, et le premier coup compte.
             foe = {k: target.get(k) for k in ("name", "role", "ac", "attack_bonus", "damage_dice")}
             combat, rolls, notes = self.engine.start_combat(
@@ -2324,7 +2339,15 @@ MÉCANIQUE : {facts_block}"""
         if action_type == "narrative" and player and int(player["hp"]) > 0 and not interlocutor and not quotes:
             gone = combat_intent.fallen(player_text, snapshot["combat"].get("combatants") or []) if started_in_combat and (
                 not spell or srd.POWERS[spell]["who"] == "foe") else None
-            if gone:
+            beaten = [] if started_in_combat or gesture or spell else [
+                c for c in snapshot["combat"].get("combatants") or [] if c["kind"] == "enemy" and c.get("location_id") == loc_id]
+            corpse = combat_intent.fallen(player_text, beaten)
+            if beaten and (corpse or combat_intent.strikes_on(player_text)):
+                # Le combat est fini : sans ce verdict, le récit frapperait un mort ou en relèverait un.
+                allow_roll = False
+                facts.append(f"✋ {corpse['name']} {'est déjà parti' if corpse.get('fled') else 'est déjà mort'} : aucun coup n'est porté." if corpse
+                             else "✋ Plus aucun adversaire debout ici : aucun coup n'est porté.")
+            elif gone:
                 # Frapper un mort : le geste ne coûte pas le tour, et personne ne doit inventer la suite.
                 gesture, target, allow_roll = "", None, False
                 up = ", ".join(c["name"] for c in snapshot["combat"]["combatants"]
@@ -2530,6 +2553,8 @@ MÉCANIQUE : {facts_block}"""
                 campaign_id, rolls=rolls, combat_round_advanced=(started_in_combat and new_round > old_round))
             facts.extend(d_facts)
             turn_director_events.extend(d_events)
+            if gesture == "attack" and target.get("held") and any("VAINCU" in f for f in facts):
+                gesture = "execute"  # Tuer quelqu'un qui s'est rendu n'est pas un coup de plus dans la mêlée.
             if gesture in ("attack", "seize", "execute"):
                 # Un otage manqué ou un coup paré reste un acte vu par tous.
                 c_rolls, c_facts, weight = consequences.apply(

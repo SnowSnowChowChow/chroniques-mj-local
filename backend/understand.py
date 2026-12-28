@@ -286,6 +286,11 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
             if raw.get("somme") and not _SUM.search(text):
                 raw["somme"] = 0  # Une somme que le joueur n'a pas dite.
             act = Act(raw["action"], people.get(raw.get("personne")), str(raw.get("objet") or ""), "" if place == NOWHERE else place, int(raw.get("somme") or 0))
+            act.who = _exactly(list(people.values()), act.who, text)
+            if act.kind == "aller" and (spot := _spelled([l["name"] for l in snapshot["locations"]], text)):
+                # Un lieu dit en toutes lettres l'emporte sur celui que le modèle a choisi ; celui où l'on est déjà n'est pas un départ.
+                act.place = "" if spot == (snapshot.get("current_location") or {}).get("name") else spot
+                act.what = act.what if act.place else ""
             if act.who and act.who["id"] in heroes and act.kind in ("frapper", "maîtriser", "voler", "lancer un sort") and not _said(act.who, text):
                 act.who = None  # On ne frappe pas un compagnon par erreur de pronom : il faut l'avoir nommé.
             if named and act.kind in ("parler", "jauger"):
@@ -353,6 +358,20 @@ def _described(snapshot: dict[str, Any], what: str) -> str:
     near = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and l.get("discovered")
             and any(re.search(rf"\b{re.escape(w)}", l.get("description") or "", re.I) for w in re.findall(r"[^\W\d_]{5,}", what))]
     return near[0]["name"] if len(near) == 1 else ""
+
+
+def _spelled(names: list[str], text: str) -> str:
+    """Le seul nom complet écrit dans la phrase, s'il n'y en a qu'un."""
+    found = [n for n in names if " " in n and n.casefold() in (text or "").casefold()]
+    return found[0] if len(found) == 1 else ""
+
+
+def _exactly(people: list[dict[str, Any]], who: dict[str, Any] | None, text: str) -> dict[str, Any] | None:
+    """« J'attaque Loup gris » alors que le modèle a choisi Loup noir : à prénom égal, le nom complet dit par le joueur l'emporte."""
+    said = _spelled([p["name"] for p in people], text)
+    if who and said and who["name"] != said and _first(who).casefold() == said.split()[0].casefold():
+        return next(p for p in people if p["name"] == said)
+    return who
 
 
 def _first(person: dict[str, Any]) -> str:

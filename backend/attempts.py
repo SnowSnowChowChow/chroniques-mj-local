@@ -144,6 +144,27 @@ def _haggle(snapshot: dict[str, Any], npc: dict[str, Any], text: str) -> Attempt
                           "cheaper": bool(_CHEAPER.search(text))})
 
 
+_CELL = re.compile(r"\b(?:cages?|cellules?|cachots?|ge[ôo]les?)\b", re.I)
+
+
+def missing_here(text: str, snapshot: dict[str, Any]) -> str:
+    """Une cage ou un bâtiment d'ailleurs : ce qui n'est pas ici ne s'ouvre pas et ne brûle pas."""
+    here = snapshot.get("current_location") or {}
+    clauses = " ".join(affirmed_clauses(text))
+    if (m := _CELL.search(clauses)) and (_PICK.search(clauses) or _FORCE.search(clauses)) and not any(
+            "Prisonnier" in (p.get("conditions") or []) for p in snapshot.get("players") or []):
+        told = [m["text"] for m in (snapshot.get("messages") or [])[-30:] if m.get("role") != "player" and m.get("location_id") == here.get("id")]
+        seen = " ".join([here.get("name", ""), here.get("description") or "", *told])
+        if not any(_CELL.search(s) and not re.search(r"\b(?:pas|aucun\w*|ni|sans)\b", s, re.I) for s in re.split(r"(?<=[.!?])\s+", seen)):
+            return f"il n'y a pas de {m[0].casefold()} ici"
+    if re.search(r"\b(?:feu|incendi\w*|br[ûu]l\w*)\b", clauses, re.I):
+        words = _stems(clauses)
+        away = [l for l in snapshot.get("locations") or [] if l["id"] != here.get("id") and _stems(l["name"].split()[0]) & words]
+        if away and not _stems(f"{here.get('name', '')} {here.get('description') or ''}") & _stems(away[0]["name"].split()[0]):
+            return f"{away[0]['name']} n'est pas ici"
+    return ""
+
+
 def _said(pattern: re.Pattern[str], clauses: list[str]) -> re.Match[str] | None:
     return next((m for c in clauses if (m := pattern.search(c))), None)
 
@@ -196,7 +217,7 @@ def read(text: str, snapshot: dict[str, Any], *, moving: bool = False, to: dict[
     present = snapshot.get("present_npcs") or []
     if text.startswith("Je jauge ") and (judged := to or consequences.aimed(present, text)):
         return Attempt("intuition", "SAG", "Intuition", 12, f"Jauger {judged['name']}", judged)
-    why = impossible(text)
+    why = impossible(text) or missing_here(text, snapshot)
     if why:
         return Attempt("impossible", why_not=why)
     if _said(_ASSAULT, clauses):

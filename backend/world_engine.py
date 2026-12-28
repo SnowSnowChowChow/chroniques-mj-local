@@ -851,7 +851,34 @@ class WorldEngine:
         npc = self.db.get_npc(target["id"])
         if npc and npc["campaign_id"] == campaign_id:
             self.db.update_npc(npc["id"], {"hp": 0, "is_alive": False})
+        self._wound(campaign_id, target["id"], 0)
         return [f"☠️ {player['name']} exécute {target['name']}, maîtrisé et sans défense — VAINCU !"]
+
+    def _wound(self, campaign_id: str, target_id: str, hp: int) -> None:
+        """Les PV d'un adversaire après la bataille : lui aussi reste blessé, ou mort."""
+        combat = copy.deepcopy((self.db.get_campaign(campaign_id) or {}).get("combat") or {})
+        for c in combat.get("combatants") or []:
+            if c["id"] == target_id:
+                c["hp"], c["alive"] = hp, hp > 0
+                self.db.update_campaign(campaign_id, {"combat": combat})
+
+    def strike_captive(self, campaign_id: str, player: dict[str, Any], target: dict[str, Any], weapon_name: str = "",
+                       improvised: dict[str, Any] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+        """Frapper, le combat fini, quelqu'un qui s'est rendu : il n'esquive pas, mais les dégâts sont vrais."""
+        weapon = improvised or self._find_weapon(player, weapon_name)
+        npc = self.db.get_npc(target["id"])
+        hurt = roll_expression(weapon.get("damage") or "1d6", label=f"Dégâts ({weapon['name']})", rng=self.rng)
+        stat = int((player.get("stats") or {}).get((weapon.get("stat") or "FOR").upper(), 12))
+        total = max(1, hurt.total + max(0, stat_modifier(stat)))
+        left, most = max(0, int((npc or target)["hp"]) - total), int((npc or target).get("hp_max") or 1)
+        if npc and npc["campaign_id"] == campaign_id:
+            self.db.update_npc(npc["id"], {"hp": left, "is_alive": left > 0})
+        self._wound(campaign_id, target["id"], left)
+        if not left:
+            self.free_captives(campaign_id, target_id=target["id"])
+        return [{**hurt.to_dict(), "total": total}], [
+            f"⚔️ {player['name']} touche {target['name']} avec {weapon['name']} (jet inutile, désarmé il ne peut pas esquiver) et inflige {total} dégâts"
+            + (f" ({left}/{most} PV restants)." if left else " — VAINCU !.")]
 
     def stop_assault(self, campaign_id: str) -> list[str]:
         """Les héros cessent de frapper un innocent : il n'a aucune raison de continuer. Un ennemi ou un garde, si."""

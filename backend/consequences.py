@@ -241,7 +241,7 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     if not dead and gesture not in ("attack", "seize", "execute"):
         gesture = ""
     known = next((n for n in present if target and n["id"] == target["id"]), None)
-    victim = dead or known or (target if gesture == "execute" else None)
+    victim = dead or known or (target if gesture == "execute" or (target or {}).get("held") else None)
     if not victim and not gesture:
         victim = aimed(present, text)
     if not gesture and victim and not dead and read_words(text)[1] == "incendie" and not combat_intent._best(text, [victim]):

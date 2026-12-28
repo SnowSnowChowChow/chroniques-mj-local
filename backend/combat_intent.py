@@ -252,6 +252,11 @@ def _best(clause: str, candidates: list[dict[str, Any]], field: str = "name") ->
     return [c for c, n in zip(candidates, scores) if top and n == top]
 
 
+def strikes_on(text: str) -> bool:
+    """« J'attaque », « j'attaque le plus proche », « je frappe encore » : un coup sans dire à qui."""
+    return any(_ACTS.search(c) and (_NEAREST.search(c) or _BARE_HIT.search(c)) for c in affirmed_clauses(text))
+
+
 def fallen(text: str, combatants: list[dict[str, Any]]) -> dict[str, Any] | None:
     """L'adversaire visé, s'il est déjà mort ou parti et qu'aucun vivant ne répond mieux à ce nom."""
     foes = [c for c in combatants if c["kind"] == "enemy"]

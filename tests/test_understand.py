@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 os.environ.setdefault("CHRONIQUES_DATA_DIR", tempfile.mkdtemp())
 
-from backend import attempts, combat_intent, consequences, manner, npc_dialogue, party, understand  # noqa: E402
+from backend import attempts, blows, combat_intent, consequences, manner, names, npc_dialogue, party, understand  # noqa: E402
 from backend.config import settings  # noqa: E402
 from backend.database import Database  # noqa: E402
 from backend.gm_orchestrator import GMOrchestrator  # noqa: E402
@@ -141,6 +141,46 @@ class Table(unittest.TestCase):
         self.assertIn("ordonne d'arrêter", seen[-1][1])
         self.assertNotIn("TRAME", "".join(seen[-1]))
         self.assertNotIn("cache une lettre", "".join(seen[-1]))
+
+    def test_a_name_said_in_full_wins(self):
+        wolves = [{"id": i, "kind": "enemy", "name": n, "hp": 5, "alive": True} for i, n in (("w1", "Loup gris"), ("w2", "Loup noir"))]
+        self.snap["combat"] = {"active": True, "combatants": wolves}
+        self.assertEqual("J'attaque Loup noir.", self.meaning("J'attaque Loup noir", act("frapper", "Loup gris")).text)
+        self.assertEqual("J'attaque Loup gris.", self.meaning("Je le frappe", act("frapper", "Loup gris")).text)
+        self.snap["combat"] = {}
+        self.assertEqual("", self.meaning("On quitte la cour pour l'Auberge du Pont", act("aller", what="la cour", place="Vieux moulin")).text)
+
+    def test_a_beaten_foe_is_judged_by_the_game(self):
+        foe = {"id": "enemy_1", "kind": "enemy", "name": "Premier brigand", "role": "Ennemi", "hp": 4, "hp_max": 9, "ac": 12, "alive": True, "location_id": "loc_inn"}
+        self.db.update_campaign(self.cid, {"combat": {"active": False, "combatants": [foe]}, "director_meta": {
+            "captives": {"enemy_1": {"name": "Premier brigand", "by": self.hero["id"], "by_name": "Alba"}}}})
+        gm = GMOrchestrator(self.db, self.engine, MemoryManager(self.db))
+        gesture, target = gm._read_gesture(self.cid, self.engine.get_snapshot(self.cid), "J'attaque encore.")
+        self.assertEqual(("attack", "enemy_1", True), (gesture, target["id"], target["held"]))
+        facts = []
+        for _ in range(6):
+            if "enemy_1" in self.engine.captives(self.cid):
+                facts += gm._resolve_gesture(self.cid, self.hero, "attack", target, "J'attaque encore.")[1]
+        self.assertIn("VAINCU", facts[-1])
+        self.assertTrue(blows.read(facts)[-1]["down"])
+        self.assertNotIn("enemy_1", self.engine.captives(self.cid))
+        out, _ = self.play("J'attaque Premier brigand.", {"sens": "elle frappe", "actions": [act("frapper", "Premier brigand")]}, ["Non."])
+        self.assertTrue(any("déjà mort" in f for f in out["facts"]), out["facts"])
+
+    def test_what_is_not_here_cannot_be_opened_or_burnt(self):
+        snap = self.engine.get_snapshot(self.cid)
+        self.assertEqual("impossible", attempts.read("Je crochète les cages.", snap).kind)
+        self.assertEqual("impossible", attempts.read("Je mets le feu au moulin.", {**snap, "locations": [{"id": "x", "name": "Moulin"}, *snap["locations"]]}).kind)
+        self.assertEqual("serrure", attempts.read("Je crochète la porte.", snap).kind)
+        snap["current_location"]["description"] = "Trois cages pendent au plafond."
+        self.assertEqual("serrure", attempts.read("Je crochète les cages.", snap).kind)
+
+    def test_a_name_never_changes(self):
+        known = ["Sœur Maëve", "Capitaine Bernard", "Marthe", "Le Marché de Bourg"]
+        self.assertEqual("Je m'appelle Maëve.", names.right("Je m'appelle Maïque... non, Maële.", known, "Sœur Maëve"))
+        self.assertEqual("Je m'appelle pas comme ça.", names.right("Je m'appelle pas comme ça.", known, "Marthe"))
+        self.assertEqual("Sœur Maëve sort.", names.right("Sœur Maïque sort.", known))
+        self.assertEqual("Voilà Bernard, au Marché, avec Madame Marthe.", names.right("Voilà Bernart, au Marché, avec Madame Marthe.", known))
 
     def test_a_quoted_word_is_not_the_whole_answer(self):
         say = npc_dialogue.spoken_line
