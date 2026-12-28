@@ -37,6 +37,11 @@ def spoken_line(answer, question="", keep=3):
     return result
 
 
+def broken(line):
+    """« livre » : un mot perdu, en minuscule et sans ponctuation, n'est pas une réponse."""
+    return not line or bool(re.fullmatch(r"\s*[a-zà-ÿ][^\s.!?…]*\s*", line))
+
+
 def absent(snapshot, text):
     """« Rodrik, viens là » alors qu'il est ailleurs : la personne appelée, sinon None."""
     called = re.match(r"^([^,：:\n]+)\s*[,：:]", (text or "").strip())

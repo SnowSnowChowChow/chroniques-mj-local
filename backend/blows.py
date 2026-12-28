@@ -51,6 +51,9 @@ def french(text: str) -> str:
     """Les mots étrangers que Qwen écrit le plus souvent."""
     text = re.sub(r"\btumbler\b", "gobelet", text)
     text = re.sub(r"\bdeliberate\b", "délibéré", text)
+    for word, said in (("behind", "derrière"), ("found", "trouve"), ("simply", "simplement"), ("suddenly", "soudain"), ("slowly", "lentement"),
+                       ("nails", "clous"), ("between", "entre"), ("without", "sans")):
+        text = re.sub(rf"\b{word}\b", said, text)
     return re.sub(r"\b([Gg])oblin(s?)\b", r"\1obelin\2", text)
 
 

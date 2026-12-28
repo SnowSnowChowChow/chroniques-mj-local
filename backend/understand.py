@@ -295,6 +295,8 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
                 act = Act("parler", there)  # « Je vais voir Élise », et elle est là.
             if act.kind == "aller" and act.place and not _pointed(act.place, f"{act.what} {text}") and not _LEAVES.search(text):
                 act.place = ""  # Le modèle doit choisir dans une liste : si rien ne désigne ce lieu, ce n'est pas celui du joueur.
+            if act.kind == "aller" and not act.place:
+                act.place = _described(snapshot, act.what)
             if act.kind == "aller" and act.place:
                 away = next((n for n in snapshot.get("npcs") or [] if n["id"] not in here and n.get("met_by_party") and _said(n, act.what)), None)
                 if away and not re.search(r"\b(?:chambre|maison|chez|cave|bureau)\b", act.what, re.I):
@@ -341,6 +343,16 @@ def _pointed(place: str, text: str) -> bool:
     """Un mot du nom du lieu se retrouve-t-il dans la phrase ?"""
     stems = {w[:5] for w in re.findall(r"[^\W\d_]{4,}", place.casefold())}
     return bool(stems & {w[:5] for w in re.findall(r"[^\W\d_]{4,}", (text or "").casefold())})
+
+
+def _described(snapshot: dict[str, Any], what: str) -> str:
+    """« La grotte », « la falaise » : le seul lieu connu et voisin dont la description porte ce mot."""
+    here = snapshot.get("current_location") or {}
+    if any(w in (here.get("description") or "").casefold() for w in re.findall(r"[^\W\d_]{5,}", what.casefold())):
+        return ""  # C'est ici même : les règles savent s'il y a un passage plus loin.
+    near = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and l.get("discovered")
+            and any(re.search(rf"\b{re.escape(w)}", l.get("description") or "", re.I) for w in re.findall(r"[^\W\d_]{5,}", what))]
+    return near[0]["name"] if len(near) == 1 else ""
 
 
 def _first(person: dict[str, Any]) -> str:

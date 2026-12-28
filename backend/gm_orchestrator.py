@@ -48,7 +48,7 @@ _RE_ACTION_IGNORE = re.compile(
     re.IGNORECASE,
 )
 _RE_NARRATOR = re.compile(
-    r"^\[(?:NARRATEUR|NARR[A-Za-zÀ-ÿ]{1,8}|MJ|MA[ÎI]TRE\s+DU\s+JEU)\]\s*(.*)$",
+    r"^\[(?:NARRATEUR|NARR[A-Za-zÀ-ÿ]{1,8}|MJ|MA[ÎI]TRE\s+DU\s+JEU)(?:\s*[:|][^\]\n]*)?\]\s*(.*)$",
     re.IGNORECASE,
 )
 # Le modèle écrit parfois NPN, NPC ou PNG : sans cela la balise serait lue à voix haute.
@@ -550,6 +550,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         entered: bool = False,
         sense: str = "",
         asks: bool = False,
+        leaving: bool = False,
         cast: bool = False,
     ) -> str:
         """Ordonné du PLUS STABLE (début -> KV cache hit) au PLUS DYNAMIQUE (fin -> seul delta préfillé)."""
@@ -832,6 +833,17 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                       "d'après ce que les héros ont vu, entendu ou promis (journal, souvenirs, quêtes). Si les héros l'ignorent, dis-le et cite qui "
                       "ou quel lieu pourrait les renseigner. Pas de décor, aucun PNJ ne répond à la place." if asks else "") + (
                       f"\n☠️ MORTS, ils ne font plus rien : {', '.join(gone)}." if gone and cast else "")
+        if cast:
+            # Le récit suit volontiers le joueur dans un lieu où le jeu ne l'a pas emmené : le rappel vient en dernier, juste avant d'écrire.
+            place = f"{loc.get('name', 'ici')} : {(loc.get('description') or '')[:170]}"
+            if leaving and combat.get("active") and not goal:
+                asked_line += "\n📍 LE COMBAT RETIENT LE GROUPE : il n'est parti nulle part. Montre qui lui barre le chemin."
+            elif leaving and not (goal or choices or entered):
+                asked_line += (f"\n📍 LE GROUPE N'EST PAS PARTI, le jeu n'a pas reconnu l'endroit. Dis en une phrase où l'on peut aller d'ici "
+                               f"({', '.join(w.split(' = ', 1)[-1] for w in ways) or 'nulle part'}) et arrête-toi là.")
+            if not goal:
+                asked_line += (f"\n📍 TOUTE LA SCÈNE SE PASSE ICI, {place} Une chose que le joueur évoque (porte, cage, salle, couloir) et qui "
+                               "n'est ni dans cette description ni dans le journal de ce lieu n'existe pas ici : dis-le en une phrase.")
         weather_hint = f", {camp['weather']}" if len(history_lines) <= 2 else ""
 
         return f"""LIEU : {loc.get('name', 'Inconnu')} (Danger {loc.get('danger_level', 1)}/5, {clock_label}{weather_hint}) — {loc.get('description', '')} Sorties: {', '.join(connected_names) or 'Aucune'}.
@@ -1696,10 +1708,13 @@ MÉCANIQUE : {facts_block}"""
 
         async def tokens():
             if interlocutor:
-                answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
-                                                  max_tokens=60 + 2 * budget.npc_words, temperature=0.55, think=think)
-                line = npc_dialogue.spoken_line(blows.latin_only(answer), json.loads(user_prompt)["paroles"],
-                                                keep=budget.npc_sentences)
+                for thinking in (think, 0):
+                    answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
+                                                      max_tokens=60 + 2 * budget.npc_words, temperature=0.55, think=thinking)
+                    line = npc_dialogue.spoken_line(blows.latin_only(answer), json.loads(user_prompt)["paroles"],
+                                                    keep=budget.npc_sentences)
+                    if not npc_dialogue.broken(line):
+                        break
                 if not line or npc_dialogue.overrides_player(line, snapshot["players"]):
                     line = "Je préfère ne pas me prononcer."
                 await _set_declared_speaker("npc", interlocutor["id"], interlocutor["name"], interlocutor["mood"])
@@ -2671,6 +2686,7 @@ MÉCANIQUE : {facts_block}"""
                 player_text=spoken,
                 sense=meaning.sense,
                 asks=meaning.asks,
+                leaving=any(a.kind == "aller" for a in meaning.acts),
                 cast=bool(cast),
                 facts=facts,
                 allow_roll=allow_roll,
@@ -3203,6 +3219,8 @@ MÉCANIQUE : {facts_block}"""
             answer = await llama_service.chat(system_prompt=system, user_prompt=user, max_tokens=60 + 2 * budget.npc_words,
                                               temperature=0.55, think=think)
             line = npc_dialogue.spoken_line(blows.latin_only(answer), text, keep=budget.npc_sentences if asked else 2)
+            if npc_dialogue.broken(line):
+                line = ""
             if not line or npc_dialogue.overrides_player(line, snapshot["players"]):
                 return "Je préfère ne pas me prononcer." if asked else ""
             if self._told_secret(npc, line, text, facts):
