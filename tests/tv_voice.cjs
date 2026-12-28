@@ -44,6 +44,18 @@ for (const name of ["voice","tv"]) vm.runInNewContext(fs.readFileSync("frontend/
   tv.receive({type: "stop"});
   assert.equal(stopped, 2);
   assert.equal(tv.music.level, 1);
+  // Titan : débit ralenti, et une seule chaîne d'échos partagée par tous les paquets.
+  const node = () => ({gain: {}, frequency: {}, delayTime: {}, connect() {}});
+  const made = {gain: 0, delay: 0};
+  const ctx = {destination: {}, createBiquadFilter: node, createGain() {made.gain++; return node();}, createDelay() {made.delay++; return node();}};
+  const inputs = [];
+  for (let i = 0; i < 2; i++) {
+    const src = {playbackRate: {}, connect(to) {inputs.push(to);}};
+    assert.equal(env.window.ChroniquesVoice.connectFxChain(ctx, src, "titan"), 0.92);
+    assert.equal(src.playbackRate.value, 0.92);
+  }
+  assert.equal(inputs[0], inputs[1]);
+  assert.deepEqual(made, {gain: 4, delay: 3});
   document.hidden = true;
   document.visibilitychange();
   assert.equal(signals.at(-1), "voice_off");

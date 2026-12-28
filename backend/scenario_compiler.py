@@ -1233,7 +1233,7 @@ def instantiate_scenario_pack(
     norm = normalize_scenario_pack(pack)
     camp_id = campaign_id or new_id("camp")
 
-    narr_sp = norm.get("narrator_voice_id") or _pick_narrator_voice_id(norm["genre"], norm["tone"])
+    narr_sp = voice_bank.narrator_voice() or norm.get("narrator_voice_id") or _pick_narrator_voice_id(norm["genre"], norm["tone"])
     narr_entry = voice_bank.get(narr_sp) if voice_bank.has_ready_bank() else None
     narr_fx = (narr_entry or {}).get("default_fx", "narrator")
     if not voice_bank.has_ready_bank() and narr_sp.startswith("narrat"):

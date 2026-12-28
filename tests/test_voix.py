@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from backend.voice_bank import VoiceBankManager, detect_universe_slug, wanted_gender
+from backend.voice_bank import NARRATOR_VOICE, VoiceBankManager, detect_universe_slug, wanted_gender
 
 
 class VoiceChoiceTests(unittest.TestCase):
@@ -43,6 +43,12 @@ class VoiceChoiceTests(unittest.TestCase):
         ):
             self.assertEqual(self.pick(hint)[field], value, hint)
         self.assertEqual(detect_universe_slug("Horreur lovecraftienne"), "cthulhu")
+
+    def test_the_chosen_narrator_needs_its_voice_file(self) -> None:
+        self.assertEqual(self.bank.narrator_voice(), "")
+        self.bank._entries[NARRATOR_VOICE] = {"id": NARRATOR_VOICE, "gender": "M", "locked": True}
+        self.assertEqual(self.bank.narrator_voice(), NARRATOR_VOICE)
+        self.assertNotEqual(self.pick("homme garde")["id"], NARRATOR_VOICE)
 
     def test_two_characters_do_not_share_a_voice(self) -> None:
         used: set[str] = set()

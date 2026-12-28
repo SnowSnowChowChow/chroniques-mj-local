@@ -268,6 +268,10 @@ VOICE_FX_PRESETS: dict[str, dict[str, str]] = {
         "label": "Grave / Nain / Colosse",
         "ffmpeg": "asetrate=24000*0.88,aresample=24000,atempo=1.12,equalizer=f=100:width_type=h:width=120:g=3",
     },
+    "titan": {
+        "label": "Titan (plus lent, légère résonance métallique)",
+        "ffmpeg": "asetrate=24000*0.92,aresample=24000,aecho=1:0.8:7.3|11.9:0.35|0.245,bass=g=2.5:f=130",
+    },
     "monster": {
         "label": "Monstre / Dragon / Démon",
         "ffmpeg": "asetrate=24000*0.76,aresample=24000,atempo=1.22,aecho=0.8:0.85:45:0.28,equalizer=f=90:width_type=h:width=100:g=5",

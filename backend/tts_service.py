@@ -450,7 +450,7 @@ class TTSService:
                             "chunk_index": 0,
                             "sr": int(sr),
                             "pcm_b64": base64.b64encode(pcm16).decode("ascii"),
-                            "fx": fx,
+                            "fx": "none",  # le WAV en cache contient déjà l'effet
                             "is_final": True,
                             "elapsed_sec": 0.0,
                         }
