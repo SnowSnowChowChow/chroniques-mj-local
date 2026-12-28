@@ -102,6 +102,57 @@ def zone_of(place: dict[str, Any], scene: str) -> str:
     return "donjon"
 
 
+# Décors génériques « Passe-partout <type>.jpg », pour un lieu sans image à son nom. Le premier mot reconnu dans le nom l'emporte :
+# « La cave de l'auberge » est une cave.
+_BACKDROPS = (
+    ("chambre", r"chambres?|chambree|mansarde"), ("dortoir", r"dortoirs?"), ("cave", r"caves?|sous sols?"),
+    ("cuisine", r"cuisines?"), ("cellier", r"celliers?|garde manger"), ("reserve", r"reserves?|remises?|debarras"),
+    ("grenier", r"greniers?|combles"), ("couloir", r"couloirs?|etages?|corridors?|paliers?"), ("escalier", r"escaliers?"),
+    ("bureau", r"bureaux?|etude|cabinet"), ("bibliotheque", r"bibliotheques?|archives|scriptorium"), ("salon", r"salons?|boudoir|parloir"),
+    ("salle a manger", r"salle a manger|refectoire"), ("bains", r"bains?|salle de bains?|thermes|etuves?"), ("atelier", r"ateliers?"),
+    ("laboratoire", r"laboratoires?|labo"), ("armurerie", r"armurerie|salle d armes|arsenal"),
+    ("caserne", r"casernes?|corps de garde|poste de garde|salle des gardes"), ("cellule", r"cellules?|cachots?|geoles?|prisons?"),
+    ("passage secret", r"passages?(?: secrets?)?|cachette"), ("arriere-salle", r"arriere salle"), ("ecurie", r"ecuries?|etables?"),
+    ("grange", r"granges?|fenil"), ("entrepot", r"entrepots?|hangars?|docks?"), ("boutique", r"boutiques?|arriere boutique|echoppes?|magasins?"),
+    ("apothicaire", r"apothicaire\w*|herboristerie"), ("forge", r"forges?"), ("taverne", r"tavernes?|auberges?"),
+    ("chapelle", r"chapelles?|temples?|eglises?|autels?|sanctuaires?"), ("crypte", r"cryptes?|catacombes?|tombeaux?|caveaux?|mausolees?"),
+    ("salle du trone", r"salle du trone"), ("grande salle", r"grande salle|chateaux?|manoirs?|palais"), ("tour", r"tours?|tourelle|observatoire"),
+    ("tunnel", r"tunnels?|mines?|souterrains?|galeries?|boyaux?"), ("egouts", r"egouts?"), ("grotte", r"grottes?|cavernes?|antres?"),
+    ("cabine", r"cabines?"), ("cale", r"cales?|soutes?"), ("tente", r"tentes?|pavillons?"), ("cabane", r"cabanes?|huttes?|chaumieres?"),
+    ("infirmerie", r"infirmeries?|hospices?|hopital|dispensaires?"), ("ruelle", r"ruelles?|impasses?"),
+    ("rue", r"rues?|places?|marches?|villages?|villes?|bourgs?"), ("cour", r"cours?|arriere cour"), ("jardin", r"jardins?|vergers?|potagers?"),
+    ("balcon", r"balcons?|terrasses?"), ("toit", r"toits?|toitures?"), ("clairiere", r"clairieres?|forets?|bois|sous bois"),
+    ("campement", r"campements?|camps?|bivouacs?"), ("route", r"routes?|chemins?|sentiers?"), ("quai", r"quais?|ports?|jetees?|pontons?"),
+    ("pont", r"ponts?"), ("cimetiere", r"cimetieres?"), ("ruines", r"ruines?|vestiges"), ("ferme", r"fermes?"),
+    ("rempart", r"remparts?|murailles?|chemin de ronde"),
+)
+# « À l'écart » : le coin tranquille dépend de l'endroit d'où l'on s'éloigne.
+_NOOKS = {"taverne": "coin tranquille", "forge": "reserve", "ville": "ruelle", "foret": "clairiere", "grotte": "tunnel", "salle": "couloir",
+          "ruines": "ruines", "plaine": "route"}
+
+
+def backdrop_url(place: dict[str, Any], scene: str, light: str = "", genre: str = "") -> str:
+    """Décor générique du type de pièce, toujours le même pour un même lieu. '' : la télé dessine le sien."""
+    if re.search(rf"\b(?:{_FUTURE})", plain(genre)):
+        return ""
+    flat = plain(place.get("name"))
+    if flat == "a l ecart":
+        kind = _NOOKS.get(scene, "")
+    else:
+        found = [(m.start(), -len(m[0]), name) for name, words in _BACKDROPS if (m := re.search(rf"\b(?:{words})\b", flat))]
+        kind = min(found)[2] if found else ""
+    if not kind:
+        return ""
+    stem = f"Passe-partout {kind}"
+    count = 0
+    while media_url("decors", f"{stem} {count + 1}"):
+        count += 1
+    if count:
+        stem += f" {int(hashlib.sha1(flat.encode()).hexdigest()[:8], 16) % count + 1}"
+    # Peint de jour ou de nuit seulement : le crépuscule prend la nuit.
+    return media_url("decors", stem, "nuit" if light in ("nuit", "crepuscule") else light)
+
+
 def weather_of(text: str) -> str:
     flat = plain(text)
     for name, words in (("pluie", r"pluie|averse|orage|tempete"), ("neige", r"neige|blizzard|gel\b"),
@@ -211,7 +262,7 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
     view: dict[str, Any] = {
         "campaign": {"id": camp["id"], "title": camp["title"]},
         "place": {"id": here.get("id", ""), "name": here.get("name", ""), "scene": scene,
-                  "image": media_url("decors", here.get("name", ""), light)},
+                  "image": media_url("decors", here.get("name", ""), light) or backdrop_url(here, scene, light, genre)},
         "clock": f"Jour {camp.get('day', 1)} · {camp.get('time_formatted') or camp.get('time_of_day', '')}",
         "light": light,
         "weather": weather_of(camp.get("weather", "")),

@@ -17,6 +17,8 @@ _NOUNS = {
     "chambre": "La chambre", "étage": "L'étage", "grenier": "Le grenier", "cave": "La cave", "cuisine": "La cuisine",
     "cellier": "Le cellier", "remise": "La remise", "réserve": "La réserve", "écurie": "L'écurie", "ruelle": "La ruelle",
     "couloir": "Le couloir", "balcon": "Le balcon", "bureau": "Le bureau", "jardin": "Le jardin", "cour": "La cour",
+    "dortoir": "Le dortoir", "grange": "La grange", "salon": "Le salon", "atelier": "L'atelier", "toit": "Le toit", "terrasse": "La terrasse",
+    "entrepôt": "L'entrepôt", "mansarde": "La mansarde",
     "arrière-cour": "L'arrière-cour", "arrière-boutique": "L'arrière-boutique", "arrière-salle": "L'arrière-salle",
 }
 _NOUN = re.compile(r"(?<![\w-])(" + "|".join(sorted(_NOUNS, key=len, reverse=True)) + r")s?\b", re.I)
@@ -72,6 +74,8 @@ def wanted(snapshot: dict[str, Any], text: str, facing: dict[str, Any] | None = 
     """« Allons voir ta chambre », « on s'isole avec Rodrik ». `facing` : celui à qui l'on parle."""
     here = snapshot.get("current_location") or {}
     camp = snapshot["campaign"]
+    if re.search(r"\b(?:met\w*\s+le\s+feu|incendi\w*|br[ûu]l(?:e|er|ons))\b", text or "", re.I):
+        return None  # Mettre le feu à la grange n'est pas s'y rendre.
     if (not here or int(here.get("danger_level") or 1) > _CALM or (snapshot.get("combat") or {}).get("active")
             or any("Prisonnier" in (p.get("conditions") or []) for p in snapshot["players"])):
         return None
