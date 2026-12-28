@@ -177,6 +177,9 @@ def _phrase(act: Act, hero: dict[str, Any], snapshot: dict[str, Any], text: str)
         weapon = combat_intent.weapon_named(f"{what} {text}", hero.get("inventory") or [])
         bare = combat_intent.improvised(text) or re.search(r"poing|pied|t[êe]te|gifle|coude|genou", what, re.I)
         tail = f" avec {weapon}" if weapon else " d'un coup de poing" if bare else ""
+        foes = [c for c in (snapshot.get("combat") or {}).get("combatants") or [] if c["kind"] == "enemy"]
+        if not who and combat_intent._best(text, foes):
+            return ""  # La fiche a perdu la cible que le joueur a pourtant nommée.
         return f"J'attaque {who}{tail}." if who else f"J'attaque le plus proche{tail}." if fighting else ""
     if act.kind == "maîtriser":
         return f"J'attrape {who} et je l'immobilise." if who else ""
@@ -286,7 +289,7 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
             if raw.get("somme") and not _SUM.search(text):
                 raw["somme"] = 0  # Une somme que le joueur n'a pas dite.
             act = Act(raw["action"], people.get(raw.get("personne")), str(raw.get("objet") or ""), "" if place == NOWHERE else place, int(raw.get("somme") or 0))
-            act.who = _exactly(list(people.values()), act.who, text)
+            act.who = _exactly(list(people.values()), act.who, text, act.kind in ("frapper", "maîtriser", "menacer", "voler"))
             if act.kind == "aller" and (spot := _spelled([l["name"] for l in snapshot["locations"]], text)):
                 # Un lieu dit en toutes lettres l'emporte sur celui que le modèle a choisi ; celui où l'on est déjà n'est pas un départ.
                 act.place = "" if spot == (snapshot.get("current_location") or {}).get("name") else spot
@@ -366,10 +369,10 @@ def _spelled(names: list[str], text: str) -> str:
     return found[0] if len(found) == 1 else ""
 
 
-def _exactly(people: list[dict[str, Any]], who: dict[str, Any] | None, text: str) -> dict[str, Any] | None:
+def _exactly(people: list[dict[str, Any]], who: dict[str, Any] | None, text: str, aimed: bool = False) -> dict[str, Any] | None:
     """« J'attaque Loup gris » alors que le modèle a choisi Loup noir : à prénom égal, le nom complet dit par le joueur l'emporte."""
     said = _spelled([p["name"] for p in people], text)
-    if who and said and who["name"] != said and _first(who).casefold() == said.split()[0].casefold():
+    if said and (aimed if not who else who["name"] != said and _first(who).casefold() == said.split()[0].casefold()):
         return next(p for p in people if p["name"] == said)
     return who
 

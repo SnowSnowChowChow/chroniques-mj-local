@@ -146,6 +146,9 @@ class Table(unittest.TestCase):
         wolves = [{"id": i, "kind": "enemy", "name": n, "hp": 5, "alive": True} for i, n in (("w1", "Loup gris"), ("w2", "Loup noir"))]
         self.snap["combat"] = {"active": True, "combatants": wolves}
         self.assertEqual("J'attaque Loup noir.", self.meaning("J'attaque Loup noir", act("frapper", "Loup gris")).text)
+        self.assertEqual("J'attaque Loup noir.", self.meaning("J'attaque Loup noir", act("frapper")).text)
+        self.assertEqual("", self.meaning("J'attaque le noir", act("frapper")).text)
+        self.assertEqual("J'attaque le plus proche.", self.meaning("J'attaque", act("frapper")).text)
         self.assertEqual("J'attaque Loup gris.", self.meaning("Je le frappe", act("frapper", "Loup gris")).text)
         self.snap["combat"] = {}
         self.assertEqual("", self.meaning("On quitte la cour pour l'Auberge du Pont", act("aller", what="la cour", place="Vieux moulin")).text)
