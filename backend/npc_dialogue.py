@@ -28,8 +28,12 @@ def spoken_line(answer, question="", keep=3):
     quoted = [q.strip() for q in re.findall(r"«([^»]+)»", line) if q.strip()]
     if not quoted and line.count('"') >= 2:
         quoted = [q.strip() for q in re.findall(r'"([^"]+)"', line) if q.strip()]
-    if quoted:
+    # « livre » ou « vingt pièces d'or » au milieu d'une phrase : il cite un mot, ce n'est pas sa réplique.
+    speech = line[0] in "«\"" and quoted and quoted[0][0].isupper() or all(q[-1] in ".!?…" for q in quoted)
+    if quoted and speech:
         line = " ".join(quoted)
+    else:
+        line = re.sub(r"«\s*|\s*»|\"", "", line)
     sentences = re.findall(r"[^.!?…]+[.!?…]+", line)
     result = "".join(sentences[:keep]).strip() if sentences else line
     if question and echoes(result, question):

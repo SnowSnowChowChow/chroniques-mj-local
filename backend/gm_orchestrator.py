@@ -1715,7 +1715,7 @@ MÉCANIQUE : {facts_block}"""
                                                     keep=budget.npc_sentences)
                     if not npc_dialogue.broken(line):
                         break
-                if not line or npc_dialogue.overrides_player(line, snapshot["players"]):
+                if npc_dialogue.broken(line) or npc_dialogue.overrides_player(line, snapshot["players"]):
                     line = "Je préfère ne pas me prononcer."
                 await _set_declared_speaker("npc", interlocutor["id"], interlocutor["name"], interlocutor["mood"])
                 await _append_spoken_delta(" ".join(line.split()), flush=True)

@@ -142,6 +142,13 @@ class Table(unittest.TestCase):
         self.assertNotIn("TRAME", "".join(seen[-1]))
         self.assertNotIn("cache une lettre", "".join(seen[-1]))
 
+    def test_a_quoted_word_is_not_the_whole_answer(self):
+        say = npc_dialogue.spoken_line
+        self.assertEqual("Il a parlé d'un livre, rien de plus.", say("Il a parlé d'un « livre », rien de plus."))
+        self.assertEqual("Il a dit trois pièces par tête.", say("Il a dit « trois pièces par tête »."))
+        self.assertEqual("Je ne sais rien.", say("Elle hausse les épaules. « Je ne sais rien. »"))
+        self.assertEqual("Non", say("« Non », dit-elle en reculant."))
+
     def test_each_trade_has_its_own_lines(self):
         self.assertNotEqual(manner.lines({"role": "Sergent"}), manner.lines({"role": "Mendiant"}))
         _, user = npc_dialogue.dialogue_context(self.db, self.db.get_npc(self.paul["id"]), "Alba", "Salut", examples=True)
