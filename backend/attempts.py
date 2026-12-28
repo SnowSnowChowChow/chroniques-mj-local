@@ -194,6 +194,8 @@ def read(text: str, snapshot: dict[str, Any], *, moving: bool = False, to: dict[
     if not (_ME.search(text) or _ORDER.search(text)):
         return None
     present = snapshot.get("present_npcs") or []
+    if text.startswith("Je jauge ") and (judged := to or consequences.aimed(present, text)):
+        return Attempt("intuition", "SAG", "Intuition", 12, f"Jauger {judged['name']}", judged)
     why = impossible(text)
     if why:
         return Attempt("impossible", why_not=why)
@@ -345,7 +347,7 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
     if a.kind == "saccage":
         _scar(db, campaign_id, f"{a.what} : cassé par {name}")
         return [], [f"💥 {name} casse pour de bon : {a.what}."], "Montre la casse et le bruit. Les débris restent là."
-    clue = _clue(engine, campaign_id, a, text) if a.kind in ("fouille", "persuasion", "charme", "mensonge") else None
+    clue = _clue(engine, campaign_id, a, f"{text} regard voix") if a.kind == "intuition" else _clue(engine, campaign_id, a, text) if a.kind in ("fouille", "persuasion", "charme", "mensonge") else None
     if clue:
         a.dc = int(clue.get("dc") or a.dc)
         if a.kind == "fouille" and str(clue.get("skill")) in ("Perception", "Investigation", "Arcanes", "Intuition"):
@@ -375,6 +377,19 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
         else:
             facts.append(f"🔒 Rien ne cède : {a.what}. Le bruit a pu s'entendre.")
         order = "Dis ce qu'il y a derrière ou dedans, simplement, sans inventer de preuve contre quelqu'un." if won else "Montre le bruit et qui a pu l'entendre."
+    elif a.kind == "intuition":
+        fresh = db.get_npc(a.target["id"]) or a.target
+        if won and clue and str(clue.get("skill")) == "Intuition":
+            facts += engine.director.discover_clue(campaign_id, str(clue["id"]))[1]
+        elif won:
+            hides = bool(fresh.get("secrets")) and not fresh.get("secret_revealed")
+            facts.append(f"🧐 {a.target['name']} {'ne dit pas tout' if hides else 'a l’air sincère'}.")
+            order = ("Montre un seul signe net qui le trahit (un regard, une main, une hésitation), sans deviner ce qui est caché."
+                     if hides else "Rien ne cloche chez cette personne : dis-le simplement.")
+        else:
+            facts.append(f"🧐 {name} n'arrive pas à lire {a.target['name']}.")
+            order = "Il ne sait pas dire si cette personne ment : dis-le en une phrase, sans donner d'indice."
+        order += " Cette personne ne parle pas."
     elif a.kind == "escalade":
         facts.append(f"🧗 {name} passe." if won else _hurt(db, hero, max(1, engine.rng.randint(1, 4)), "tombe"))
     elif a.kind == "fouille":

@@ -127,6 +127,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "llm_temperature": 0.65,
     # Réflexion cachée du MJ avant chaque réponse, en jetons (62 par seconde environ). 0 : réponse immédiate.
     "llm_think_tokens": int(os.environ.get("MJ_THINK_TOKENS", "150")),
+    # Le tour en trois temps : le modèle traduit la phrase en fiche, le moteur tranche, chaque PNJ parle depuis sa seule fiche.
+    "gm_understand": os.environ.get("MJ_UNDERSTAND", "1") == "1",
+    "gm_cast": os.environ.get("MJ_CAST", "1") == "1",
     # Suites des mauvaises actions : « douce », « normale » ou « dure ».
     "severity": os.environ.get("MJ_SEVERITY", "normale"),
     "llm_num_ctx": int(os.environ.get("MJ_LLM_NUM_CTX", "16384")),

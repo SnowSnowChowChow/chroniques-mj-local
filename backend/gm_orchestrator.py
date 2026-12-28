@@ -26,7 +26,7 @@ from .database import Database, new_id
 from .llama_service import llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
-from . import (attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, manner, npc_dialogue, off_game, party,
+from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, manner, npc_dialogue, off_game, party,
                props, recall, rooms, social_memory, spellcraft, srd, topics, tv, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
@@ -488,7 +488,7 @@ class GMOrchestrator:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    def _build_stable_system_prompt(self, camp: dict[str, Any], *, resolved: bool = False) -> str:
+    def _build_stable_system_prompt(self, camp: dict[str, Any], *, resolved: bool = False, cast: bool = False) -> str:
         """Préfixe système compact et 100 % stable → ~90 %+ de réutilisation du KV cache GPU !"""
         mechanics = """1. Le moteur a déjà tranché. Aucun jet ni ordre mécanique. Commence par le résultat, ou par la parole du PNJ interpellé.""" if resolved else """
 1. Si le joueur frappe un adversaire vivant, ouvre le combat hors combat ou attaque pendant le combat :
@@ -498,6 +498,9 @@ class GMOrchestrator:
    [ROLL: stat=DEX skill=Discrétion dc=13 reason=Voler la clé]
    Pas de jet pour discuter ou saluer. Convaincre, mentir ou obtenir une faveur de quelqu'un qui n'y tient pas demande un jet :
    [ROLL: stat=CHA skill=Persuasion dc=13 reason=Le convaincre]"""
+        # Avec `cast`, le MJ ne fait que désigner qui réagit : chaque PNJ trouve ses mots dans sa propre fiche.
+        voices = """   [PNJ:NomExact|émotion] Quand un PNJ doit réagir de vive voix, désigne-le ainsi, seul sur sa ligne, suivi de ce qu'il cherche à faire en six mots au plus (« refuse et appelle la garde »). N'écris JAMAIS ses paroles, ni dans le récit ni ici : il les dira lui-même juste après. Deux PNJ au plus, seulement ceux que l'action concerne vraiment. Commence toujours par [NARRATEUR].""" if cast else """   [PNJ:NomExact|émotion] UNIQUEMENT les paroles prononcées à voix haute par ce PNJ (1re personne, ZÉRO geste/action/description dans [PNJ:...], pas même entre deux phrases : si le PNJ fait un geste au milieu de sa réplique, reviens à la ligne avec [NARRATEUR] puis [PNJ:...])."""
+        talk = "Aucune parole citée dans le récit" if cast else f"{manner.PLAIN}. Il attend qu'on l'interroge"
         return f"""Tu es le Maître du Jeu vocal d'un JDR en FRANÇAIS (immersif, nerveux, sans censure ni morale sur les thèmes sombres).
 
 UNIVERS : {camp['title']} ({camp['genre']} — {camp['tone']})
@@ -508,14 +511,14 @@ TRAME SECRÈTE MJ (ne jamais divulguer directement) : {camp['gm_secret_plot']}
 {mechanics}
 2. Sinon (ou si le Rapport Mécanique est fourni), narre directement avec ces balises (1 par ligne, SÉPARATION VOCALE ABSOLUE) :
    [NARRATEUR] Toute action, geste, regard, mouvement ou décor (voix du MJ, sans *astérisques* ni emojis).
-   [PNJ:NomExact|émotion] UNIQUEMENT les paroles prononcées à voix haute par ce PNJ (1re personne, ZÉRO geste/action/description dans [PNJ:...], pas même entre deux phrases : si le PNJ fait un geste au milieu de sa réplique, reviens à la ligne avec [NARRATEUR] puis [PNJ:...]).
+{voices}
 Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. Décris les conséquences et laisse la décision ouverte. Ne crée ni équipement ni richesse sans source. Le joueur décide de son héros : n'annule jamais son action et ne la remplace pas par une autre, montre ce qu'elle produit. Si sa phrase est incompréhensible (dictée ratée), dis en une phrase que tu n'as pas compris, demande de répéter, et rien ne se passe. Ne fais pas parler les morts, les absents ou un PNJ resté à distance quand le groupe s'éloigne dans un recoin (ruisseau, étage, arrière-cour).
 3. ANTI-RÉPÉTITION & COHÉRENCE PHYSIQUE :
    - INTERDIT de répéter la météo (ex: brume), la même phrase d'ouverture ou une réplique déjà dite par un PNJ : chaque tour DOIT apporter une information neuve ou faire progresser concrètement la situation.
    - Hors OTAGES listés, les postures temporaires (arme sous la gorge, main levée, accroupi) cessent dès que le personnage change d'action ou se déplace : ne les répète jamais aux tours suivants.
    - Une porte n'est fermée à clé que si le lieu ou un fait le dit. Si `move_to_location` est rempli, le récit montre le groupe arrivé ; si le passage est bloqué, laisse-le vide.
    - Récit au présent, jamais au passé simple. Un objet reste où il a été posé et une porte comme on l'a laissée. Un PNJ ne commence pas un geste pour l'annuler aussitôt (sortir un livre puis refuser de l'ouvrir).
-   - {manner.PLAIN}. Il attend qu'on l'interroge : il ne propose pas de lui-même un secret ou un soupçon, encore moins si la personne concernée est dans la pièce. Hors de sa fiche, il n'invente ni fait, ni chiffre, ni témoin : il dit qu'il ne sait pas.
+   - {talk} : il ne propose pas de lui-même un secret ou un soupçon, encore moins si la personne concernée est dans la pièce. Hors de sa fiche, il n'invente ni fait, ni chiffre, ni témoin : il dit qu'il ne sait pas.
    - Un indice qui demande un jet ne se montre pas avant : à l'arrivée quelque part, décris le lieu sans l'objet suspect. Un PNJ ne remet de l'argent que si MÉCANIQUE le dit.
    - Pas de mesure inutile (centimètres, demi-pas) ni de détail déjà donné. Réponse à la mesure de l'action, sans question finale rituelle. Aucun anglicisme, aucun mot anglais. Respecte strictement les jets, PV, le DIRECTEUR D'HISTOIRE et les secrets PNJ : ne révèle JAMAIS [CACHE] tant que [CRAQUAGE] n'est pas satisfait. Si un ⚠️ ÉVÉNEMENT OBLIGATOIRE est donné, mets-le en scène immédiatement !
    INTERDIT absolu d'écrire une réflexion, analyse ou note interne (jamais de [réflexion], [analyse], [note], <think>).
@@ -545,6 +548,8 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         goal: dict[str, Any] | None = None,
         choices: list[dict[str, Any]] | None = None,
         entered: bool = False,
+        sense: str = "",
+        cast: bool = False,
     ) -> str:
         """Ordonné du PLUS STABLE (début -> KV cache hit) au PLUS DYNAMIQUE (fin -> seul delta préfillé)."""
         camp = snapshot["campaign"]
@@ -571,6 +576,8 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                 hidden = (n.get("secrets") if topics.may_crack(n, player_text, facts)
                           else "il cache quelque chose. Si on insiste, il ment simplement ou dit qu'il ne veut pas en parler, sans allusion")
                 secret_part = f" [CACHE]: {hidden}{crack}" if n.get("secrets") else ""
+            if cast:
+                knows_part = secret_part = ""  # Ce qu'il sait et ce qu'il cache ne regardent que lui.
             soc = social_memory.format_npc_social_knowledge(self.db, camp["id"], n)
             soc_bits = []
             if soc["direct"]:
@@ -835,7 +842,7 @@ Si le joueur part ou s'écarte vers un sous-lieu (ex: ruisseau, arrière-cour), 
 MÉMOIRE INSTANTANÉE DE LA SCÈNE ({len(history_lines)} répliques) :
 {history or '(Début)'}
 COMBAT : {combat_block}{captives_line}{events_line}{past}
-ACTION ({actual_pname}) : "{player_text}"
+ACTION ({actual_pname}) : "{player_text}"{f" (compris : {sense})" if sense else ""}
 {frame}
 MÉCANIQUE : {facts_block}"""
 
@@ -1020,6 +1027,8 @@ MÉCANIQUE : {facts_block}"""
         heard: str = "",
         thought: int = 1,
         free_way: bool = False,
+        cast: Callable[[dict[str, Any], str, str], Awaitable[str]] | None = None,
+        answers: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Exécute une passe LLM streamée couplée en parallèle au worker FasterQwen3TTS sub-seconde."""
         loc_id = snapshot["campaign"].get("current_location_id", "")
@@ -1174,6 +1183,7 @@ MÉCANIQUE : {facts_block}"""
         npc_block_said = ""  # paroles déjà reçues dans la réplique en cours
         npc_citing = False  # guillemets internes à la réplique : « il m'a dit : « … » »
         pending_line = ""
+        cues: list[dict[str, Any]] = []  # les PNJ que le récit fait réagir, avec leur intention
 
         # Phrases récentes (6 derniers messages MJ/PNJ) pour bloquer le perroquet mot-pour-mot
         recent_sentences_norm: set[str] = set()
@@ -1521,6 +1531,32 @@ MÉCANIQUE : {facts_block}"""
             await _drain_pending_line(flush=True)
             await _close_active_msg()
 
+        async def _cue(role: str, sp_id: str, sp_name: str, emotion: str, hint: str) -> None:
+            """Le récit désigne qui réagit. Ses paroles viendront de sa fiche, une fois le récit fini."""
+            nonlocal in_meta_mode
+            await _finish_current_speaker()
+            await _set_declared_speaker("narrator", "narrator", "Maître du Jeu", "grave et immersif")
+            cues.append({"role": role, "id": sp_id, "name": sp_name, "emotion": emotion, "hint": hint})
+            in_meta_mode = "cue"
+
+        async def _speak_cues() -> None:
+            """Au plus deux PNJ, celui à qui le joueur parle d'abord. Chacun ne connaît que sa fiche et ce qu'il vient de voir."""
+            if answers and answers["id"] not in {c["id"] for c in cues}:
+                cues.insert(0, {"role": "npc", "id": answers["id"], "name": answers["name"], "emotion": answers.get("mood") or "expressif", "hint": ""})
+            for cue in list({c["id"]: c for c in cues}.values())[:2]:
+                told = " ".join(m["text"] for m in saved_messages)
+                for _ in range(2):
+                    gate.wrong, gate.used, before = None, False, len(saved_messages)
+                    line = await cast(cue, cue["hint"].strip(" .\n"), told)
+                    if not line:
+                        break
+                    await _set_declared_speaker(cue["role"], cue["id"], cue["name"], cue["emotion"])
+                    await _append_spoken_delta(line, flush=True)
+                    await _finish_current_speaker()
+                    if len(saved_messages) > before or not gate.wrong:
+                        break
+                    told += f" (Ne dis pas « {gate.wrong[0][:160]} » : c'est faux, {gate.wrong[1]}.)"
+
         async def _process_line_header(line: str, is_complete_line: bool) -> bool:
             """Traite une ligne qui commence par `[` dès que `]` est reçu (ou fin de ligne).
             Retourne True si on doit interrompre le stream (cas `[ROLL: ...]`)."""
@@ -1600,6 +1636,9 @@ MÉCANIQUE : {facts_block}"""
                     await _finish_current_speaker()
                     in_meta_mode = "" if is_complete_line else "ignore"
                     return False
+                if cast:
+                    await _cue(role, sp_id, sp_name, emo, rest)
+                    return False
                 await _set_declared_speaker(role, sp_id, sp_name, emo)
                 if rest:
                     await _append_spoken_delta(rest)
@@ -1612,8 +1651,11 @@ MÉCANIQUE : {facts_block}"""
                 matched_npc = _match_inline_present_npc(cand_name)
                 if matched_npc:
                     in_meta_mode = ""
-                    await _set_declared_speaker("npc", matched_npc["id"], matched_npc["name"], matched_npc.get("mood") or "expressif")
                     rest = m_bare.group(2)
+                    if cast:
+                        await _cue("npc", matched_npc["id"], matched_npc["name"], matched_npc.get("mood") or "expressif", rest or "")
+                        return False
+                    await _set_declared_speaker("npc", matched_npc["id"], matched_npc["name"], matched_npc.get("mood") or "expressif")
                     if rest:
                         await _append_spoken_delta(rest + gap)
                     return False
@@ -1627,7 +1669,9 @@ MÉCANIQUE : {facts_block}"""
                     return False
 
             # Pas une balise reconnue : traiter comme texte normal
-            if in_meta_mode == "state":
+            if in_meta_mode == "cue":
+                cues[-1]["hint"] += line
+            elif in_meta_mode == "state":
                 meta_state_raw += line
             elif in_meta_mode == "memory":
                 meta_memory_raw += line
@@ -1710,7 +1754,7 @@ MÉCANIQUE : {facts_block}"""
                                 should_stop = await _process_line_header(line_buf, is_newline)
                                 line_buf = ""
                                 header_resolved = not is_newline
-                                if is_newline and in_meta_mode == "ignore":
+                                if is_newline and in_meta_mode in ("ignore", "cue"):
                                     in_meta_mode = ""
                                 if should_stop:
                                     break
@@ -1718,7 +1762,7 @@ MÉCANIQUE : {facts_block}"""
                                 should_stop = await _process_line_header(line_buf, is_newline)
                                 line_buf = ""
                                 header_resolved = not is_newline
-                                if is_newline and in_meta_mode == "ignore":
+                                if is_newline and in_meta_mode in ("ignore", "cue"):
                                     in_meta_mode = ""
                                 if should_stop:
                                     break
@@ -1727,7 +1771,10 @@ MÉCANIQUE : {facts_block}"""
                             header_resolved = not is_newline
                             chunk_out = line_buf + (" " if is_newline else "")
                             line_buf = ""
-                            if in_meta_mode == "state":
+                            if in_meta_mode == "cue":
+                                cues[-1]["hint"] += chunk_out
+                                in_meta_mode = "" if is_newline else "cue"
+                            elif in_meta_mode == "state":
                                 meta_state_raw += chunk_out + ("\n" if is_newline else "")
                             elif in_meta_mode == "memory":
                                 meta_memory_raw += chunk_out
@@ -1740,7 +1787,9 @@ MÉCANIQUE : {facts_block}"""
                     else:
                         # Suite d'une ligne déjà résolue
                         chunk_out = seg + (" " if is_newline else "")
-                        if in_meta_mode == "state":
+                        if in_meta_mode == "cue":
+                            cues[-1]["hint"] += chunk_out
+                        elif in_meta_mode == "state":
                             meta_state_raw += seg + ("\n" if is_newline else "")
                         elif in_meta_mode == "memory":
                             meta_memory_raw += chunk_out
@@ -1753,7 +1802,7 @@ MÉCANIQUE : {facts_block}"""
                             header_resolved = False
                             line_started_with_bracket = False
                             line_buf = ""
-                            if in_meta_mode == "ignore":
+                            if in_meta_mode in ("ignore", "cue"):
                                 in_meta_mode = ""
 
                 if intercept_plan is not None:
@@ -1771,6 +1820,8 @@ MÉCANIQUE : {facts_block}"""
                     await _activate_voice("narrator", "narrator", "Maître du Jeu", "grave et immersif")
                     await _publish_delta(missed + " ")
                     await _finish_current_speaker()
+                if cast and not interlocutor:
+                    await _speak_cues()
         except Exception as exc:
             logger.exception("Erreur pendant le stream LLM: %s", exc)
             if not saved_messages and intercept_plan is None:
@@ -2115,6 +2166,20 @@ MÉCANIQUE : {facts_block}"""
                 "timings": {},
             }
 
+        # COMPRENDRE : le modèle traduit la phrase en fiche. Les règles lisent ensuite `player_text`, sans ambiguïté ;
+        # `spoken` reste ce que le joueur a dit : c'est ce qui s'affiche, se raconte et s'entend.
+        spoken, meaning, routed = player_text, understand.Meaning(), False
+        if action_type == "narrative" and player and player_text.strip() and settings.get("gm_understand"):
+            await _emit({"type": "gm_status", "status": "thinking", "detail": "Le MJ vous écoute…"})
+            meaning = await understand.understand(snapshot, player, player_text)
+            player_text = meaning.text or player_text
+            if interlocutor and meaning.text and any(a.kind not in understand.SPEECH for a in meaning.acts) and not spoken.lstrip().startswith("@"):
+                interlocutor = None  # « Rodrik, je t'attaque » : il parle, mais surtout il agit.
+            elif not interlocutor and meaning.to and int(player["hp"]) > 0:
+                interlocutor, speech, routed = meaning.to, spoken, True
+        words = (meaning.text if meaning.acts else speech) if interlocutor else speech
+        answers = meaning.listener if settings.get("gm_cast") else None
+
         started_in_combat = bool((snapshot.get("combat") or {}).get("active"))
         gesture, target = "", None
         friend_hit = missing = None
@@ -2135,8 +2200,8 @@ MÉCANIQUE : {facts_block}"""
                                                      (target_id or "") if action_type == "combat_attack" else "")
                 if gesture == "absent":
                     missing, gesture, target = target, "", None
-                elif not gesture and action_type == "narrative" and (away := npc_dialogue.absent(snapshot, player_text)) and away[
-                        "id"] not in {c["id"] for c in party.called(self.engine, snapshot, player_text)}:
+                elif not gesture and action_type == "narrative" and (away := npc_dialogue.absent(snapshot, spoken)) and away[
+                        "id"] not in {c["id"] for c in party.called(self.engine, snapshot, spoken)}:
                     missing = away
             if action_type == "combat_attack":
                 if target:
@@ -2177,9 +2242,9 @@ MÉCANIQUE : {facts_block}"""
         if (started_in_combat and action_type == "narrative" and player and int(player["hp"]) > 0 and not (interlocutor or spell or no_spell)
                 and (waiting := self.engine.waits_for(campaign_id, actual_pid))
                 and self._spends_turn(snapshot, player, player_text, gesture, friend_hit)):
-            return await self._too_early(campaign_id, actual_pname, waiting, player_text, skipped, _emit)
+            return await self._too_early(campaign_id, actual_pname, waiting, spoken, skipped, _emit)
         if not skipped[1]:
-            self.db.push_undo(campaign_id, f"{actual_pname} : {player_text}")
+            self.db.push_undo(campaign_id, f"{actual_pname} : {spoken}")
         cast_done: tuple[list[dict[str, Any]], list[str]] | None = None
         if action_type == "narrative" and (spell or no_spell):
             corpse = combat_intent.fallen(player_text, snapshot["combat"].get("combatants") or []) if (
@@ -2191,15 +2256,15 @@ MÉCANIQUE : {facts_block}"""
                     if not skipped[1]:
                         self.db.pop_undo(campaign_id)
                     said = " ".join(f.lstrip("✋⏳ ") for f in cast_done[1])
-                    answer = await self._say_off_game(campaign_id, said, {"question": player_text, "asked_by": actual_pname}, _emit)
+                    answer = await self._say_off_game(campaign_id, said, {"question": spoken, "asked_by": actual_pname}, _emit)
                     return {"player_message": None, "rolls": skipped[0], "facts": skipped[1] + cast_done[1], "messages": [],
                             "assistant": answer, "suggested_actions": [], "state": self.engine.get_snapshot(campaign_id), "timings": {}}
         quotes = []
         if action_type == "narrative" and re.match(
             r"^\s*(?:quel(?:le)?s?\b|qu['’]ai-je\b|qu['’]est[- ]ce que\b|rappelle[- ]moi\b|à qui\b|que (?:t['’])?ai-je\b)",
-            player_text, re.I,
-        ) and re.search(r"\b(?:ai-je|j['’]ai\s+(?:dit|jur[ée])|promis(?:e|es|s)?|promesses?|juré|engagements?)\b", player_text, re.I):
-            quotes = self.memory.commitments(campaign_id, actual_pid, player_text)
+            spoken, re.I,
+        ) and re.search(r"\b(?:ai-je|j['’]ai\s+(?:dit|jur[ée])|promis(?:e|es|s)?|promesses?|juré|engagements?)\b", spoken, re.I):
+            quotes = self.memory.commitments(campaign_id, actual_pid, spoken)
         turn_director_events = [] if quotes or interlocutor else self.engine.director.consume_pending_events(campaign_id)
 
         # 1. Enregistrer et diffuser immédiatement le message du joueur
@@ -2209,7 +2274,7 @@ MÉCANIQUE : {facts_block}"""
                 "role": "player",
                 "speaker_id": actual_pid,
                 "speaker_name": actual_pname,
-                "text": player_text,
+                "text": spoken,
                 "location_id": loc_id,
             },
         )
@@ -2226,7 +2291,7 @@ MÉCANIQUE : {facts_block}"""
         entity_ids = [loc_id] + [n["id"] for n in snapshot["present_npcs"]]
         recalled = [] if interlocutor else await self.memory.recall(
             campaign_id=campaign_id,
-            query=f"{actual_pname}: {player_text}",
+            query=f"{actual_pname}: {spoken}",
             entity_ids=entity_ids,
             top_k=6,
         )
@@ -2298,10 +2363,10 @@ MÉCANIQUE : {facts_block}"""
                 await _emit({"type": "mechanics", "rolls": [], "facts": entered})
                 await _emit({"type": "state_update", "state": snapshot})
         if action_type == "narrative" and not (gesture or friend_hit or interlocutor or quotes or started_in_combat):
-            called = party.called(self.engine, snapshot, player_text)
+            called = party.called(self.engine, snapshot, spoken)
             goal = None if entered else party.destination(self.engine, snapshot, player_text) or rooms.leaving(snapshot, player_text)
             choices = [] if goal or entered else party.crossroads(self.engine, snapshot, player_text)
-            facts.extend(party.light(snapshot["players"], player_text))
+            facts.extend(party.light(snapshot["players"], spoken))
             if choices:
                 party.show_ways(self.db, campaign_id, loc_id)
         # Le jeu rend son verdict avant le récit : impossible, réussi, ou joué aux dés.
@@ -2309,16 +2374,17 @@ MÉCANIQUE : {facts_block}"""
         if not attempt and action_type == "narrative" and player and int(player["hp"]) > 0 and not (
                 gesture or friend_hit or looting or shared or interlocutor or quotes or facts
                 or combat_intent.threatens(player_text) or _drunk_potion(player, player_text)):
-            lacking = attempts.unowned(self.db, campaign_id, snapshot, player_text)
+            lacking = attempts.unowned(self.db, campaign_id, snapshot, spoken)
             attempt = attempts.Attempt("impossible", why_not=f"personne dans le groupe n'a de {lacking}") if lacking else attempts.read(
                 player_text, snapshot, moving=bool(goal or choices or combat_intent.moves(player_text)))
             if started_in_combat and attempt and attempt.kind not in attempts.MID_FIGHT:
                 attempt = None
         # Marchander ou convaincre se joue aux dés, même en parlant directement à quelqu'un.
         outcome = ""
-        if interlocutor and player and int(player["hp"]) > 0 and not started_in_combat and consequences.read_words(speech)[1] not in ("insulte", "menace"):
-            tried = attempts.read(speech, snapshot, to=interlocutor)
-            if tried and tried.kind in ("marchandage", "persuasion") and (tried.target or {}).get("id") == interlocutor["id"]:
+        if interlocutor and player and int(player["hp"]) > 0 and not started_in_combat and consequences.read_words(words)[1] not in ("insulte", "menace"):
+            tried = attempts.read(words, snapshot, to=interlocutor)
+            if tried and tried.kind in ("marchandage", "persuasion", *(("mensonge", "charme") if meaning.acts else ())) and (
+                    (tried.target or {}).get("id") == interlocutor["id"] or meaning.acts and tried.extra.get("watch")):
                 rolls, facts, outcome = attempts.resolve(self.engine, campaign_id, player, tried, speech, snapshot)
                 outcome += "".join(f" Il apprend ceci au héros : {f}" for f in facts if f.startswith("🔎"))
                 facts.extend(self.engine.director.process_turn_mechanics(campaign_id, rolls=rolls)[0])
@@ -2376,7 +2442,7 @@ MÉCANIQUE : {facts_block}"""
             await _emit({"type": "state_update", "state": snapshot})
 
         elif attempt:
-            rolls, facts, weight = attempts.resolve(self.engine, campaign_id, player, attempt, player_text, snapshot)
+            rolls, facts, weight = attempts.resolve(self.engine, campaign_id, player, attempt, player_text if player_text == spoken else f"{player_text} {spoken}", snapshot)
             allow_roll, weighed = False, True
             d_facts, d_events = self.engine.director.process_turn_mechanics(campaign_id, rolls=rolls)
             facts.extend(d_facts)
@@ -2503,14 +2569,14 @@ MÉCANIQUE : {facts_block}"""
                     snapshot = self.engine.get_snapshot(campaign_id)
                     await _emit({"type": "mechanics", "rolls": c_rolls, "facts": c_facts})
                     await _emit({"type": "state_update", "state": snapshot})
-        elif player and interlocutor and consequences.read_words(speech)[1] in ("insulte", "menace"):
+        elif player and interlocutor and consequences.read_words(words)[1] in ("insulte", "menace"):
             # Parler à quelqu'un n'autorise pas tout : l'insulte et la menace comptent aussi en dialogue direct.
             t_rolls = []
-            if consequences.read_words(speech)[1] == "menace":
+            if consequences.read_words(words)[1] == "menace":
                 t_roll, t_fact = self._threat(campaign_id, player, interlocutor)
                 t_rolls, facts = [t_roll], facts + [t_fact]
             c_rolls, c_facts, _ = consequences.apply(
-                self.engine, campaign_id, scene_before, player, speech, target=interlocutor, rolls=t_rolls)
+                self.engine, campaign_id, scene_before, player, words, target=interlocutor, rolls=t_rolls)
             c_rolls = t_rolls + c_rolls
             rolls, facts, weighed = rolls + c_rolls, facts + c_facts, True
             interlocutor = self.db.get_npc(interlocutor["id"])
@@ -2542,17 +2608,22 @@ MÉCANIQUE : {facts_block}"""
             """Longueur permise, recalculée quand le moteur a parlé."""
             if final:
                 return brevity.Budget(10, 210, why="l'épilogue de toute la partie")
-            return brevity.plan(player_text, facts, fighting=bool((snapshot.get("combat") or {}).get("active")) or started_in_combat,
+            return brevity.plan(spoken, facts, fighting=bool((snapshot.get("combat") or {}).get("active")) or started_in_combat,
                                 events=bool(turn_director_events), arriving=bool(goal or entered), choices=len(choices),
-                                trivial=not interlocutor and consequences.read_words(player_text)[1] == "banal",
+                                trivial=not interlocutor and consequences.read_words(spoken)[1] == "banal",
                                 discovering=self._discovering(snapshot, player_text, goal, choices),
                                 level=consequences.weigh(player_text, victim, gesture)[0] if weight or gesture in (
                                     "attack", "seize", "execute") else 0)
 
         budget = sized()
+        if meaning.to and budget.npc_sentences == 3:
+            budget.npc_sentences, budget.npc_words = 2, 40  # Une question simple : deux phrases suffisent.
         if interlocutor and talks.get(interlocutor["id"], {}).get("end"):
             budget.npc_words = 60  # Il prend congé : une phrase de plus.
         near = frozenset(c["id"] for c in called or [])
+        confided: list[str] = []  # Les PNJ dont le secret a vraiment été dit pendant ce tour.
+        cast = None if quotes or final or not settings.get("gm_cast") else self._company(
+            campaign_id, actual_pname, player, spoken, meaning, answers, budget, facts, talks, confided)
         # 4. Passe principale streamée (1 passe si pas de jet ; 2e passe ultra-rapide sur KV-cache si [ROLL:])
         if interlocutor:
             allow_roll = False
@@ -2567,6 +2638,8 @@ MÉCANIQUE : {facts_block}"""
                                      interlocutor, speech),
                 outcome=outcome, deals=attempts.deals(snapshot["campaign"]),
                 room="Vous êtes seuls avec les héros, personne d'autre n'entend." if rooms.inside(snapshot["campaign"]) else "",
+                secret=bool(meaning.acts) and topics.may_crack(interlocutor, spoken, facts),
+                **self._stage(snapshot, interlocutor, spoken, facts, meaning.sense),
             )
         elif quotes:
             allow_roll = False
@@ -2581,13 +2654,15 @@ MÉCANIQUE : {facts_block}"""
             )
 
         else:
-            system_prompt = self._build_stable_system_prompt(snapshot["campaign"], resolved=not allow_roll)
+            system_prompt = self._build_stable_system_prompt(snapshot["campaign"], resolved=not allow_roll, cast=bool(cast))
             user_prompt = self._build_dynamic_user_prompt(
                 snapshot=snapshot,
                 recalled_memories=recalled,
                 actual_pid=actual_pid,
                 actual_pname=actual_pname,
-                player_text=player_text,
+                player_text=spoken,
+                sense=meaning.sense,
+                cast=bool(cast),
                 facts=facts,
                 allow_roll=allow_roll,
                 director_events=turn_director_events,
@@ -2613,7 +2688,7 @@ MÉCANIQUE : {facts_block}"""
             facts=facts,
             budget=budget,
             called=near,
-            heard=player_text, free_way=bool(goal),
+            heard=spoken, free_way=bool(goal), cast=cast, answers=answers,
         )
 
         # Si le LLM a demandé un [ROLL:] / [COMBAT_START:] en ligne 1 (~0,35 s) :
@@ -2630,7 +2705,7 @@ MÉCANIQUE : {facts_block}"""
                 if not skipped[1]:
                     self.db.pop_undo(campaign_id)
                     await _emit({"type": "state_update", "state": self.engine.get_snapshot(campaign_id)})
-                return await self._too_early(campaign_id, actual_pname, waiting, player_text, skipped, _emit)
+                return await self._too_early(campaign_id, actual_pname, waiting, spoken, skipped, _emit)
             if struck:
                 # Un coup décrit librement vaut le bouton « Attaquer » : jet d'attaque, dégâts, conséquences.
                 acting, gesture, target = False, "attack", struck
@@ -2676,7 +2751,9 @@ MÉCANIQUE : {facts_block}"""
                 recalled_memories=recalled,
                 actual_pid=actual_pid,
                 actual_pname=actual_pname,
-                player_text=player_text,
+                player_text=spoken,
+                sense=meaning.sense,
+                cast=bool(cast),
                 facts=facts,
                 allow_roll=False,
                 director_events=turn_director_events,
@@ -2690,7 +2767,7 @@ MÉCANIQUE : {facts_block}"""
             pass_res = await self._run_streamed_pass(
                 campaign_id=campaign_id,
                 snapshot=snapshot,
-                system_prompt=self._build_stable_system_prompt(snapshot["campaign"], resolved=True),
+                system_prompt=self._build_stable_system_prompt(snapshot["campaign"], resolved=True, cast=bool(cast)),
                 user_prompt=user_prompt_p2,
                 actual_pid=actual_pid,
                 rolls_for_first_msg=rolls,
@@ -2700,7 +2777,7 @@ MÉCANIQUE : {facts_block}"""
                 facts=facts,
                 budget=budget,
                 called=near,
-                heard=player_text, free_way=bool(goal),
+                heard=spoken, free_way=bool(goal), cast=cast, answers=answers,
                 thought=3,
             )
 
@@ -2710,7 +2787,7 @@ MÉCANIQUE : {facts_block}"""
                 campaign_id=campaign_id, snapshot=snapshot, actual_pid=actual_pid,
                 system_prompt="Raconte en français en deux phrases le résultat fourni. Commence par [NARRATEUR]. "
                               "Aucun chiffre, aucune autre balise, aucun jet, aucune autre action.",
-                user_prompt=f"{actual_pname} tente ceci : {player_text}\nRésultat définitif : "
+                user_prompt=f"{actual_pname} tente ceci : {spoken}\nRésultat définitif : "
                             + (blows.describe(facts) or " ".join(f for f in facts if f.startswith("Jet de "))
                                or next(iter(facts), "Aucun effet confirmé.")),
                 rolls_for_first_msg=rolls, allow_roll=False, emit=_emit, t_turn_start=t_turn_start, facts=facts,
@@ -2721,13 +2798,18 @@ MÉCANIQUE : {facts_block}"""
             # Tout a été écarté ou rien n'est venu : on redemande une fois plutôt que d'afficher un silence.
             pass_res = await self._run_streamed_pass(
                 campaign_id=campaign_id, snapshot=snapshot, actual_pid=actual_pid,
-                system_prompt=self._build_stable_system_prompt(snapshot["campaign"], resolved=True),
+                system_prompt=self._build_stable_system_prompt(snapshot["campaign"], resolved=True, cast=bool(cast)),
                 user_prompt=user_prompt, rolls_for_first_msg=rolls, allow_roll=False, emit=_emit,
-                t_turn_start=t_turn_start, facts=facts, budget=sized(), called=near, heard=player_text, free_way=bool(goal), thought=3)
+                t_turn_start=t_turn_start, facts=facts, budget=sized(), called=near, heard=spoken, free_way=bool(goal), cast=cast, answers=answers, thought=3)
         saved_messages = pass_res["messages"]
+        read_as, player_text = player_text, spoken  # Le tour est joué : la suite relit ce que le joueur a vraiment dit.
         if interlocutor and saved_messages and saved_messages[0]["speaker_id"] == interlocutor["id"]:
             npc_dialogue.record(self.db, interlocutor, actual_pname, speech, saved_messages[0]["text"])
             pass_res["state_patch"] = {"elapsed_minutes": 1}
+            if meaning.acts and self._told_secret(interlocutor, saved_messages[0]["text"], spoken, facts):
+                confided.append(interlocutor["name"])
+        if cast:
+            pass_res["state_patch"] = {**(pass_res.get("state_patch") or {}), "secrets_cracked": confided}
         if not saved_messages:
             fb_text = blows.describe(facts)
             check = next((r for r in rolls if "skill" in r), None)
@@ -2784,7 +2866,7 @@ MÉCANIQUE : {facts_block}"""
                 end_facts.extend(a_facts)
             else:
                 end_facts.extend(self.engine.join_combat(campaign_id, joining, narrated_turn_text))
-            if player and not weighed and not speaking_only and not started_in_combat and consequences.uncertain(
+            if player and not meaning.acts and not weighed and not speaking_only and not started_in_combat and consequences.uncertain(
                     consequences.weigh(player_text, None)[1]):
                 # Le MJ n'a pas demandé de jet : l'acte a eu lieu au vu de tous.
                 c_rolls, c_facts, _ = consequences.apply(self.engine, campaign_id, scene_before, player, player_text)
@@ -2966,13 +3048,13 @@ MÉCANIQUE : {facts_block}"""
 
         # 5b. Synchronisation Narration ↔ SQLite (P1 #1) + Mémoire Sociale PNJ (P1 #2 / P2 #4)
         if not quotes:
-            if not interlocutor:
+            if not interlocutor or routed:
                 rec_facts, rec_prog = self.engine.director.reconcile_narration_with_state(
                     campaign_id,
                     player_text,
                     narrated_turn_text,
                     had_failed_roll=had_failed,
-                    did_move=moved_loc or bool(entered),
+                    did_move=moved_loc or bool(entered) or routed,
                 )
                 end_facts.extend(rec_facts)
                 made_story_progress = made_story_progress or rec_prog
@@ -3067,6 +3149,55 @@ MÉCANIQUE : {facts_block}"""
             "state": final_snapshot,
             "timings": timings,
         }
+
+    @staticmethod
+    def _stage(snapshot: dict[str, Any], npc: dict[str, Any], text: str, facts: list[str], sense: str) -> dict[str, Any]:
+        """Ce qu'un PNJ a sous les yeux : les dernières paroles dites ici. Rien de la trame ni des fiches des autres."""
+        if not settings.get("gm_cast"):
+            return {}
+        here = snapshot["campaign"].get("current_location_id", "")
+        # Ce que ses proches viennent de dire devant lui ; ses propres échanges lui sont déjà donnés.
+        near = [m for m in (snapshot.get("messages") or [])[-8:] if m.get("location_id") in ("", None, here)]
+        return {"scene": [f"{m.get('speaker_name') or 'Récit'} : {m['text'][:240]}" for m in near[-5:]] + ([f"(il veut dire : {sense})"] if sense else []),
+                "examples": True}
+
+    @staticmethod
+    def _told_secret(npc: dict[str, Any], line: str, text: str, facts: list[str]) -> bool:
+        """Il vient de lâcher son secret : ses paroles en reprennent l'essentiel, et il y avait de quoi le faire parler."""
+        if npc.get("secret_revealed") or not npc.get("secrets") or not topics.may_crack(npc, text, facts):
+            return False
+        secret = topics._ideas(npc["secrets"]) - topics._ideas(npc["name"])
+        return len(secret & topics._ideas(line)) >= max(3, 0.3 * len(secret))
+
+    def _company(self, campaign_id: str, hero: str, player: dict[str, Any] | None, text: str, meaning: understand.Meaning,
+                 answers: dict[str, Any] | None, budget: brevity.Budget, facts: list[str], talks: dict[str, Any],
+                 confided: list[str]) -> Callable[[dict[str, Any], str, str], Awaitable[str]]:
+        """RACONTER : la voix des PNJ. Chaque réplique est demandée à part, avec la seule fiche de celui qui parle."""
+        async def speak(cue: dict[str, Any], hint: str, told: str) -> str:
+            snapshot = self.engine.get_snapshot(campaign_id)
+            npc = self.db.get_npc(cue["id"]) or npc_dialogue.stranger(cue["name"], campaign_id)
+            asked = bool(answers and answers["id"] == npc["id"])
+            if any(a.kind == "jauger" and a.who and a.who["id"] == npc["id"] for a in meaning.acts):
+                return ""  # On l'observe sans rien lui dire : elle n'a rien à répondre.
+            plan = talks.get(npc["id"]) or {}
+            happened = " ".join(x for x in (told[-700:], blows.describe(facts)) if x) or meaning.sense
+            system, user = npc_dialogue.dialogue_context(
+                self.db, npc, hero, text, race=(player or {}).get("race", ""), place=(snapshot.get("current_location") or {}).get("name", ""),
+                told=plan.get("told") or (), left=(plan.get("left") or ()) if asked else (), ending=topics.order(plan) if asked and plan else "",
+                deals=attempts.deals(snapshot["campaign"]), happened=happened,
+                hint=re.sub(r"[«»\"\[\]]", "", hint)[:90], secret=topics.may_crack(npc, text, facts),
+                room="Vous êtes seuls avec les héros, personne d'autre n'entend." if rooms.inside(snapshot["campaign"]) else "",
+                **self._stage(snapshot, npc, text, facts, meaning.sense))
+            think = max(0, int(settings.get("llm_think_tokens", 0) or 0)) // 3
+            answer = await llama_service.chat(system_prompt=system, user_prompt=user, max_tokens=60 + 2 * budget.npc_words,
+                                              temperature=0.55, think=think)
+            line = npc_dialogue.spoken_line(blows.latin_only(answer), text, keep=budget.npc_sentences if asked else 2)
+            if not line or npc_dialogue.overrides_player(line, snapshot["players"]):
+                return "Je préfère ne pas me prononcer." if asked else ""
+            if self._told_secret(npc, line, text, facts):
+                confided.append(npc["name"])
+            return " ".join(line.split())
+        return speak
 
     async def _refresh_campaign_recap(self, campaign_id: str, msg_count: int) -> None:
         """Met à jour en tâche de fond la Chronique Globale glissante (`campaign_recap`, ~180 mots max)."""

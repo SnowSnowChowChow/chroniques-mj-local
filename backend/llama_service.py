@@ -282,6 +282,7 @@ class LlamaServerManager:
         stop: list[str] | None = None,
         json_mode: bool = False,
         think: int = 0,
+        schema: dict[str, Any] | None = None,
     ) -> AsyncIterator[str]:
         """Streame les tokens générés de façon sérialisée (protège le slot unique -np 1 et le KV-cache)."""
         async with self._infer_lock:
@@ -293,6 +294,7 @@ class LlamaServerManager:
                 stop=stop,
                 json_mode=json_mode,
                 think=think,
+                schema=schema,
             ):
                 yield tok
 
@@ -305,6 +307,7 @@ class LlamaServerManager:
         stop: list[str] | None = None,
         json_mode: bool = False,
         think: int = 0,
+        schema: dict[str, Any] | None = None,
     ) -> AsyncIterator[str]:
         """Streame les tokens générés depuis llama-server (ou Ollama en repli transparent)."""
         backend = self.active_backend()
@@ -333,6 +336,9 @@ class LlamaServerManager:
                 }
                 if json_mode:
                     payload["response_format"] = {"type": "json_object"}
+                if schema:
+                    # La grammaire ferme la liste des réponses : le modèle ne peut pas nommer quelqu'un qui n'est pas là.
+                    payload["response_format"] = {"type": "json_schema", "json_schema": {"name": "fiche", "strict": True, "schema": schema}}
                 if stop:
                     payload["stop"] = stop
 
@@ -383,6 +389,8 @@ class LlamaServerManager:
             payload["options"]["stop"] = stop
         if json_mode:
             payload["format"] = "json"
+        if schema:
+            payload["format"] = schema
         if is_reasoning:
             payload["think"] = False
 
@@ -410,6 +418,7 @@ class LlamaServerManager:
         max_tokens: int = 900,
         json_mode: bool = False,
         think: int = 0,
+        schema: dict[str, Any] | None = None,
     ) -> str:
         """Version complète non-streamée (utilisée pour le générateur d'univers ou JSON)."""
         parts: list[str] = []
@@ -420,6 +429,7 @@ class LlamaServerManager:
             max_tokens=max_tokens,
             json_mode=json_mode,
             think=think,
+            schema=schema,
         ):
             parts.append(tok)
         return "".join(parts).strip()

@@ -69,7 +69,8 @@ def addressed(snapshot, text):
     return matches[0] if len(matches) == 1 else (None, text)
 
 
-def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=(), ending="", past=(), outcome="", deals=(), room=""):
+def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=(), ending="", past=(), outcome="", deals=(), room="",
+                     scene=(), happened="", hint="", examples=False, secret=False):
     with db.transaction() as conn:
         rows = conn.execute(
             """SELECT player_name, utterance, reply FROM npc_dialogues
@@ -88,8 +89,12 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
                for i in sorted(selected, reverse=True)]
     profile = {k: npc[k] for k in ("name", "role", "personality", "motivations", "knows", "mood", "relation")}
     profile["parle"] = manner.of(npc)
+    if examples:
+        profile["exemples de ton, à ne jamais reprendre tels quels"] = list(manner.lines(npc))
     if npc["secret_revealed"]:
         profile["secret partagé"] = npc["secrets"]
+    elif secret and npc.get("secrets"):
+        profile["ton secret : on t'a donné une vraie raison de le dire, avoue-le clairement"] = npc["secrets"]
     social = social_memory.format_npc_social_knowledge(db, npc["campaign_id"], npc)
     system = (
         "Incarne exclusivement le personnage de la fiche en français oral. Réponds directement en une "
@@ -115,6 +120,13 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
     }
     if room:
         payload["à l'écart"] = room
+    if scene:
+        payload["ce qui vient d'être dit devant toi"] = list(scene)
+    if happened:
+        payload["CE QUI VIENT DE SE PASSER SOUS TES YEUX, c'est vrai et c'est fait"] = happened
+        payload["consigne"] = ("Dis une chose que l'on dit vraiment dans ce cas : une demande, un refus, un ordre, un merci, une insulte. Une phrase, deux au "
+                               "plus. Ne décris ni ce que tu vois, ni ce que tu fais, ni ce qui vient d'arriver : tout le monde l'a vu."
+                               + (f" Ta réaction : {hint}." if hint else ""))
     if deals:
         payload["prix convenus, aucun autre montant n'existe"] = list(deals)
     if outcome:
@@ -152,3 +164,9 @@ def overrides_player(text, players):
     return re.search(rf"\b(?:{subject})\s+(?:(?:te|vous)\s+)?(?:décid\w*|accept\w*|refus\w*|"
                      r"choisi\w*|ressent\w*|éprouv\w*|avez peur|as peur|"
                      r"promet\w*|jur\w*|répond\w*|déclar\w*|tomb\w* amoureux)\b", text, re.I)
+
+
+def stranger(name, campaign_id):
+    """Fiche minimale d'une personne que le récit vient de nommer (« Premier garde ») et qui n'a pas la sienne."""
+    return {"id": "", "campaign_id": campaign_id, "name": name, "role": name, "personality": "", "motivations": "faire son travail",
+            "knows": "", "mood": "Tendu", "relation": 0, "secrets": "", "secret_revealed": 0}
