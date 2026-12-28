@@ -37,7 +37,7 @@
 
     <div class="topbar-right">
       <div class="status-pills" id="statusPills">
-        <span class="pill" id="pillOllama" title="Statut Ollama">LLM: ...</span>
+        <span class="pill" id="pillOllama" title="État du MJ (Qwen 4)">MJ: ...</span>
         <span class="pill" id="pillTts" title="Statut Qwen3-TTS GPU">Voix: ...</span>
         <span class="pill" id="pillVram" title="Mémoire RTX 5070">GPU: ...</span>
       </div>
@@ -52,6 +52,13 @@
   <div class="https-banner hidden" id="httpsBanner">
     <span>⚠️ Pour utiliser le microphone depuis votre téléphone Wi-Fi, ouvrez la version sécurisée HTTPS :</span>
     <a id="httpsRedirectLink" href="#" class="btn btn-gold btn-sm">Passer en HTTPS</a>
+  </div>
+
+  <!-- Le MJ ne démarre pas, ou va ralentir -->
+  <div class="model-alert hidden" id="modelAlert" role="alert">
+    <span id="modelAlertText"></span>
+    <button type="button" class="btn btn-gold btn-sm gm-only" id="modelAlertRetry">Réessayer</button>
+    <button type="button" class="btn-icon" id="modelAlertClose" aria-label="Fermer l'alerte">✕</button>
   </div>
 
   <!-- Écran principal 3 colonnes (Desktop) / Onglets (Mobile) -->
@@ -562,26 +569,13 @@
         <p class="muted" id="memoryMode"></p>
         <div class="form-row-2">
           <label>
-            Moteur Cerveau IA (LLM)
-            <select id="setLlmBackend">
-              <option value="llama_cpp">llama.cpp MoE Hybride (RTX 5070 + RAM — Ultra-rapide)</option>
-              <option value="ollama">Ollama (Local)</option>
-            </select>
-          </label>
-          <label>
-            Modèle GGUF (llama.cpp)
+            Modèle du MJ (Qwen 4 uniquement)
             <select id="setLlamaModel"></select>
-          </label>
-        </div>
-        <div class="form-row-2">
-          <label>
-            Modèle Ollama (si mode Ollama)
-            <select id="setLlmModel"></select>
           </label>
           <label>
             Moteur Voix Multi-PNJ (TTS)
             <select id="setTtsEngine">
-              <option value="qwen3_bank">Banque de Voix FR Verrouillées (18 voix FR .npz, 0.6B-Base ~2.3 Go)</option>
+              <option value="qwen3_bank">Banque de Voix FR Verrouillées (.npz, 0.6B-Base ~2.3 Go)</option>
               <option value="qwen3_custom">Qwen3-TTS 0.6B CustomVoice (9 voix presets, ~2.3 Go)</option>
               <option value="qwen3_clone">Qwen3-TTS 0.6B Clonage par PNJ (samples .wav individuels)</option>
               <option value="browser">Voix navigateur secours (0 Go VRAM)</option>

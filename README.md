@@ -23,7 +23,7 @@ Le PC fixe l’heure et le tour au début de la prise. Le tour compte les action
 
 | Rôle | Moteur | Matériel | VRAM estimée |
 |---|---|---|---|
-| **Cerveau MJ (Arbitre + Narrateur)** | `llama-server` MoE hybride **`Qwen4-35B-A3B-abliterated` (`UD-IQ2_XS`)**, contexte **16 384 tokens** (`--fit`) *(commutable Ollama)* | RTX 5070 + DDR5 RAM (`--fit`) | ~8,0–8,6 Go |
+| **Cerveau MJ (Arbitre + Narrateur)** | `llama-server` MoE hybride **`Qwen4-35B-A3B-abliterated` (`UD-IQ2_XS`)**, contexte **16 384 tokens** (`--fit`), jamais remplacé par un autre modèle | RTX 5070 + DDR5 RAM (`--fit`) | ~8,0–8,6 Go |
 | **Voix Cinéma Multi-PNJ (Base 200 Voix FR)** | `FasterQwen3TTS` (`Qwen3-TTS-12Hz-0.6B-Base` + **CUDA Graphs** `bfloat16` + **200 voix FR `.npz`** indexées en SQLite `voice_catalog`, streaming PCM16 `0,33 s` / paquet) + effets WebAudio zéro latence | GPU RTX 5070 | ~2,1–2,3 Go |
 | **Mémoire 3 Niveaux (Scène + Chronique + RAG)** | Scène instantanée (36 messages + combat), chronique glissante `campaign_recap`, SQLite déterministe (`story_flags`/`story_nodes`/`threat_clocks`) + Ollama `embeddinggemma-2:270m` (`num_gpu=0`) | CPU / RAM | **0 Go** |
 | **Oreilles (Reconnaissance vocale FR)** | `faster-whisper` (`small` int8 + vocabulaire campagne) | CPU | **0 Go** |
@@ -40,11 +40,11 @@ python -m venv --system-site-packages .venv
 .\.venv\Scripts\pip install -r requirements.txt
 ```
 
-### 1. Cerveau LLM (au choix)
-- **Mode recommandé (MoE hybride GPU + RAM via `llama.cpp`)** : placez les binaires Windows CUDA `llama.cpp` dans `data/llama_cpp/` et votre GGUF dans `data/models/` (`Qwen4-35B-A3B-abliterated` `UD-IQ2_XS`). Chroniques les détecte et démarre `llama-server.exe` automatiquement en `16 384` tokens de contexte.
-- **Mode Ollama (alternatif / repli)** :
+### 1. Le MJ : Qwen 4
+- **MoE hybride GPU + RAM via `llama.cpp`** : placez les binaires Windows CUDA `llama.cpp` dans `data/llama_cpp/` et votre GGUF dans `data/models/` (`Qwen4-35B-A3B-abliterated` `UD-IQ2_XS`). Chroniques les détecte et démarre `llama-server.exe` automatiquement en `16 384` tokens de contexte.
+- **S'il ne démarre pas**, aucun autre modèle ne prend sa place : un bandeau rouge dit pourquoi (carte graphique pleine et par quels programmes, fichier absent, mémoire du PC pleine…), rien n'est joué, et « Réessayer » le relance. Un port déjà pris est contourné tout seul.
+- **Mémoire de l'histoire (facultatif)** : Ollama sert seulement à retrouver les souvenirs par le sens. Sans lui, la recherche se fait par mots.
   ```bash
-  ollama pull qwen3.5:9b
   ollama pull embeddinggemma-2:270m
   ```
 
@@ -118,7 +118,7 @@ $env:CHRONIQUES_DATA_DIR = "$env:TEMP\chroniques-tests"
 New-Item -ItemType Directory -Force "$env:CHRONIQUES_DATA_DIR\scenarios"
 Copy-Item data\scenarios\*.json "$env:CHRONIQUES_DATA_DIR\scenarios\"
 Copy-Item -Recurse -Force data\voice_bank "$env:CHRONIQUES_DATA_DIR\"
-$env:PYTHONPATH = "."; $env:MJ_LLM_BACKEND = "ollama"; $env:OLLAMA_URL = "http://127.0.0.1:9"; $env:MJ_TTS_ENGINE = "browser"
+$env:PYTHONPATH = "."; $env:MJ_LLM_BACKEND = "off"; $env:OLLAMA_URL = "http://127.0.0.1:9"; $env:MJ_TTS_ENGINE = "browser"
 .\.venv\Scripts\python.exe -X utf8 tests\test_revision_v35.py
 ```
 Même commande pour les autres fichiers `tests/test_*.py`. La partie libre de 100 tours avec le vrai modèle est décrite dans [docs/VALIDATION_100.md](docs/VALIDATION_100.md).

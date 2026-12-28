@@ -15,13 +15,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
 import qrcode
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ending, feedback, hero_sheet, ready_heroes, rooms, srd, tv, visible
+from . import ending, feedback, hero_sheet, llm_health, names, ready_heroes, rooms, srd, tv, visible
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
@@ -216,6 +215,17 @@ _background: set[asyncio.Task[None]] = set()
 hub = ConnectionHub()
 engine.is_away = hub.is_away
 feedback_recorder = feedback.Feedback()
+
+
+async def _model_alert(text: str, blocking: bool) -> None:
+    """Le MJ ne démarre pas, ou va ralentir : tous les écrans de jeu l'affichent. Texte vide : c'est réglé."""
+    for room in list(hub._rooms):
+        await hub.broadcast(room, {"type": "model_alert", "text": text, "blocking": blocking})
+        if text and blocking:
+            await hub.broadcast(room, {"type": "gm_status", "status": "idle", "detail": "Le MJ ne répond pas"})
+
+
+llama_service.on_alert = _model_alert
 
 
 class EventStream:
@@ -416,37 +426,7 @@ def _join_url(campaign_id: str = "") -> str:
     return f"{url}&campaign={campaign_id}" if campaign_id else url
 
 
-# ===================== SYSTÈME, GPU, OLLAMA & QR CODE =====================
-
-
-async def _check_ollama() -> dict[str, Any]:
-    url = f"{settings.get('ollama_url').rstrip('/')}/api/tags"
-    try:
-        async with httpx.AsyncClient(timeout=3.5) as client:
-            resp = await client.get(url)
-            if resp.status_code == 200:
-                models = [m.get("name", "") for m in resp.json().get("models", [])]
-                return {"online": True, "models": models}
-    except Exception as exc:
-        return {"online": False, "models": [], "error": str(exc)}
-    return {"online": False, "models": []}
-
-
-def _ram_info() -> dict[str, Any]:
-    """RAM libre et totale du PC (Windows), sans dépendance."""
-    try:
-        import ctypes
-
-        class _Status(ctypes.Structure):
-            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
-                (n, ctypes.c_ulonglong) for n in ("total", "free", "page_total", "page_free", "v_total", "v_free", "v_ext")]
-
-        st = _Status(length=ctypes.sizeof(_Status))
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
-            return {"total_gb": round(st.total / 1024**3, 1), "free_gb": round(st.free / 1024**3, 1)}
-    except Exception:
-        pass
-    return {}
+# ===================== SYSTÈME, GPU & QR CODE =====================
 
 
 def _gpu_info() -> dict[str, Any]:
@@ -473,7 +453,6 @@ async def get_system_info(request: Request) -> dict[str, Any]:
     lan_ip = get_lan_ip()
     https_port = settings.get("https_port", 8443)
     http_port = settings.get("http_port", 8000)
-    ollama_info = await _check_ollama()
     voice_bank.reload()
     bank_list = voice_bank.list_voices()
     use_bank_list = settings.get("tts_engine") == "qwen3_bank" and voice_bank.has_ready_bank()
@@ -486,9 +465,8 @@ async def get_system_info(request: Request) -> dict[str, Any]:
         "lan_enabled": bool(settings.get("lan_enabled", True)),
         "local_http_url": f"http://localhost:{http_port}",
         "gpu": _gpu_info(),
-        "ram": _ram_info(),
+        "ram": llm_health.ram_info(),
         "llm": llama_service.status(),
-        "ollama": ollama_info,
         "memory_mode": memory.last_recall_mode,
         "stt": stt_service.status(),
         "tts": tts_service.status(),
@@ -504,8 +482,8 @@ async def get_system_info(request: Request) -> dict[str, Any]:
     if not _is_gm(request):
         # Un téléphone n'a besoin ni des chemins de fichiers du PC, ni des réglages complets.
         info["settings"] = {k: info["settings"].get(k) for k in
-                            ("audio_broadcast_mode", "tts_engine", "tts_enabled", "stt_model", "llm_model", "llm_backend")}
-        info["llm"] = {k: info["llm"].get(k) for k in ("backend", "state", "active_model")}
+                            ("audio_broadcast_mode", "tts_engine", "tts_enabled", "stt_model")}
+        info["llm"] = {k: info["llm"].get(k) for k in ("backend", "state", "active_model", "error", "notice")}
         info["voice_bank"] = []
         if use_bank_list:
             info["voice_speakers"] = []
@@ -529,15 +507,13 @@ async def get_join_qrcode(campaign_id: str = "") -> Response:
 async def patch_settings(req: SettingsPatchRequest) -> dict[str, Any]:
     patch = {k: v for k, v in req.model_dump().items() if v is not None}
     old_tts = settings.get("tts_engine")
-    old_backend = settings.get("llm_backend")
     old_gguf = settings.get("llama_model_path")
     old_fit = settings.get("llama_fit_target_mb")
     updated = settings.update(patch)
     if "tts_engine" in patch and patch["tts_engine"] != old_tts and patch["tts_engine"] == "browser":
         tts_service.unload()
     if (
-        updated.get("llm_backend") != old_backend
-        or updated.get("llama_model_path") != old_gguf
+        updated.get("llama_model_path") != old_gguf
         or updated.get("llama_fit_target_mb") != old_fit
     ):
         await llama_service.stop()
@@ -1404,11 +1380,7 @@ async def player_voice_action(
     )
 
     # Construire le vocabulaire de noms propres de la campagne pour booster la précision Whisper
-    vocab_names = [camp["title"]]
-    vocab_names.extend(p["name"] for p in db.list_players(campaign_id))
-    vocab_names.extend(n["name"] for n in db.list_npcs(campaign_id))
-    vocab_names.extend(l["name"] for l in db.list_locations(campaign_id))
-    vocab_str = ", ".join(dict.fromkeys(vocab_names))[:400]
+    vocab_str = names.vocabulary(camp, db.list_players(campaign_id), db.list_npcs(campaign_id), db.list_locations(campaign_id))
 
     try:
         stt_res = await stt_service.transcribe(

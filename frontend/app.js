@@ -482,6 +482,9 @@
           state.deferredVoiceItems.push(evt);
         }
         break;
+      case "model_alert":
+        showModelAlert(evt.text, evt.blocking);
+        break;
       case "gm_status":
         setGmStatus(evt.status, evt.detail);
         break;
@@ -1934,6 +1937,15 @@
 
   // ===================== SYSTEM INFO, CAMPAGNES & MODALES =====================
 
+  // Panne ou lenteur du MJ : le bandeau reste affiché jusqu'à ce que ce soit réglé ou fermé.
+  function showModelAlert(text, blocking) {
+    $("modelAlertText").textContent = text ? (blocking ? "⛔ " : "⚠️ ") + text : "";
+    $("modelAlert").classList.toggle("slow", !blocking);
+    $("modelAlertRetry").classList.toggle("hidden", !blocking);
+    $("modelAlert").classList.toggle("hidden", !text);
+    state.modelAlert = text || "";
+  }
+
   async function refreshSystemInfo() {
     try {
       const info = await api("/api/system/info");
@@ -1943,19 +1955,19 @@
 
       const pOl = $("pillOllama");
       const llm = info.llm || {};
-      if (llm.backend === "llama_cpp") {
-        const shortName = (llm.active_model || "GGUF").replace(/-UD-|-it-uncensored/gi, " ").slice(0, 22);
-        pOl.textContent =
-          llm.state === "ready"
-            ? `LLM: ${shortName} ✓`
-            : llm.state === "loading"
-            ? "LLM: Chargement MoE..."
-            : `LLM: ${shortName} (prêt)`;
-        pOl.className = "pill " + (llm.state === "ready" ? "ok" : llm.state === "error" ? "err" : "warn");
-      } else {
-        pOl.textContent = info.ollama.online ? `Ollama: ${info.settings.llm_model.split(":")[0]}` : "LLM: Hors ligne";
-        pOl.className = "pill " + (info.ollama.online ? "ok" : "err");
-      }
+      const shortName = (llm.active_model || "Qwen 4").replace(/-UD-/gi, " ").slice(0, 22);
+      pOl.textContent =
+        llm.state === "ready"
+          ? `MJ: ${shortName} ✓`
+          : llm.state === "loading"
+          ? "MJ: Chargement..."
+          : llm.state === "error"
+          ? "MJ: En panne"
+          : `MJ: ${shortName} (à la demande)`;
+      pOl.className = "pill " + (llm.state === "ready" ? "ok" : llm.state === "error" ? "err" : "warn");
+      // Une page ouverte après la panne doit la voir aussi. Une alerte fermée à la main ne revient pas toute seule.
+      const trouble = llm.state === "error" ? llm.error : llm.notice || "";
+      if (trouble !== (state.modelAlert || "")) showModelAlert(trouble, llm.state === "error");
 
       const pTts = $("pillTts");
       const ttsSt = info.tts.state;
@@ -2030,9 +2042,6 @@
   }
 
   function populateSettingsModal(info) {
-    if ($("setLlmBackend")) {
-      $("setLlmBackend").value = info.settings.llm_backend || "llama_cpp";
-    }
     const ggufs = info.llm?.gguf_models || [];
     const bits = (name) => {
       const n = /(?:^|[-_])I?Q(\d)(?:_|$)/i.exec(name)?.[1];
@@ -2048,12 +2057,8 @@
                 }>${escapeHtml(g.name)} (${bits(g.name)}${g.size_gb} Go)</option>`
             )
             .join("")
-        : `<option value="">Aucun modèle .gguf dans data/models/</option>`;
+        : `<option value="">Qwen 4 introuvable dans data/models/</option>`;
     }
-    const models = info.ollama.models?.length ? info.ollama.models : [info.settings.llm_model];
-    $("setLlmModel").innerHTML = models
-      .map((m) => `<option value="${escapeHtml(m)}" ${m === info.settings.llm_model ? "selected" : ""}>${escapeHtml(m)}</option>`)
-      .join("");
     $("setTtsEngine").value = info.settings.tts_engine;
     $("setSttModel").value = info.settings.stt_model;
     $("setAudioBroadcast").value = info.settings.audio_broadcast_mode;
@@ -2431,12 +2436,14 @@
         await api("/api/system/warmup", { method: "POST" });
         const poll = setInterval(async () => {
           await refreshSystemInfo();
-          const llmDone = state.system?.llm?.backend !== "llama_cpp" || ["ready", "error"].includes(state.system?.llm?.state);
+          const llmDone = ["ready", "error"].includes(state.system?.llm?.state);
           const ttsDone = state.system?.tts?.state === "ready" || state.system?.tts?.state === "error" || state.system?.tts?.state === "browser_only";
           if (llmDone && ttsDone) {
             clearInterval(poll);
             $("warmupBtn").disabled = false;
-            setGmStatus("idle", "Cerveau MoE & Voix prêts !");
+            const down = state.system?.llm?.state === "error";
+            setGmStatus("idle", down ? "Le MJ ne répond pas" : "Cerveau MoE & Voix prêts !");
+            if (down) return; // le bandeau dit déjà pourquoi
             toast(
               state.system.tts.state === "ready"
                 ? `✅ ${state.system?.llm?.active_model || "LLM"} + Qwen3-TTS Streaming prêts !`
@@ -2449,6 +2456,9 @@
         toast(err.message);
       }
     };
+
+    $("modelAlertRetry").onclick = () => $("warmupBtn").click();
+    $("modelAlertClose").onclick = () => $("modelAlert").classList.add("hidden");
 
     // Modales fermeture
     document.querySelectorAll(".close-modal").forEach((b) => {
@@ -2936,9 +2946,7 @@
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            llm_backend: $("setLlmBackend")?.value,
             llama_model_path: $("setLlamaModel")?.value,
-            llm_model: $("setLlmModel").value,
             tts_engine: $("setTtsEngine").value,
             stt_model: $("setSttModel").value,
             audio_broadcast_mode: $("setAudioBroadcast").value,

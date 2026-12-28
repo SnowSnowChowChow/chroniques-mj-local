@@ -1,4 +1,4 @@
-"""Studio Créateur d'Univers Libre via Ollama (Fantasy, Sci-Fi, Cyberpunk, Horreur, etc.)."""
+"""Studio Créateur d'Univers Libre avec le MJ (Fantasy, Sci-Fi, Cyberpunk, Horreur, etc.)."""
 from __future__ import annotations
 
 import json
@@ -39,7 +39,7 @@ async def generate_custom_campaign(
     pitch: str,
     generate_with_ai: bool = True,
 ) -> dict[str, Any]:
-    """Crée une nouvelle campagne complète (avec génération IA structurée par Ollama)."""
+    """Crée une nouvelle campagne complète (avec génération IA structurée)."""
     generated: dict[str, Any] | None = None
 
     if generate_with_ai:
@@ -180,7 +180,7 @@ Génère 4 lieux, 4 PNJ variés (dont au moins 1 dans loc_1), 3 à 4 story_nodes
         except Exception as exc:
             logger.warning("Génération IA univers échouée, utilisation du squelette propre: %s", exc)
 
-    # Squelette fallback si Ollama hors ligne ou JSON invalide
+    # Squelette fallback si le MJ est hors ligne ou JSON invalide
     if not generated or not generated.get("locations"):
         generated = {
             "world_lore": pitch,

@@ -51,17 +51,7 @@ def discover_gguf_models() -> list[dict[str, Any]]:
                 "size_gb": round(total_bytes / (1024**3), 2),
             }
         )
-    # Prioriser Qwen4 puis Gemma4 en tête de liste
-    def _rank(item: dict[str, Any]) -> tuple[int, str]:
-        n = item["name"].lower()
-        if "qwen4" in n:
-            return (0, n)
-        if "gemma-4" in n or "gemma4" in n:
-            return (1, n)
-        return (2, n)
-
-    found.sort(key=_rank)
-    return found
+    return sorted((m for m in found if GM_MODEL in m["name"].lower()), key=lambda m: m["name"].lower())
 
 
 def _default_gguf_path() -> str:
@@ -72,14 +62,9 @@ def _default_gguf_path() -> str:
     return models[0]["path"] if models else ""
 
 
-def _default_llm_backend() -> str:
-    env_b = os.environ.get("MJ_LLM_BACKEND", "").strip().lower()
-    if env_b in ("llama_cpp", "ollama"):
-        return env_b
-    exe = LLAMA_CPP_DIR / "llama-server.exe"
-    if exe.exists() and _default_gguf_path():
-        return "llama_cpp"
-    return "ollama"
+# Le MJ est toujours Qwen 4, jamais remplacé par un autre modèle. Les tests l'éteignent avec MJ_LLM_BACKEND=off.
+GM_MODEL = "qwen4"
+LLM_OFF = os.environ.get("MJ_LLM_BACKEND", "").strip().lower() not in ("", "llama_cpp")
 
 
 def get_lan_ip() -> str:
@@ -114,15 +99,12 @@ def _default_tts_engine() -> str:
 
 
 DEFAULT_SETTINGS: dict[str, Any] = {
-    # Moteur LLM : "llama_cpp" (MoE hybride GPU+RAM ultra-rapide) ou "ollama"
-    "llm_backend": _default_llm_backend(),
     "llama_model_path": _default_gguf_path(),
     "llama_server_port": int(os.environ.get("MJ_LLAMA_PORT", "8089")),
     "llama_fit_target_mb": int(os.environ.get("MJ_LLAMA_FIT_TARGET_MB", "4900")),
     "llama_threads": int(os.environ.get("MJ_LLAMA_THREADS", "8")),
-    # Ollama LLM & Embeddings
+    # Ollama ne sert qu'à la mémoire de l'histoire (recherche de souvenirs), jamais au MJ.
     "ollama_url": os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434"),
-    "llm_model": os.environ.get("MJ_LLM_MODEL", "qwen3.5:9b"),
     "embed_model": os.environ.get("MJ_EMBED_MODEL", "embeddinggemma-2:270m"),
     "llm_temperature": 0.65,
     # Réflexion cachée du MJ avant chaque réponse, en jetons (62 par seconde environ). 0 : réponse immédiate.

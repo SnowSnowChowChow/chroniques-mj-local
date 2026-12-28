@@ -1,7 +1,7 @@
 """Cerveau Maître du Jeu IA — Pipeline Streaming Bout-en-Bout (LLM Stream → FasterQwen3TTS Stream).
 
 Architecture temps réel (~1,5 à 2,5 s avant la 1re voix sur RTX 5070) :
-1. Un seul appel LLM streamé (via `llama-server` MoE hybride Qwen4/Gemma4 ou Ollama)
+1. Un seul appel LLM streamé (via `llama-server`, MoE hybride Qwen 4)
    avec préfixe système stable (97 % de réutilisation du KV cache GPU).
 2. Si l'action requiert un jet de dé / action mécanique incertaine avant de narrer,
    le LLM émet `[ROLL: ...]` dès la 1re ligne (~0,35 s) → le World Engine Python
@@ -23,7 +23,7 @@ from typing import Any, AsyncIterator, Awaitable, Callable
 
 from .config import settings
 from .database import Database, new_id
-from .llama_service import llama_service
+from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
 from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, manner, names, npc_dialogue, off_game, party,
@@ -459,7 +459,7 @@ def _absent_gestures(snapshot: dict[str, Any], called: frozenset[str] = frozense
 
 
 class GMOrchestrator:
-    """Coordonne llama-server/Ollama en streaming, World Engine, RAG et FasterQwen3TTS sub-seconde."""
+    """Coordonne llama-server en streaming, World Engine, RAG et FasterQwen3TTS sub-seconde."""
 
     def __init__(self, db: Database, engine: WorldEngine, memory: MemoryManager) -> None:
         self.db = db
@@ -1859,7 +1859,8 @@ MÉCANIQUE : {facts_block}"""
                         "speaker_id": "narrator",
                         "speaker_name": "Maître du Jeu",
                         "emotion": "calme",
-                        "text": f"Le moteur IA local n'a pas pu répondre ({exc}). Vérifiez llama-server / Ollama.",
+                        "text": "Le MJ s'est arrêté avant de raconter ce tour. Annulez ce tour, puis rejouez-le."
+                                + (f" {exc}" if isinstance(exc, ModelDown) else ""),
                         "rolls": rolls_for_first_msg,
                         "location_id": loc_id,
                     },
@@ -2170,6 +2171,15 @@ MÉCANIQUE : {facts_block}"""
         actual_pname = player["name"] if player else (player_name or "Joueur")
         if ending.closed(camp) and off_game.classify(player_text, action_type) == "":
             raise npc_dialogue.DialogueError("L'aventure est terminée. Touchez « Continuer librement » pour rejouer dans ce monde.")
+        # Rien n'est joué tant que Qwen 4 n'est pas là : ni dé, ni tour perdu, ni réponse d'un autre modèle.
+        if off_game.classify(player_text, action_type) == "" or (
+                action_type == "narrative" and npc_dialogue.addressed(snapshot, player_text)[0]):
+            if llama_service.active_backend() == "llama_cpp" and not llama_service.is_loaded():
+                await _emit({"type": "gm_status", "status": "loading", "detail": "Le MJ se réveille…"})
+            try:
+                await llama_service.require()
+            except ModelDown as exc:
+                raise npc_dialogue.DialogueError(f"{exc} Rien n'a été joué : refaites votre action ensuite.") from exc
         # Le combat n'attend jamais un héros dont le joueur est parti.
         skipped: tuple[list[dict[str, Any]], list[str]] = ([], [])
         turn_of = self.engine.current_fighter(campaign_id)
@@ -2210,7 +2220,7 @@ MÉCANIQUE : {facts_block}"""
             meaning = await understand.understand(snapshot, player, player_text)
             player_text = meaning.text or player_text
             if interlocutor and meaning.text and any(a.kind not in understand.SPEECH for a in meaning.acts) and not spoken.lstrip().startswith("@"):
-                interlocutor = None  # « Rodrik, je t'attaque » : il parle, mais surtout il agit.
+                interlocutor = None  # « Karl, je t'attaque » : il parle, mais surtout il agit.
             elif not interlocutor and meaning.to and int(player["hp"]) > 0:
                 interlocutor, speech, routed = meaning.to, spoken, True
         words = (meaning.text if meaning.acts else speech) if interlocutor else speech

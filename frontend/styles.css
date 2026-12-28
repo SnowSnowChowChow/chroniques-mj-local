@@ -124,6 +124,19 @@ html, body {
 .pill.warn { color: var(--gold-bright); border-color: rgba(217, 170, 82, 0.4); }
 .pill.err { color: var(--danger); border-color: rgba(224, 90, 84, 0.45); }
 
+.model-alert {
+  background: rgba(224, 90, 84, 0.18);
+  border-bottom: 1px solid var(--danger);
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: 14px;
+}
+.model-alert.slow { background: rgba(217, 170, 82, 0.16); border-color: var(--gold); }
+.model-alert.hidden { display: none; }
+
 .https-banner {
   background: rgba(217, 170, 82, 0.16);
   border-bottom: 1px solid var(--gold);

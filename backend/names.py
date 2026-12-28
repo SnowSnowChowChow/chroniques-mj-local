@@ -4,6 +4,7 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
+from typing import Any
 
 _TITLES = r"(?:s[œo]e?ur|fr[èe]re|p[èe]re|m[èe]re|capitaine|sergent|ma[îi]tre|ma[îi]tresse|dame|vieux|vieille|docteur)"
 _WORD = re.compile(r"\b[A-ZÀ-ÖØ-ÞŒ][\w-]{3,}")
@@ -11,6 +12,29 @@ _WORD = re.compile(r"\b[A-ZÀ-ÖØ-ÞŒ][\w-]{3,}")
 
 def _plain(word: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", word.casefold()) if not unicodedata.combining(c))
+
+
+def vocabulary(camp: dict[str, Any], heroes: list[dict[str, Any]], npcs: list[dict[str, Any]], places: list[dict[str, Any]],
+               limit: int = 400) -> str:
+    """Noms propres soufflés à la dictée, du plus utile au moins utile : la place manque pour tous. Aucun nom n'est coupé."""
+    here = camp.get("current_location_id") or ""
+    near = {here, *next((p.get("connections") or [] for p in places if p["id"] == here), [])}
+    ordered = [
+        *(h["name"] for h in heroes),
+        *(n["name"] for n in npcs if n.get("location_id") == here and n.get("is_alive", True)),
+        *(p["name"] for p in sorted(places, key=lambda p: p["id"] != here) if p["id"] in near),
+        *(n["name"] for n in npcs if n.get("met_by_party")),
+        *(p["name"] for p in places if p.get("discovered")),
+        camp.get("title") or "",
+        *(n["name"] for n in npcs),
+        *(p["name"] for p in places),
+    ]
+    out = ""
+    for name in dict.fromkeys(n for n in ordered if n):
+        longer = f"{out}, {name}" if out else name
+        if len(longer) <= limit:
+            out = longer
+    return out
 
 
 def right(text: str, known: list[str], speaker: str = "") -> str:

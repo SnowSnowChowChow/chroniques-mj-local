@@ -8,6 +8,17 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 28 décembre 2026 (soir) — Qwen 4 et rien d'autre
+
+- **Un seul MJ** : le remplacement silencieux par `qwen3.5:9b` (Ollama) est supprimé, comme le choix du moteur dans les réglages. Seuls les fichiers Qwen 4 de `data/models` sont proposés.
+- **Panne expliquée** (`backend/llm_health.py`) : fichier absent, carte graphique pleine (avec les programmes qui l'occupent), mémoire du PC pleine, pilote, fichier abîmé, délai. Un bandeau
+  s'affiche sur le PC et les téléphones. Le tour n'est pas joué : aucun dé, aucune attente perdue. Carte presque pleine au démarrage : bandeau jaune, le MJ marche mais au ralenti.
+- **Port déjà pris** : le MJ s'installe sur le suivant. Un serveur déjà présent n'est repris que s'il fait tourner exactement le même fichier.
+- **Tests** : `MJ_LLM_BACKEND=off` éteint le modèle.
+- **Continuer librement** marche depuis un téléphone qui a un héros.
+- **Dictée** (`names.vocabulary`) : les 400 caractères de noms propres vont d'abord aux héros, aux présents, au lieu et à ses voisins. Aucun nom n'est coupé.
+- **Comprendre avant de jouer** (`backend/understand.py`) : le modèle traduit la phrase du joueur en action claire, puis le jeu lance les dés. Environ 2 s de plus. Réglages, « Lecture des actions des joueurs ».
+
 ### 28 décembre 2026 — Remarques de la deuxième partie
 
 - **Pas son tour** : un geste de combat hors de son tour est refusé avant le récit (`world_engine.waits_for`). Rien n'est raconté ni compté. Parler, se rendre ou demander une trêve reste permis.
@@ -292,7 +303,7 @@ Les points BUG-5 et BUG-7 étaient annoncés comme corrigés, mais ne l'étaient
 
 | Brique | État | Implémentation actuelle | Performances mesurées (RTX 5070) |
 |---|---|---|---|
-| **Cerveau MJ (LLM)** | ✅ Terminé | `llama-server` b13548 CUDA 13.5 (`--fit on --fit-target 4200`, `-np 1`, KV-cache q8_0, thinking off, `json_mode` contraint) avec **`Qwen4-35B-A3B-abliterated` (`UD-IQ2_XS`)** par défaut *(GGUF Gemma 4 supprimé, 15,64 Go libérés)* + repli **Ollama** | 47–52 tok/s à chaud, 1er token ~1,2–1,5 s, ~8,0–8,6 Go VRAM + 11,7 Go RAM |
+| **Cerveau MJ (LLM)** | ✅ Terminé | `llama-server` b13548 CUDA 13.5 (`--fit on --fit-target 4200`, `-np 1`, KV-cache q8_0, thinking off, `json_mode` contraint) avec **`Qwen4-35B-A3B-abliterated` (`UD-IQ2_XS`)** par défaut *(GGUF Gemma 4 supprimé, 15,64 Go libérés)* sans repli : Qwen 4 uniquement | 47–52 tok/s à chaud, 1er token ~1,2–1,5 s, ~8,0–8,6 Go VRAM + 11,7 Go RAM |
 | **Streaming bout-en-bout** | ✅ Terminé | Orchestrateur 1-passe streamé ([gm_orchestrator.py](../backend/gm_orchestrator.py)) → interception instantanée `[ROLL:]` / `[COMBAT_START:]` → file GPU parallèle `FasterQwen3TTS` → lecteur **WebAudio PCM16 gapless** ([app.js](../frontend/app.js)) | **1re voix audible en `1,8–2,3 s`** à chaud (`~3,4–3,5 s` avec vrai jet D20 World Engine) |
 | **Base de 200 Voix FR verrouillées** | ✅ Terminé | **200 voix françaises** (archétypes physiques, espèces, accents multiculturels, 5 univers) indexées en SQLite `voice_catalog`, casting PNJ à la volée par univers ; socle initial de 18 voix générées via `Qwen3-TTS-1.7B-VoiceDesign` + double contrôle qualité (**Whisper FR** + **hauteur vocale F0 Hz**), empreintes ICL pré-extraites en `.npz` (~6,5 Ko/voix) chargées en RAM pour **`Qwen3-TTS-12Hz-0.6B-Base`** CUDA Graphs | **1er paquet audio en `0,30–0,34 s`** (`RTF ~0,33×`), ~2,1–2,3 Go VRAM, timbre verrouillé d'une phrase et d'un tour à l'autre |
 | **Directeur d'Histoire (`Story Director`)** | ✅ Terminé | Moteur déterministe ([story_director.py](../backend/story_director.py) + tables SQLite `story_nodes`, `threat_clocks`, `story_flags`) : graphe de nœuds/indices/flags, horloges de menace *Blades in the Dark* (échecs, temps, anti-stagnation), fiches PNJ enrichies (`veut` / `sait` / `cache` + `condition de craquage`) et onglet UI **📜 Scénario** (avec bascule **👁️ Vue MJ**) | **0 Go VRAM**, < 1 ms/tour, préfixe KV-cache préservé |

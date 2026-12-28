@@ -2,14 +2,19 @@
 $ErrorActionPreference = "Stop"
 Set-Location -Path $PSScriptRoot
 
-Write-Host "Vérification d'Ollama..." -ForegroundColor Cyan
+# Ollama ne sert qu'à la mémoire de l'histoire. Sans lui, le jeu démarre et cherche les souvenirs par mots.
+Write-Host "Vérification d'Ollama (mémoire de l'histoire)..." -ForegroundColor Cyan
 try {
     $null = Invoke-RestMethod -Uri "http://127.0.0.1:11434/api/tags" -TimeoutSec 2
     Write-Host "Ollama est actif." -ForegroundColor Green
 } catch {
     Write-Host "Démarrage d'Ollama en arrière-plan..." -ForegroundColor Yellow
-    Start-Process -FilePath "ollama" -ArgumentList "serve" -WindowStyle Hidden
-    Start-Sleep -Seconds 2
+    try {
+        Start-Process -FilePath "ollama" -ArgumentList "serve" -WindowStyle Hidden
+        Start-Sleep -Seconds 2
+    } catch {
+        Write-Host "Ollama est absent : la recherche de souvenirs se fera par mots." -ForegroundColor Yellow
+    }
 }
 
 $py = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
