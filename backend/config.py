@@ -127,9 +127,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "llm_temperature": 0.65,
     # Réflexion cachée du MJ avant chaque réponse, en jetons (62 par seconde environ). 0 : réponse immédiate.
     "llm_think_tokens": int(os.environ.get("MJ_THINK_TOKENS", "150")),
-    # Le tour en trois temps : le modèle traduit la phrase en fiche, le moteur tranche, chaque PNJ parle depuis sa seule fiche.
+    # Le modèle traduit d'abord la phrase du joueur en action claire, que les règles lisent sans ambiguïté. Faux : lecture par mots.
+    # `gm_cast` : essai où chaque PNJ parle dans une demande à part ; pas meilleur, laissé éteint.
     "gm_understand": os.environ.get("MJ_UNDERSTAND", "1") == "1",
-    "gm_cast": os.environ.get("MJ_CAST", "1") == "1",
+    "gm_cast": os.environ.get("MJ_CAST", "0") == "1",
     # Suites des mauvaises actions : « douce », « normale » ou « dure ».
     "severity": os.environ.get("MJ_SEVERITY", "normale"),
     "llm_num_ctx": int(os.environ.get("MJ_LLM_NUM_CTX", "16384")),

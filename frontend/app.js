@@ -2058,6 +2058,7 @@
     $("setSttModel").value = info.settings.stt_model;
     $("setAudioBroadcast").value = info.settings.audio_broadcast_mode;
     $("setThink").value = String(info.settings.llm_think_tokens ?? 150);
+    $("setUnderstand").value = info.settings.gm_understand === false ? "0" : "1";
     $("setSeverity").value = info.settings.severity || "normale";
     $("setTtsEnabled").checked = !!info.settings.tts_enabled;
     $("setLanEnabled").checked = info.lan_enabled !== false;
@@ -2943,6 +2944,7 @@
             audio_broadcast_mode: $("setAudioBroadcast").value,
             tts_enabled: $("setTtsEnabled").checked,
             llm_think_tokens: Number($("setThink").value || 0),
+            gm_understand: $("setUnderstand").value === "1",
             severity: $("setSeverity").value,
             lan_enabled: $("setLanEnabled").checked,
           }),
