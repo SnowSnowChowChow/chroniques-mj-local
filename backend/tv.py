@@ -270,6 +270,8 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
         "cast": cast_of(snap, genre),
         "combat": None,
         "ending": snap.get("ending"),
+        "goal": (snap.get("guide") or {}).get("goal", ""),
+        "ways": [w["name"] for w in (snap.get("guide") or {}).get("ways") or []],
     }
     if combat.get("active") and combat.get("map"):
         grid = combat["map"]

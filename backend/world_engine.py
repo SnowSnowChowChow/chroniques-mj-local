@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any, Callable
 
-from . import battle_map, belongings, consequences, ending, hero_art, spellcraft, srd, tv, visible
+from . import battle_map, belongings, consequences, ending, guide, hero_art, spellcraft, srd, tv, visible
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -165,7 +165,7 @@ class WorldEngine:
             combat["map"]["reach"] = [list(cell) for cell, path in battle_map.explore(combat, me, left).items()
                                       if path] if me else []
 
-        return {
+        snapshot = {
             "campaign": camp,
             "current_location": current_loc,
             "locations": locations,
@@ -181,6 +181,8 @@ class WorldEngine:
             "undo_label": self.db.undo_label(campaign_id),
             "ending": ending.public(camp),
         }
+        snapshot["guide"] = guide.public(self, snapshot)
+        return snapshot
 
     @staticmethod
     def redact_snapshot_for_player(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -1828,6 +1830,7 @@ class WorldEngine:
             found = self.find_location(campaign_id, move_to)
             if found and found["id"] != camp.get("current_location_id"):
                 self.bring_captives(campaign_id, found["id"])
+                guide.gather(self, campaign_id, found["id"])
                 self.db.update_campaign(campaign_id, {"current_location_id": found["id"]})
                 self.db.upsert_location(campaign_id, {**found, "discovered": True})
                 facts.append(f"🗺️ Le groupe se rend à : {found['name']}.")

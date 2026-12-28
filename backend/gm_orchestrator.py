@@ -26,8 +26,8 @@ from .database import Database, new_id
 from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
-from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, manner, names, npc_dialogue, off_game, party,
-               props, recall, rooms, social_memory, spellcraft, srd, topics, tv, witness)
+from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, guide, manner, names, npc_dialogue, off_game, party,
+               props, recall, rooms, social_memory, souls, spellcraft, srd, topics, tv, visible, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
 from .world_engine import WorldEngine, _to_int
@@ -575,9 +575,10 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             else:
                 crack = f" [CRAQUAGE]: {n['crack_condition']}" if n.get("crack_condition") else ""
                 # Le texte du secret n'est donné au modèle que si le joueur a fait de quoi l'obtenir : sinon il le raconte.
-                hidden = (n.get("secrets") if topics.may_crack(n, player_text, facts)
-                          else "il cache quelque chose. Si on insiste, il ment simplement ou dit qu'il ne veut pas en parler, sans allusion")
-                secret_part = f" [CACHE]: {hidden}{crack}" if n.get("secrets") else ""
+                earned = topics.may_crack(n, player_text, facts)
+                hidden = (n.get("secrets") if earned
+                          else f"il cache quelque chose. Si on insiste, sa gêne se voit et il laisse entendre ce qui le ferait parler : {souls.lever(n)}")
+                secret_part = f" [CACHE]: {hidden}{crack if earned else ''}" if n.get("secrets") else ""
             if cast:
                 knows_part = secret_part = ""  # Ce qu'il sait et ce qu'il cache ne regardent que lui.
             soc = social_memory.format_npc_social_knowledge(self.db, camp["id"], n)
@@ -772,7 +773,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         if director_events:
             events_line += (" (Si le lieu de cet événement n'est pas celui où se trouve le groupe, il n'en perçoit qu'un signe lointain, "
                             "en une phrase, ou rien. Personne n'apparaît par magie dans un lieu fermé.)")
-        events_line += topics.prompt(self.engine, snapshot, facts)
+        events_line += topics.prompt(self.engine, snapshot, facts, player_text)
         if weight and consequences.read_words(player_text)[1] == "incendie":
             weight += " Le feu PREND réellement et laisse des traces : montre où il brûle et qui réagit, jamais qu'il ne prend pas."
         events_line += (f"\n⚖️ {weight}" if weight else "") + consequences.reputation_line(camp)
@@ -814,8 +815,10 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             + ("\nDÉPLACEMENT : le trajet prend du temps et se voit. Les gens hostiles ou de garde réagissent avant l'arrivée "
                "(cri, poursuite, passage barré) ; passer devant eux demande un [ROLL] si aucun résultat n'est fourni."
                if combat_intent.moves(player_text) else "")
-            + (f"\n🧭 TRAJET : le groupe va à {goal['name']}, chemin connu et libre. Il y ARRIVE ce tour : décris l'arrivée et écris "
-               f"move_to_location={goal['id']}." if goal else "")
+            + (f"\n🚪 PASSAGES OUVERTS D'ICI : {' ; '.join(l['name'] for l in guide.ways(self.engine, snapshot))}. Aucun mur, éboulement ni "
+               "porte close ne les barre." if not goal and guide.ways(self.engine, snapshot) else "")
+            + (f"\n🧭 TRAJET : le groupe va à {goal['name']}, chemin libre. Il y ARRIVE ce tour, rien ne l'en empêche. Décris le lieu : "
+               f"{(goal.get('description') or '')[:260]} {self._welcome(snapshot, goal)}Écris move_to_location={goal['id']}." if goal else "")
             + (f"\n🚪 PASSAGES : {' ; '.join(c['name'] + (' (de loin le plus dangereux)' if c['id'] in perilous else '') for c in choices)}. "
                "Le joueur n'a pas dit lequel : montre chacun en quelques mots, sans dire ce qui s'y cache, et arrête-toi là. "
                "Pour le plus dangereux, donne un signe d'alarme net (bruit, odeur, lueur). Le groupe ne bouge pas." if choices else "")
@@ -865,6 +868,18 @@ COMBAT : {combat_block}{captives_line}{events_line}{past}
 ACTION ({actual_pname}) : "{player_text}"{f" (compris : {sense})" if sense else ""}{asked_line}
 {frame}
 MÉCANIQUE : {facts_block}"""
+
+    def _welcome(self, snapshot: dict[str, Any], place: dict[str, Any]) -> str:
+        """Ce qui attend le groupe à l'arrivée : qui est là, et où l'on peut aller ensuite."""
+        held = self.engine.captives(snapshot["campaign"]["id"])
+        folk = [n for n in self.db.list_npcs(snapshot["campaign"]["id"]) if n["location_id"] == place["id"] and n["is_alive"] and n["id"] not in held]
+        flags = {f["flag_key"] for f in (snapshot.get("director") or {}).get("flags") or []}
+        folk = [{**n, "title": visible.title(n, flags)} for n in folk]
+        seen = [n["title"] if visible.unnoticed(n) else f"{n['name']} ({n['title']})" for n in folk]
+        there = {**snapshot, "current_location": place}
+        near = [l["name"] for l in guide.ways(self.engine, there)][:5]
+        return ((f"Sur place : {', '.join(seen[:5])}. " if seen else "Personne n'y est visible. ")
+                + (f"Finis en nommant où l'on peut aller d'ici : {', '.join(near)}. " if near else ""))
 
     def _resolve_speaker_identity(
         self,
@@ -1050,6 +1065,9 @@ MÉCANIQUE : {facts_block}"""
         free_way: bool = False,
         cast: Callable[[dict[str, Any], str, str], Awaitable[str]] | None = None,
         answers: dict[str, Any] | None = None,
+        lines: dict[str, str] | None = None,
+        mute: bool = False,
+        coda: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Exécute une passe LLM streamée couplée en parallèle au worker FasterQwen3TTS sub-seconde."""
         loc_id = snapshot["campaign"].get("current_location_id", "")
@@ -1204,6 +1222,8 @@ MÉCANIQUE : {facts_block}"""
         npc_block_said = ""  # paroles déjà reçues dans la réplique en cours
         npc_citing = False  # guillemets internes à la réplique : « il m'a dit : « … » »
         pending_line = ""
+        open_ways = guide.ways(self.engine, snapshot)
+        stocked: set[str] = set()  # les PNJ dont la phrase de fin est déjà dite
         cues: list[dict[str, Any]] = []  # les PNJ que le récit fait réagir, avec leur intention
 
         # Phrases récentes (6 derniers messages MJ/PNJ) pour bloquer le perroquet mot-pour-mot
@@ -1403,8 +1423,8 @@ MÉCANIQUE : {facts_block}"""
                 txt = watch.fix(txt)
                 if not txt:
                     return
-                if free_way and party.shut(txt):
-                    return  # Le jeu a déjà ouvert ce chemin : aucune porte ne l'arrête.
+                if free_way and (party.shut(txt) or party._WALL.search(txt)) or party.walled(txt, open_ways):
+                    return  # Le jeu tient ce chemin ouvert : ni porte, ni mur inventé.
                 if len(_ideas(txt)) >= 6 and _same_idea(txt, told_before):
                     return  # Le même tableau de la salle, à trois mots près.
                 txt = brevity.tidy(txt)
@@ -1660,6 +1680,14 @@ MÉCANIQUE : {facts_block}"""
                     await _finish_current_speaker()
                     in_meta_mode = "" if is_complete_line else "ignore"
                     return False
+                if sp_id in (lines or {}):
+                    # Il a déjà tout dit : ce que le modèle lui invente est remplacé par sa phrase, une seule fois.
+                    await _finish_current_speaker()
+                    if sp_id not in stocked:
+                        await _stock(sp_id, sp_name, emo)
+                        await _close_active_msg()
+                    in_meta_mode = "" if is_complete_line else "ignore"
+                    return False
                 if cast:
                     await _cue(role, sp_id, sp_name, emo, rest)
                     return False
@@ -1712,7 +1740,18 @@ MÉCANIQUE : {facts_block}"""
         # `thought` : la seconde passe raconte un résultat déjà tranché, elle réfléchit trois fois moins.
         think = max(0, int(settings.get("llm_think_tokens", 0) or 0)) // thought
 
+        async def _stock(npc_id: str, name: str, mood: str) -> None:
+            """La phrase de fin d'un PNJ qui a tout dit : toujours la même, dite par le jeu, sans passer par les filtres du récit."""
+            await _drain_pending_line(flush=True)
+            await _activate_voice("npc", npc_id, name, mood or "expressif")
+            await _publish_delta((lines or {})[npc_id] + " ")
+            stocked.add(npc_id)
+
         async def tokens():
+            if interlocutor and mute and interlocutor["id"] in (lines or {}):
+                await _stock(interlocutor["id"], interlocutor["name"], interlocutor["mood"])
+                timings["t_first_token"] = round(time.perf_counter() - t_turn_start, 3)
+                return
             if interlocutor:
                 for thinking in (think, 0):
                     answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
@@ -1725,6 +1764,8 @@ MÉCANIQUE : {facts_block}"""
                     line = "Je préfère ne pas me prononcer."
                 await _set_declared_speaker("npc", interlocutor["id"], interlocutor["name"], interlocutor["mood"])
                 await _append_spoken_delta(" ".join(line.split()), flush=True)
+                if interlocutor["id"] in (lines or {}):
+                    await _stock(interlocutor["id"], interlocutor["name"], interlocutor["mood"])
                 timings["t_first_token"] = round(time.perf_counter() - t_turn_start, 3)
                 return
             nonlocal meta_state_raw, meta_memory_raw, meta_suggestions_raw, held_intro
@@ -1849,6 +1890,10 @@ MÉCANIQUE : {facts_block}"""
                     await _finish_current_speaker()
                 if cast and not interlocutor:
                     await _speak_cues()
+                if coda and saved_messages:
+                    await _activate_voice("npc", coda["id"], coda["name"], "pressant")
+                    await _publish_delta(coda["says"] + " ")
+                    await _finish_current_speaker()
         except Exception as exc:
             logger.exception("Erreur pendant le stream LLM: %s", exc)
             if not saved_messages and intercept_plan is None:
@@ -2653,7 +2698,7 @@ MÉCANIQUE : {facts_block}"""
             snapshot = self.engine.get_snapshot(campaign_id)
 
         # Qui a encore quelque chose à apprendre au joueur, et qui doit conclure ?
-        talks = {} if quotes else {n["id"]: topics.plan(self.engine, snapshot, n, facts) for n in snapshot["present_npcs"]}
+        talks = {} if quotes else {n["id"]: topics.plan(self.engine, snapshot, n, facts, spoken) for n in snapshot["present_npcs"]}
 
         final = not quotes and ending.due(self.engine, campaign_id, bool(interlocutor))
         if final:
@@ -2672,12 +2717,28 @@ MÉCANIQUE : {facts_block}"""
                                     "attack", "seize", "execute") else 0)
 
         budget = sized()
+        sure = talks.get(interlocutor["id"], {}) if interlocutor else {}
         reported = recall.reported(self.db.list_messages(campaign_id, limit=2000), spoken) if interlocutor and meaning.acts else ""
         if meaning.to and budget.npc_sentences == 3 and not reported:
             budget.npc_sentences, budget.npc_words = 2, 40  # Une question simple : deux phrases suffisent.
-        if interlocutor and talks.get(interlocutor["id"], {}).get("end"):
-            budget.npc_words = 60  # Il prend congé : une phrase de plus.
-        near = frozenset(c["id"] for c in called or [])
+        if sure.get("end"):
+            budget.npc_sentences, budget.npc_words = 1, 40  # Il répond en une phrase ; celle de son congé est ajoutée par le jeu.
+        elif sure.get("secret") or len(sure.get("give") or ()) > 1:
+            budget.npc_sentences, budget.npc_words = max(3, budget.npc_sentences), max(70, budget.npc_words)
+        if goal and not started_in_combat:
+            guide.gather(self.engine, campaign_id, goal["id"])  # Ceux dont la scène a besoin y sont avant le récit de l'arrivée.
+        awaiting = [n["id"] for n in self.db.list_npcs(campaign_id) if goal and n["location_id"] == goal["id"] and n["is_alive"]]
+        near = frozenset([c["id"] for c in called or []] + awaiting)
+        # Le groupe tourne en rond : celui à qui l'on parle, ou quelqu'un d'ici, change de ton et dit où aller.
+        tip = None if quotes or final or goal or choices or entered or started_in_combat or any(f.startswith(("🔎", "🗝️", "⚖️")) for f in facts) else (
+            guide.nudge(self.engine, snapshot, (interlocutor or {}).get("id", "")))
+        lines = {k: p["line"] for k, p in talks.items() if p["end"] and (p["mute"] or interlocutor and k == interlocutor["id"])}
+        coda = None
+        if tip and tip["npc"]:
+            if tip["npc"]["id"] in lines and interlocutor:
+                lines[tip["npc"]["id"]] = tip["text"]
+            else:
+                coda = {**tip["npc"], "says": tip["text"]}
         confided: list[str] = []  # Les PNJ dont le secret a vraiment été dit pendant ce tour.
         cast = None if quotes or final or not settings.get("gm_cast") else self._company(
             campaign_id, actual_pname, player, spoken, meaning, answers, budget, facts, talks, confided)
@@ -2689,13 +2750,14 @@ MÉCANIQUE : {facts_block}"""
                 race=(player or {}).get("race", ""),
                 place=(snapshot.get("current_location") or {}).get("name", ""),
                 told=talks[interlocutor["id"]]["told"] if interlocutor["id"] in talks else (),
-                left=talks[interlocutor["id"]]["left"] if interlocutor["id"] in talks else (),
-                ending=topics.order(talks[interlocutor["id"]]) if interlocutor["id"] in talks else "",
+                left=talks[interlocutor["id"]]["give"] if interlocutor["id"] in talks else (),
+                mood=talks[interlocutor["id"]]["mood"] if interlocutor["id"] in talks else "",
+                ending=topics.order(talks[interlocutor["id"]], direct=True) if interlocutor["id"] in talks else "",
                 past=recall.with_npc([m for m in self.db.list_messages(campaign_id, limit=2000) if m["id"] != player_msg["id"]],
                                      interlocutor, speech),
                 outcome=outcome, deals=attempts.deals(snapshot["campaign"]),
                 room="Vous êtes seuls avec les héros, personne d'autre n'entend." if rooms.inside(snapshot["campaign"]) else "",
-                secret=bool(meaning.acts) and topics.may_crack(interlocutor, spoken, facts),
+                secret=bool(talks.get(interlocutor["id"], {}).get("secret")),
                 reported=reported,
                 **self._stage(snapshot, interlocutor, spoken, facts, meaning.sense),
             )
@@ -2749,6 +2811,8 @@ MÉCANIQUE : {facts_block}"""
             budget=budget,
             called=near,
             heard=spoken, free_way=bool(goal), cast=cast, answers=answers,
+            lines=lines, coda=coda,
+            mute=bool(sure.get("mute")) and not reported,
         )
 
         # Si le LLM a demandé un [ROLL:] / [COMBAT_START:] en ligne 1 (~0,35 s) :
@@ -2837,7 +2901,7 @@ MÉCANIQUE : {facts_block}"""
                 facts=facts,
                 budget=budget,
                 called=near,
-                heard=spoken, free_way=bool(goal), cast=cast, answers=answers,
+                heard=spoken, free_way=bool(goal), cast=cast, answers=answers, lines=lines, coda=coda,
                 thought=3,
             )
 
@@ -2860,7 +2924,7 @@ MÉCANIQUE : {facts_block}"""
                 campaign_id=campaign_id, snapshot=snapshot, actual_pid=actual_pid,
                 system_prompt=self._build_stable_system_prompt(snapshot["campaign"], resolved=True, cast=bool(cast)),
                 user_prompt=user_prompt, rolls_for_first_msg=rolls, allow_roll=False, emit=_emit,
-                t_turn_start=t_turn_start, facts=facts, budget=sized(), called=near, heard=spoken, free_way=bool(goal), cast=cast, answers=answers, thought=3)
+                t_turn_start=t_turn_start, facts=facts, budget=sized(), called=near, heard=spoken, free_way=bool(goal), cast=cast, answers=answers, lines=lines, coda=coda, thought=3)
         saved_messages = pass_res["messages"]
         read_as, player_text = player_text, spoken  # Le tour est joué : la suite relit ce que le joueur a vraiment dit.
         if interlocutor and saved_messages and saved_messages[0]["speaker_id"] == interlocutor["id"]:
@@ -2950,11 +3014,10 @@ MÉCANIQUE : {facts_block}"""
             if goal and goal["id"] in {c["id"] for c in choices}:
                 goal = None  # Le MJ a choisi un passage à la place du joueur.
                 state_patch.pop("move_to_location", None)
-            if wanted and not had_failed and not re.search(
-                    r"\b(?:barr\w+|bloqu\w+|ne\s+pouvez\s+pas|impossible)\b", narrated_turn_text, re.I):
-                goal = wanted  # Le trajet demandé a bien lieu, même si le modèle a oublié de l'écrire.
+            if wanted and not had_failed:
+                goal = wanted  # Le trajet demandé a bien lieu : le récit ne peut ni l'oublier ni l'annuler.
                 state_patch["move_to_location"] = wanted["id"]
-            if goal and party.shut(narrated_turn_text):
+            elif goal and party.shut(narrated_turn_text):
                 # Les joueurs ont entendu que la porte restait fermée : le jeu ne les fait pas entrer pour autant.
                 goal = None
                 state_patch.pop("move_to_location", None)
@@ -3153,8 +3216,12 @@ MÉCANIQUE : {facts_block}"""
 
         if not quotes:
             talks = {k: p for k, p in talks.items() if not (p["end"] and any("RÉUSSITE" in f for f in facts))}
+            said = {n["id"]: " ".join(m["text"] for m in saved_messages if m.get("speaker_id") == n["id"]) for n in scene_before["present_npcs"]}
+            for k, p in talks.items():
+                if p["secret"] and topics.confesses(p["npc"], said.get(k, "")):
+                    end_facts.extend(self.engine.director.crack_npc_secret(campaign_id, k)[1])
             parted = topics.record(self.engine, scene_before, saved_messages, facts + end_facts, rolls + end_rolls,
-                                   {k: p["end"] for k, p in talks.items()})
+                                   {k: p["end"] for k, p in talks.items()}, frozenset(k for k, p in talks.items() if p["secret"] and said.get(k)))
             pass_res["suggested_actions"] = topics.suggestions(
                 pass_res.get("suggested_actions") or [], [talks[k]["npc"] for k in parted], [talks[k]["step"] for k in parted])
 
@@ -3187,6 +3254,10 @@ MÉCANIQUE : {facts_block}"""
         if final and narrated_turn_text.strip():
             ending.close(self.engine, campaign_id, narrated_turn_text)
             pass_res["suggested_actions"] = []
+        if not quotes and not final:
+            guide.turn_over(self.engine, campaign_id)
+            if tip:
+                guide.note_help(self.engine, campaign_id)
         final_snapshot = self.engine.get_snapshot(campaign_id)
         timings = pass_res.get("timings") or {}
         timings["t_total"] = round(time.perf_counter() - t_turn_start, 3)
@@ -3200,6 +3271,8 @@ MÉCANIQUE : {facts_block}"""
             }
         )
         await _emit({"type": "gm_status", "status": "idle", "detail": "À vous de jouer !"})
+        if tip and not tip["npc"]:
+            await self._say_off_game(campaign_id, tip["text"], {"question": "", "asked_by": ""}, _emit)
 
         return {
             "player_message": player_msg,
@@ -3245,7 +3318,7 @@ MÉCANIQUE : {facts_block}"""
             happened = " ".join(x for x in (told[-700:], blows.describe(facts)) if x) or meaning.sense
             system, user = npc_dialogue.dialogue_context(
                 self.db, npc, hero, text, race=(player or {}).get("race", ""), place=(snapshot.get("current_location") or {}).get("name", ""),
-                told=plan.get("told") or (), left=(plan.get("left") or ()) if asked else (), ending=topics.order(plan) if asked and plan else "",
+                told=plan.get("told") or (), left=(plan.get("give") or ()) if asked else (), mood=plan.get("mood", "") if asked else "", ending=topics.order(plan) if asked and plan else "",
                 deals=attempts.deals(snapshot["campaign"]), happened=happened,
                 hint=re.sub(r"[«»\"\[\]]", "", hint)[:90], secret=topics.may_crack(npc, text, facts),
                 room="Vous êtes seuls avec les héros, personne d'autre n'entend." if rooms.inside(snapshot["campaign"]) else "",
