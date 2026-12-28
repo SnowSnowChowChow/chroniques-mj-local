@@ -73,7 +73,11 @@ class Table(unittest.TestCase):
         self.assertEqual("insulte", consequences.read_words(self.meaning("Quel nul.", act("insulter", "Paul")).text)[1])
         self.assertEqual("incendie", consequences.read_words(self.meaning("Ça va chauffer.", act("incendier", what="la salle")).text)[1])
         self.assertEqual("Vieux moulin", party.destination(self.engine, self.snap, self.meaning(
-            "On lève le camp.", act("aller", place="Vieux moulin")).text)["name"])
+            "On lève le camp, cap sur le moulin.", act("aller", place="Vieux moulin")).text)["name"])
+        self.assertEqual("", self.meaning("J'entre dans la grotte.", act("aller", what="la grotte", place="Vieux moulin")).text)
+        self.assertEqual("", self.meaning("Je lui donne tout mon argent.", act("donner", "Paul", "tout son argent", amount=20)).text)
+        self.assertTrue(self.meaning("On devait rapporter quoi, déjà ?", act("parler")).asks)
+        self.assertFalse(self.meaning("Paul, tu sais quoi ?", act("parler", "Paul")).asks)
         self.assertTrue(combat_intent.yields(self.meaning("C'est bon, vous nous avez.", act("se rendre")).text))
         self.snap["combat"] = {"active": True, "combatants": []}
         self.assertTrue(combat_intent.truce(self.meaning("Stop les conneries.", act("cesser")).text))

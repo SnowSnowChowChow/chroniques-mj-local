@@ -42,7 +42,7 @@ ACTIONS = {
     "jauger": "deviner si quelqu'un ment ou cache quelque chose, d'après son visage ou sa voix",
     "se cacher": "se faufiler, passer sans bruit, se dissimuler",
     "crocheter": "ouvrir une serrure avec des outils. « objet » = la porte, le coffre, la cage",
-    "forcer": "enfoncer ou arracher une porte, un coffre, une grille. « objet » = laquelle",
+    "forcer": "enfoncer ou arracher une porte, un coffre, une grille qui résiste. « objet » = laquelle. Ouvrir une porte pour passer, c'est aller",
     "grimper": "escalader, sauter de haut ou par-dessus",
     "se jeter à l'eau": "plonger, nager",
     "casser": "briser du mobilier ou un décor. « objet » = quoi",
@@ -98,6 +98,7 @@ class Meaning:
     sense: str = ""
     acts: list[Act] = field(default_factory=list)
     text: str = ""
+    asks: bool = False  # Une question lancée à la table ou au MJ, sans personnage pour y répondre.
     to: dict[str, Any] | None = None  # Le PNJ présent à qui l'on parle, sans rien faire d'autre.
     listener: dict[str, Any] | None = None  # Le PNJ présent à qui l'on parle tout en agissant.
     seconds: float = 0.0
@@ -206,7 +207,8 @@ def _phrase(act: Act, hero: dict[str, Any], snapshot: dict[str, Any], text: str)
     if act.kind == "crocheter":
         return f"Je crochète {_the(what) or 'la serrure'}."
     if act.kind == "forcer":
-        return f"Je force {_the(what)}." if re.search(attempts._LOCK, what, re.I) else ""
+        pushed = re.search(r"\b(?:forc|d[ée]fonc|enfonc|arrach|fracass|[ée]paule|pied|b[ée]lier|cass|bris)", text, re.I)
+        return f"Je force {_the(what)}." if pushed and re.search(attempts._LOCK, what, re.I) else ""
     if act.kind == "grimper":
         return "Je grimpe."
     if act.kind == "se jeter à l'eau":
@@ -218,6 +220,8 @@ def _phrase(act: Act, hero: dict[str, Any], snapshot: dict[str, Any], text: str)
     if act.kind == "éteindre":
         return "J'éteins le feu."
     if act.kind == "donner":
+        if not act.amount and re.search(r"\b(?:argent|or|bourse|pi[èe]ces?|sous|[ée]cus?)\b", what, re.I):
+            return ""  # « tout mon argent » : les mots du joueur disent la somme, pas la fiche.
         gift = f"{act.amount} pièces d'or" if act.amount else _the(what)
         return f"Je donne {gift} à {who}." if who and gift else ""
     if act.kind == "boire une potion":
@@ -279,6 +283,8 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
     for raw in (record.get("actions") or [])[:2]:
         if raw.get("action") in ACTIONS:
             place = str(raw.get("lieu") or "")
+            if raw.get("somme") and not _SUM.search(text):
+                raw["somme"] = 0  # Une somme que le joueur n'a pas dite.
             act = Act(raw["action"], people.get(raw.get("personne")), str(raw.get("objet") or ""), "" if place == NOWHERE else place, int(raw.get("somme") or 0))
             if act.who and act.who["id"] in heroes and act.kind in ("frapper", "maîtriser", "voler", "lancer un sort") and not _said(act.who, text):
                 act.who = None  # On ne frappe pas un compagnon par erreur de pronom : il faut l'avoir nommé.
@@ -287,6 +293,8 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
             if act.kind == "aller" and (there := next((n for n in snapshot.get("present_npcs") or [] if _said(n, act.what)), None)) and not re.search(
                     r"\b(?:chambre|maison|chez|cave|bureau)\b", act.what, re.I):
                 act = Act("parler", there)  # « Je vais voir Élise », et elle est là.
+            if act.kind == "aller" and act.place and not _pointed(act.place, f"{act.what} {text}") and not _LEAVES.search(text):
+                act.place = ""  # Le modèle doit choisir dans une liste : si rien ne désigne ce lieu, ce n'est pas celui du joueur.
             if act.kind == "aller" and act.place:
                 away = next((n for n in snapshot.get("npcs") or [] if n["id"] not in here and n.get("met_by_party") and _said(n, act.what)), None)
                 if away and not re.search(r"\b(?:chambre|maison|chez|cave|bureau)\b", act.what, re.I):
@@ -307,8 +315,13 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
         meaning.listener = listeners[-1]
     else:
         meaning.listener = next((a.who for a in acts if a.kind in ("acheter", "donner") and a.who and a.who["id"] in here), None)
+    meaning.asks = all(a.kind == "parler" and not (a.who and a.who["id"] in here) for a in acts) and bool(
+        re.search(r"\?|\b(?:demand|quoi|comment|pourquoi|combien|o[ùu]|qui|quel)", f"{text} {meaning.sense}", re.I))
     parts = [_phrase(a, hero, snapshot, text) for a in acts]
-    if any(parts):
+    lost = any(a.kind == "aller" and not p for a, p in zip(acts, parts))
+    if lost and all(a.kind == "aller" or not p for a, p in zip(acts, parts)):
+        pass  # Où il va n'est pas sûr : les mots du joueur en disent plus que la fiche.
+    elif any(parts):
         # Une action que les règles ne connaissent pas garde les mots du joueur ; parler n'en a pas besoin.
         plain = [p or (f"On va dans {_the(_clean(a.what))}." if a.kind == "aller" and a.what else "") for p, a in zip(parts, acts)]
         plain = [p for p in plain if p]
@@ -317,6 +330,17 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
         # « On va leur casser la figure, tu crois ? » : ses mots feraient croire à un geste qu'il n'a pas fait.
         meaning.text = f"Je parle à {meaning.to['name']}." if meaning.to else ""
     return meaning
+
+
+_SUM = re.compile(r"\d|\b(?:une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingt|trente|quarante|cinquante|"
+                  r"soixante|cent|mille|\w+aines?)\b", re.I)
+_LEAVES = re.compile(r"\b(?:sor[st]\w*|quitt\w*|re(?:tourn|part|sort|vien|vena|descend|mont)\w*|rentr\w*|barr\w*|cass\w*|d[ée]croch\w*|fui\w*|ville|village|bourg)\b", re.I)
+
+
+def _pointed(place: str, text: str) -> bool:
+    """Un mot du nom du lieu se retrouve-t-il dans la phrase ?"""
+    stems = {w[:5] for w in re.findall(r"[^\W\d_]{4,}", place.casefold())}
+    return bool(stems & {w[:5] for w in re.findall(r"[^\W\d_]{4,}", (text or "").casefold())})
 
 
 def _first(person: dict[str, Any]) -> str:

@@ -70,7 +70,7 @@ def addressed(snapshot, text):
 
 
 def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=(), ending="", past=(), outcome="", deals=(), room="",
-                     scene=(), happened="", hint="", examples=False, secret=False):
+                     scene=(), happened="", hint="", examples=False, secret=False, reported=""):
     with db.transaction() as conn:
         rows = conn.execute(
             """SELECT player_name, utterance, reply FROM npc_dialogues
@@ -122,6 +122,8 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
         payload["à l'écart"] = room
     if scene:
         payload["ce qui vient d'être dit devant toi"] = list(scene)
+    if reported:
+        payload["LE HÉROS TE RAPPORTE CECI, tu l'apprends maintenant : réagis à ce contenu précis"] = reported
     if happened:
         payload["CE QUI VIENT DE SE PASSER SOUS TES YEUX, c'est vrai et c'est fait"] = happened
         payload["consigne"] = ("Dis une chose que l'on dit vraiment dans ce cas : une demande, un refus, un ordre, un merci, une insulte. Une phrase, deux au "

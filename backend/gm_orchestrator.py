@@ -549,6 +549,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         choices: list[dict[str, Any]] | None = None,
         entered: bool = False,
         sense: str = "",
+        asks: bool = False,
         cast: bool = False,
     ) -> str:
         """Ordonné du PLUS STABLE (début -> KV cache hit) au PLUS DYNAMIQUE (fin -> seul delta préfillé)."""
@@ -826,6 +827,11 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                                                                              for f in facts) else "")
             + "\n" + (budget or brevity.Budget()).order() + " Ensuite [STATE], [MEMORY], [SUGGESTIONS]."
         )
+        gone = [n["name"] for n in snapshot.get("npcs") or [] if n.get("met_by_party") and not n.get("is_alive", True)]
+        asked_line = ("\n❓ C'EST UNE QUESTION SUR L'AVENTURE, pas un geste. Réponds-y dès la première phrase, franchement et avec les noms exacts, "
+                      "d'après ce que les héros ont vu, entendu ou promis (journal, souvenirs, quêtes). Si les héros l'ignorent, dis-le et cite qui "
+                      "ou quel lieu pourrait les renseigner. Pas de décor, aucun PNJ ne répond à la place." if asks else "") + (
+                      f"\n☠️ MORTS, ils ne font plus rien : {', '.join(gone)}." if gone and cast else "")
         weather_hint = f", {camp['weather']}" if len(history_lines) <= 2 else ""
 
         return f"""LIEU : {loc.get('name', 'Inconnu')} (Danger {loc.get('danger_level', 1)}/5, {clock_label}{weather_hint}) — {loc.get('description', '')} Sorties: {', '.join(connected_names) or 'Aucune'}.
@@ -842,7 +848,7 @@ Si le joueur part ou s'écarte vers un sous-lieu (ex: ruisseau, arrière-cour), 
 MÉMOIRE INSTANTANÉE DE LA SCÈNE ({len(history_lines)} répliques) :
 {history or '(Début)'}
 COMBAT : {combat_block}{captives_line}{events_line}{past}
-ACTION ({actual_pname}) : "{player_text}"{f" (compris : {sense})" if sense else ""}
+ACTION ({actual_pname}) : "{player_text}"{f" (compris : {sense})" if sense else ""}{asked_line}
 {frame}
 MÉCANIQUE : {facts_block}"""
 
@@ -2616,7 +2622,8 @@ MÉCANIQUE : {facts_block}"""
                                     "attack", "seize", "execute") else 0)
 
         budget = sized()
-        if meaning.to and budget.npc_sentences == 3:
+        reported = recall.reported(self.db.list_messages(campaign_id, limit=2000), spoken) if interlocutor and meaning.acts else ""
+        if meaning.to and budget.npc_sentences == 3 and not reported:
             budget.npc_sentences, budget.npc_words = 2, 40  # Une question simple : deux phrases suffisent.
         if interlocutor and talks.get(interlocutor["id"], {}).get("end"):
             budget.npc_words = 60  # Il prend congé : une phrase de plus.
@@ -2639,6 +2646,7 @@ MÉCANIQUE : {facts_block}"""
                 outcome=outcome, deals=attempts.deals(snapshot["campaign"]),
                 room="Vous êtes seuls avec les héros, personne d'autre n'entend." if rooms.inside(snapshot["campaign"]) else "",
                 secret=bool(meaning.acts) and topics.may_crack(interlocutor, spoken, facts),
+                reported=reported,
                 **self._stage(snapshot, interlocutor, spoken, facts, meaning.sense),
             )
         elif quotes:
@@ -2662,6 +2670,7 @@ MÉCANIQUE : {facts_block}"""
                 actual_pname=actual_pname,
                 player_text=spoken,
                 sense=meaning.sense,
+                asks=meaning.asks,
                 cast=bool(cast),
                 facts=facts,
                 allow_roll=allow_roll,
@@ -2937,6 +2946,7 @@ MÉCANIQUE : {facts_block}"""
                 end_facts.append(f"🪙 Achat refusé. {player['name']} possède {player['gold']} pièces sur les {price} demandées. "
                                  "L'argent et les objets ne changent pas de mains.")
                 pass_res["memory_note"] = ""
+            takes = next((a.what.strip() for a in meaning.acts if a.kind == "prendre"), "")
             bargained = bool(attempt and attempt.kind == "marchandage")  # Le jeu a déjà versé ce qui devait l'être.
             for update in updates:
                 if bargained:
@@ -2953,7 +2963,7 @@ MÉCANIQUE : {facts_block}"""
                     name = str(item.get("name") or "").strip().casefold()
                     if (had_failed or len(name) < 3 or name in owned or not any(name in src.casefold() for src in sources)
                             or re.search(r"\b(ne|pas|jamais|sans)\b", player_text, re.I)
-                            or not re.search(r"\b(prends|ramasse|récupère|achète|saisis|emporte|accepte)\b", player_text, re.I)):
+                            or not (takes or re.search(r"\b(prends|ramasse|récupère|achète|saisis|emporte|accepte)\b", player_text, re.I))):
                         update.pop("add_item")
                     else:
                         owned.add(name)
@@ -2973,7 +2983,7 @@ MÉCANIQUE : {facts_block}"""
                     updates.append({"player_id": actual_pid, "gold_delta": int(purse[1])})
                 state_patch["player_updates"] = updates
             taken = "" if had_failed or looting or refused or shared or purse or any(u.get("add_item") for u in updates) else _picked_up(
-                player, player_text, narrated_turn_text, sources)
+                player, player_text if not takes or _RE_TAKE.search(player_text) else f"Je prends {takes}", narrated_turn_text, sources)
             if taken:
                 state_patch["player_updates"] = [
                     *updates, {"player_id": actual_pid, "add_item": {"name": taken[0].upper() + taken[1:], "quantity": 1}}]
@@ -3158,7 +3168,8 @@ MÉCANIQUE : {facts_block}"""
         here = snapshot["campaign"].get("current_location_id", "")
         # Ce que ses proches viennent de dire devant lui ; ses propres échanges lui sont déjà donnés.
         near = [m for m in (snapshot.get("messages") or [])[-8:] if m.get("location_id") in ("", None, here)]
-        return {"scene": [f"{m.get('speaker_name') or 'Récit'} : {m['text'][:240]}" for m in near[-5:]] + ([f"(il veut dire : {sense})"] if sense else []),
+        around = [f"{n['name']} ({n.get('title') or n.get('role', '')})" for n in snapshot.get("present_npcs") or [] if n["id"] != npc["id"]]
+        return {"scene": ([f"(Autour de toi : {', '.join(around)}.)"] if around else []) + [f"{m.get('speaker_name') or 'Récit'} : {m['text'][:240]}" for m in near[-5:]] + ([f"(il veut dire : {sense})"] if sense else []),
                 "examples": True}
 
     @staticmethod

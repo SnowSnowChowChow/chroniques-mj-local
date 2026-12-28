@@ -73,6 +73,17 @@ def with_npc(messages: list[dict[str, Any]], npc: dict[str, Any], query: str, *,
     return lines
 
 
+def reported(messages: list[dict[str, Any]], text: str) -> str:
+    """« Je dis à Yann ce que la voix m'a demandé » : ce que le héros rapporte, retrouvé mot pour mot, pour que Yann l'entende."""
+    if not _TELLS.search(text or ""):
+        return ""
+    if messages and messages[-1].get("role") == "player" and messages[-1]["text"] == text:
+        messages = messages[:-1]
+    pool = exchanges(messages)
+    found = sorted(_best(pool, text, 2))
+    return " | ".join(" / ".join(f"{m.get('speaker_name')} : {_cut(m['text'], 200)}" for m in pool[i]["lines"][:3]) for i in found)
+
+
 def past(messages: list[dict[str, Any]], text: str, snapshot: dict[str, Any], *, skip: set[str]) -> str:
     """Rappel pour le narrateur : les scènes passées dont parle le joueur, hors de ce qu'il lit déjà."""
     if messages and messages[-1].get("role") == "player" and messages[-1]["text"] == text:
