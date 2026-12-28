@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import unquote
 
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -164,6 +165,24 @@ class ScreenTests(unittest.TestCase):
         for tracks in tv.music_library().values():
             if tracks[0].startswith("/static/"):
                 self.assertEqual(tele.get(tracks[0]).status_code, 200)
+
+    def test_a_room_without_its_own_picture_takes_the_right_kind(self) -> None:
+        (self.media / "decors").mkdir(parents=True, exist_ok=True)
+        for name in ("cave", "taverne", "chambre 1", "chambre 2", "ruelle 1", "ruelle 1 (nuit)", "coin tranquille", "salle du trone", "grande salle"):
+            (self.media / "decors" / f"Passe-partout {name}.jpg").write_bytes(b"image")
+
+        def seen(name: str, light: str = "jour", scene: str = "taverne", genre: str = "fantasy") -> str:
+            return unquote(tv.backdrop_url({"name": name}, scene, light, genre))
+        self.assertIn("Passe-partout cave.jpg", seen("La cave de l'auberge"))
+        self.assertIn("Passe-partout taverne.jpg", seen("Auberge du Pont"))
+        self.assertIn("Passe-partout chambre", seen("La chambre de Marthe"))
+        self.assertEqual(seen("La chambre de Marthe"), seen("La chambre de Marthe", "nuit"))
+        self.assertIn("ruelle 1 (nuit).jpg", seen("La ruelle", "crepuscule"))
+        self.assertIn("ruelle 1.jpg", seen("À l'écart", scene="ville"))
+        self.assertIn("coin tranquille", seen("À l'écart"))
+        self.assertIn("salle du trone", seen("La Salle du Trône"))
+        self.assertEqual("", seen("Le Vieux Chêne"))
+        self.assertEqual("", seen("La cave", genre="cyberpunk"))
 
     def test_painted_map_and_night_scenery(self) -> None:
         snap = self.engine.get_snapshot(self.cid)
