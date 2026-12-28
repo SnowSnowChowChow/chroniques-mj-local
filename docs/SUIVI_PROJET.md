@@ -1,12 +1,25 @@
 # Suivi du Projet — Chroniques (MJ IA Local)
 
-**Dernière mise à jour :** 27 décembre 2026  
+**Dernière mise à jour :** 28 décembre 2026  
 **Dépôt GitHub :** https://github.com/SnowSnowChowChow/chroniques-mj-local  
 **Machine cible :** NVIDIA RTX 5070 (12 Go VRAM) · AMD Ryzen 7 9800X3D · 32 Go DDR5 RAM
 
 ---
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
+
+### 28 décembre 2026 — Remarques de la deuxième partie
+
+- **Pas son tour** : un geste de combat hors de son tour est refusé avant le récit (`world_engine.waits_for`). Rien n'est raconté ni compté. Parler, se rendre ou demander une trêve reste permis.
+- **Ripostes** (`blows.untold`) : un coup adverse oublié par le récit est ajouté en une phrase.
+- **Marchander** (`attempts._haggle`) : réclamer plus, moins cher ou une avance se joue en Persuasion, même en parlant directement à quelqu'un. Le prix convenu est retenu
+  (`director_meta.deals`) et l'avance passe vraiment d'une bourse à l'autre, une seule fois.
+- **Pièces à part** (`backend/rooms.py`) : « allons voir ta chambre », « on s'isole avec X » ouvrent une pièce en cours de partie. Seuls ceux qui y sont voient la suite. En sortant,
+  chacun retrouve sa place ; sortir met aussi fin à la bagarre si la fuite réussit. Les indices du lieu d'origine restent accessibles.
+- **Façons de parler** (`backend/manner.py`) : phrases simples pour tous, et une manière propre à chaque métier. « Parle : … » dans `personality` la remplace.
+- **Indices** : un indice gardé par un jet n'est plus donné au MJ avant la réussite. Une fouille réussie montre ce que le scénario a prévu dans la pièce, pas une invention.
+- **Résumé** : il reçoit les bourses et les prix réels, et ne note un accord que si un héros l'a donné.
+- **Bouton Remarque** : présent d'office à chaque partie, même après un redémarrage. On peut l'enlever.
 
 ### 27 décembre 2026 (soir) — Mémoire mot à mot, réflexion par défaut, lecture deux fois plus rapide
 

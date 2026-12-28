@@ -20,8 +20,16 @@ class Feedback:
     def __init__(self):
         self.sessions = {}
         self.pending = {}
+        self.off = set()
+
+    def enabled(self, cid):
+        """Le bouton Remarque est là d'office, même après un redémarrage ; on peut l'enlever pour une partie."""
+        if cid not in self.off:
+            self.toggle(cid, True)
+        return cid in self.sessions
 
     def toggle(self, cid, enabled):
+        (self.off.discard if enabled else self.off.add)(cid)
         if enabled:
             self.sessions.setdefault(cid, secrets.token_hex(8))
         else:

@@ -950,6 +950,20 @@ class WorldEngine:
                 self.db.update_campaign(campaign_id, {"combat": combat})
                 return
 
+    def waits_for(self, campaign_id: str, player_id: str) -> str:
+        """Nom de celui qui doit jouer avant ce héros, ou ''. Même règle que `let_act`, sans rien changer."""
+        combat = (self.db.get_campaign(campaign_id) or {}).get("combat") or {}
+        fighter = self.current_fighter(campaign_id)
+        if not combat.get("active") or not fighter or fighter["id"] == player_id:
+            return ""
+        if (combat.get("moved") or {}).get("id") != fighter["id"]:
+            for c in combat["combatants"][int(combat["turn_index"]):]:
+                if c["kind"] != "player":
+                    break
+                if c["id"] == player_id:
+                    return ""
+        return fighter["name"]
+
     def _find_combat_target(self, combat: dict[str, Any], target_hint: str | None) -> dict[str, Any] | None:
         living_enemies = [c for c in combat.get("combatants", []) if c["kind"] == "enemy" and c.get("alive", True) and c["hp"] > 0]
         if not living_enemies:

@@ -133,7 +133,7 @@ def order(p: dict[str, Any]) -> str:
         return ("n'a plus rien de neuf à apprendre. Il répond d'abord à la question en une phrase, puis il met LUI-MÊME fin à la "
                 f"conversation, {manner}. Pas de nouvelle question, pas de résumé de ce qu'il a déjà dit, "
                 "aucun fait ni lieu inventé pour meubler." + step
-                + (" Un bref malaise laisse sentir qu'il tait quelque chose, sans dire quoi." if hides else ""))
+                + (" Il peut dire franchement qu'il préfère ne pas parler du reste." if hides else ""))
     return ("a déjà pris congé et il est occupé. Il ne relance pas la conversation. Si on lui parle encore, il répond en une seule "
             "phrase courte et différente, en disant franchement qu'il ne sait rien de plus, sans rien inventer. Seul un fait nouveau, une preuve, un "
             "présent ou une vraie menace le fait revenir." + step)

@@ -53,6 +53,9 @@ class BlowTests(Scene):
 
     async def test_a_bystander_can_be_attacked_during_a_fight(self) -> None:
         self.engine.start_combat(self.cid, [{"name": "Brute", "hp_max": 60}])
+        fight = self.combat()
+        fight["combatants"].sort(key=lambda c: c["id"] != self.hero["id"])
+        self.db.update_campaign(self.cid, {"combat": {**fight, "turn_index": 0}})
         victim = self.npc("Aubin", hp=60, hp_max=60, ac=8)
         result = await self.says("J'attaque Aubin !")
         self.assertIn(victim["id"], [c["id"] for c in self.combat()["combatants"]], result["facts"])

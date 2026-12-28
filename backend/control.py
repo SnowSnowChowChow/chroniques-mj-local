@@ -38,6 +38,10 @@ _RULES: tuple[tuple[re.Pattern[str], tuple[re.Pattern[str], ...], str], ...] = (
 )
 
 
+_CROWD = re.compile(r"\b(?:les\s+(?:autres\s+)?(?:clients?|habitu[ée]s|buveurs|convives|badauds|villageois)|toute\s+la\s+salle|la\s+salle\s+(?:enti[èe]re|se)|"
+                    r"l['’]assembl[ée]e|la\s+foule|autour\s+des\s+tables)\b", re.I)
+
+
 class Gate:
     """Une seule reprise par réponse : au-delà, la phrase fausse est simplement retirée."""
 
@@ -48,6 +52,7 @@ class Gate:
         self.wrong: tuple[str, str] | None = None
         self.used = False
         self.told = ""
+        self.private = False  # Le groupe est à l'écart : la salle qu'il a quittée n'assiste à rien.
 
     def fault(self, sentence: str, npc_id: str = "") -> str:
         """Pourquoi cette phrase est fausse, ou ''."""
@@ -55,6 +60,8 @@ class Gate:
             return self.ears.leak(npc_id, sentence) if self.ears else ""
         if _MAYBE.search(sentence):
             return ""
+        if self.private and _CROWD.search(sentence):
+            return "le groupe est à l'écart, personne d'autre ne voit ni n'entend la scène"
         for patterns, truth in self.rules:
             if any(p.search(sentence) for p in patterns):
                 return truth

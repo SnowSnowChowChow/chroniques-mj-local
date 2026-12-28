@@ -21,7 +21,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ending, feedback, hero_sheet, ready_heroes, srd, tv, visible
+from . import ending, feedback, hero_sheet, ready_heroes, rooms, srd, tv, visible
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
@@ -1291,7 +1291,7 @@ async def delete_player(campaign_id: str, player_id: str) -> dict[str, Any]:
 @app.get("/api/campaigns/{campaign_id}/feedback/status")
 async def feedback_status(campaign_id: str):
     _need_campaign(campaign_id)
-    return {"enabled": campaign_id in feedback_recorder.sessions}
+    return {"enabled": feedback_recorder.enabled(campaign_id)}
 
 
 @app.post("/api/campaigns/{campaign_id}/feedback/status")
@@ -1305,7 +1305,7 @@ async def set_feedback_status(campaign_id: str, enabled: bool):
 @app.post("/api/campaigns/{campaign_id}/feedback/begin")
 async def begin_feedback(request: Request, campaign_id: str, player_id: str = Form(...)):
     hero = _need_hero(request, campaign_id, player_id)
-    if campaign_id not in feedback_recorder.sessions:
+    if not feedback_recorder.enabled(campaign_id):
         raise HTTPException(409, "La session de test n'est pas active.")
     return feedback_recorder.begin(db, campaign_id, hero)
 
@@ -1486,6 +1486,7 @@ async def move_location(request: Request, campaign_id: str, req: MoveLocationReq
     engine.bring_captives(campaign_id, loc["id"])
     db.update_campaign(campaign_id, {"current_location_id": loc["id"]})
     db.upsert_location(campaign_id, {**loc, "discovered": True})
+    rooms.tidy(engine, campaign_id)
     spire_facts = engine.director.track_numbered_room_move(campaign_id, loc["id"])
     _, ticks, time_facts = engine.advance_world_minutes(campaign_id, req.elapsed_minutes)
     d_facts, d_events = engine.director.process_turn_mechanics(

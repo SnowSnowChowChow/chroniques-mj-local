@@ -42,6 +42,8 @@ class PhoneTests(_Access):
         path = self.url + "/feedback"
         self.ana.post(self.h1 + "/claim")
         hero = {"player_id": self.hero["id"]}
+        self.assertTrue(self.ana.get(path + "/status").json()["enabled"])  # Là d'office, même après un redémarrage.
+        self.assertEqual(self.pc.post(path + "/status?enabled=false").status_code, 200)
         self.assertFalse(self.ana.get(path + "/status").json()["enabled"])
         self.assertEqual(self.ana.post(path + "/begin", data=hero).status_code, 409)
         self.assertEqual(self.ana.post(path + "/status?enabled=true").status_code, 403)

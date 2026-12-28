@@ -111,6 +111,26 @@ def _truth(blow: dict[str, Any]) -> str:
     return f"Le coup {_of(blow['by'])} porte et blesse {blow['on']}."
 
 
+_CLASH = re.compile(r"\b(?:attaqu|ripost|r[ée]pliqu|contre-attaqu|frapp|brandi|abat|plong|lanc|pointe|estoc|coup)\w*", re.I)
+
+
+def _short_name(name: str) -> str:
+    return name.split()[0] if len(name.split()) > 2 else name
+
+
+def untold(facts: list[str], story: str) -> str:
+    """Coups des adversaires que le récit a oubliés : la table doit savoir qu'elle a été attaquée."""
+    said = re.split(r"(?<=[.!?…])\s+", story or "")
+    lines = []
+    for b in read(facts):
+        if b["hero"] or any(_spoken(b["by"], s) and (_CLASH.search(s) or _IMPACT.search(s) or _MISS.search(s)) for s in said):
+            continue
+        by, on = _short_name(b["by"]), _short_name(b["on"])
+        lines.append(f"{by} riposte, mais son coup manque {on}." if not b["hit"] else
+                     f"{by} riposte : son coup porte, et {on} s'effondre." if b["down"] else f"{by} riposte et blesse {on}.")
+    return " ".join(lines)
+
+
 def describe(facts: list[str]) -> str:
     """Récit de secours si le MJ n'a produit aucune phrase."""
     return " ".join([*(_truth(b) for b in read(facts)),

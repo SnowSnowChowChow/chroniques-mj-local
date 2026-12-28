@@ -77,6 +77,12 @@ def affirmed_clauses(text: str, doubt: re.Pattern[str] = _RE_DOUBT) -> list[str]
     return [c for c in clauses if c and not doubt.search(c)]
 
 
+def home(camp: dict[str, Any]) -> str:
+    """Lieu du scénario où l'on se trouve : une pièce ouverte en cours de partie dépend de celui d'où l'on vient."""
+    here = camp.get("current_location_id", "")
+    return (((camp.get("director_meta") or {}).get("rooms") or {}).get(here) or {}).get("parent") or here
+
+
 def _narrated(text: str, done: re.Pattern[str], subject: str = "") -> bool:
     """La narration montre-t-elle le résultat, et pas seulement la tentative ?"""
     return any(
@@ -148,7 +154,7 @@ class StoryDirector:
         camp = self.db.get_campaign(campaign_id)
         if not camp:
             return []
-        cur_loc_id = camp.get("current_location_id", "")
+        cur_loc_id = home(camp)
         flags = {f["flag_key"] for f in self.db.list_story_flags(campaign_id)}
         nodes = self.db.list_story_nodes(campaign_id)
         clocks = self.db.list_threat_clocks(campaign_id)
@@ -201,6 +207,8 @@ class StoryDirector:
 
     def pass_scene(self, campaign_id: str, left_id: str, reached_id: str) -> list[str]:
         """Une scène d'ouverture est jouée dès que le groupe part vers celle qu'elle annonce."""
+        rooms = ((self.db.get_campaign(campaign_id) or {}).get("director_meta") or {}).get("rooms") or {}
+        left_id = (rooms.get(left_id) or {}).get("parent") or left_id
         nodes = self.db.list_story_nodes(campaign_id)
         flags = {f["flag_key"] for f in self.db.list_story_flags(campaign_id)}
         gate = {f for n in nodes if n["node_type"] == "climax" for f in n.get("required_flags") or []} - flags
@@ -224,7 +232,7 @@ class StoryDirector:
             names = [str(e.get("name") if isinstance(e, dict) else e).casefold() for e in foes]
             culprits = [npcs[n] for n in names if n in npcs]
             if (node["node_type"] != "climax" or node["status"] == "resolved" or not culprits
-                    or node["location_id"] == camp.get("current_location_id") or any(n["is_alive"] for n in culprits)):
+                    or node["location_id"] == home(camp) or any(n["is_alive"] for n in culprits)):
                 continue
             facts.extend(self.resolve_node(campaign_id, node["id"])[1])
             facts.extend(self._complete_main_quest(campaign_id))
@@ -270,7 +278,7 @@ class StoryDirector:
 
     def open_clues(self, campaign_id: str) -> list[tuple[dict[str, Any], dict[str, Any], str]]:
         """Indices encore à trouver, avec la raison s'ils ont dû changer de place. Le plus proche d'abord."""
-        here = (self.db.get_campaign(campaign_id) or {}).get("current_location_id", "")
+        here = home(self.db.get_campaign(campaign_id) or {})
         flags = {f["flag_key"] for f in self.db.list_story_flags(campaign_id)}
         found = [(n, c, self.orphan(campaign_id, n, c)) for n in self.db.list_story_nodes(campaign_id)
                  if n["status"] in ("active", "available") and n["node_type"] != "climax"
@@ -288,7 +296,7 @@ class StoryDirector:
         """Prochain pas possible, rappelé au MJ sans jamais l'imposer aux joueurs."""
         clues = self.open_clues(campaign_id)
         meta = (self.db.get_campaign(campaign_id) or {}).get("director_meta") or {}
-        here = (self.db.get_campaign(campaign_id) or {}).get("current_location_id", "")
+        here = home(self.db.get_campaign(campaign_id) or {})
         places = {l["id"]: l["name"] for l in self.db.list_locations(campaign_id)}
         lines = []
         final = next((n for n in self.db.list_story_nodes(campaign_id) if n["node_type"] == "climax" and n["status"] == "active"
@@ -452,7 +460,7 @@ class StoryDirector:
         if not rule:
             return []
         facts: list[str] = []
-        if camp["current_location_id"] not in rule["locations"]:
+        if home(camp) not in rule["locations"]:
             # Dissipation de la cécité au bleu après 2 jours (2880 min) hors de la tour
             if self.db.has_story_flag(campaign_id, "party_sky_blind"):
                 out_min = int(rule.get("outside_minutes", 0)) + max(0, int(minutes))
@@ -886,14 +894,17 @@ class StoryDirector:
         self,
         snapshot: dict[str, Any],
         immediate_events: list[str] | None = None,
+        earned: bool = True,
     ) -> str:
-        """Construit un briefing Directeur d'Histoire ultra-compact pour Qwen 4 (zéro slop)."""
+        """Construit un briefing Directeur d'Histoire ultra-compact pour Qwen 4 (zéro slop).
+
+        `earned` : un jet vient de réussir. Sans cela, un indice gardé par un jet reste sans texte, sinon le MJ le raconte d'avance."""
         director = snapshot.get("director") or {}
         nodes = director.get("nodes") or []
         clocks = director.get("clocks") or []
         flags = director.get("flags") or []
         cur_loc = snapshot.get("current_location") or {}
-        cur_loc_id = cur_loc.get("id", "")
+        cur_loc_id = home(snapshot["campaign"]) or cur_loc.get("id", "")
 
         if not nodes and not clocks and not immediate_events:
             return ""
@@ -916,7 +927,8 @@ class StoryDirector:
                 clue_strs = []
                 for c in unfound[:4]:
                     dc_info = f" ({c.get('skill', 'Investigation')} DD {c['dc']})" if c.get("dc") else ""
-                    clue_strs.append(f"[{c.get('id', '?')}] {c.get('text', '')}{dc_info}")
+                    clue_strs.append(f"[{c.get('id', '?')}] " + (str(c.get("text", "")) if earned or not c.get("dc")
+                                                                     else "à trouver par les héros, n'en montre rien") + dc_info)
                 lines.append("  Indices à découvrir ici : " + " ; ".join(clue_strs))
             enc = n.get("encounter") or {}
             if (isinstance(enc, dict) and enc.get("enemies") and n.get("location_id") == cur_loc_id
@@ -1171,7 +1183,8 @@ class StoryDirector:
 
         flags = {f["flag_key"] for f in self.db.list_story_flags(campaign_id)}
         nodes = self.db.list_story_nodes(campaign_id)
-        meta = copy.deepcopy((self.db.get_campaign(campaign_id) or camp).get("director_meta") or {})
+        fresh = self.db.get_campaign(campaign_id) or camp
+        meta, cur_loc_id = copy.deepcopy(fresh.get("director_meta") or {}), home(fresh)
 
         spire_tale = meta.get("pack_id") == "la_fleche_aveugle_au_ciel"
 

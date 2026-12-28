@@ -10,9 +10,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import combat_intent, consequences
+from . import combat_intent, consequences, party
 from .database import new_id
-from .story_director import affirmed_clauses
+from .story_director import affirmed_clauses, home
 
 severity = consequences.severity
 
@@ -72,11 +72,76 @@ _SEARCH = re.compile(r"\b(?:fouill\w*|cherch\w*(?!\s+(?:à|un\s+moyen|qui|pourqu
                      r"explor\w*|perquisition\w*|pass\w*\s+au\s+peigne\s+fin)", re.I)
 _LISTEN = re.compile(r"\b[ée]cout\w*\s+(?:à\s+la|derri[èe]re|aux\s+portes?|les?\s+(?:conversations?|bruits?|rumeurs?)|si)\b|\btends?\s+l['’]oreille\b|"
                      r"\b(?:cherch|suis|suiv|relev|observ)\w*\s+(?:des|les|une?)\s+(?:traces?|empreintes?|indices?)\b", re.I)
+_LOOK = re.compile(r"\bjets?\s+(?:de\s+|d['’])(?:perception|investigation)\b|\bvoir\s+(?:si|ce\s+qui)\b.{0,40}\bcach\w*|\bcach[ée]e?s?\s+(?:ici|quelque\s+part)\b|"
+                   r"\bregard\w*\s+(?:partout|(?:bien\s+)?(?:sous|derri[èe]re|dans)\s+(?:le|la|les|son|sa|ses|l['’])\s*(?:lits?|matelas|tapis|armoires?|coffres?|tiroirs?|"
+                   r"meubles?|malles?|bagages?|sacs?|chemin[ée]e))\b", re.I)
 _TRAPS = re.compile(r"\b(?:regard|v[ée]rifi|cherch|rep[èe]r|guett)\w*\b.{0,40}\bpi[èe]ges?\b", re.I)
 _WRECK = re.compile(r"\b(?:cass|bris|renvers|saccag|d[ée]trui|d[ée]moli|fracass|vandalis|retourn)\w*\s+(?:\w+\s+){0,3}?"
                     r"(?P<what>(?:tables?|vaisselle|chaises?|fen[êe]tres?|vitres?|comptoir|statues?|meubles?|tonneaux?|tonneau|[ée]tag[èe]res?|bouteilles?|"
                     r"verres?|d[ée]cor|[ée]tals?|mobilier|autel|vitrail|vitraux|lanternes?|bancs?|tout\s+(?:ici|dans))\b)", re.I)
 _DOUSE = re.compile(r"\b[ée]tein\w*|\b(?:jett?|vers|lanc)\w*\s+(?:de\s+l['’]eau|un\s+seau|une\s+couverture)|\b[ée]touff\w*\s+(?:le\s+feu|les\s+flammes)", re.I)
+
+
+# Marchander : réclamer plus, moins cher ou une avance, sans forcément dire « je négocie ».
+_SUM = re.compile(r"\b(?P<n>\d+|" + "|".join(sorted(party._NUMBERS, key=len, reverse=True)) + r")\s+(?:pi[èe]ces?|po\b|[ée]cus?|d['’]or|or\b|couronnes?|"
+                  r"deniers?|sous\b|par\s+(?:personne|t[êe]te)|chacun)", re.I)
+_EACH = re.compile(r"\b(?:par\s+(?:personne|t[êe]te|h[ée]ros)|chacun)", re.I)
+_TOO_LITTLE = re.compile(r"\b(?:pas|gu[èe]re)\s+(?:assez|suffisant|beaucoup)|\btrop\s+(?:peu|cher|ch[èe]re|maigre)|\binsuffisant", re.I)
+_MONEY = re.compile(r"\b(?:prix|pay\w*|paie\w*|pi[èe]ces?|or|[ée]cus?|r[ée]compense|offre|somme|argent|salaire|cher)\b", re.I)
+_DEMAND = re.compile(r"\b(?:ve(?:ux|ut)|voulons|voudr\w*|exig\w*|r[ée]clam\w*|demand\w*|propos\w*|pr[ée]f[èe]r\w*|faut|faudr\w*|n[ée]goci\w*|marchand(?:e|er|ons)\b|"
+                     r"deal|obten\w*|fai(?:s|tes)-(?:nous|moi)|baiss\w*|augment\w*|doubl\w*)\b", re.I)
+_ADVANCE = re.compile(r"\b(?:une?\s+|l['’]\s*|d['’]\s*|notre\s+)avance\b(?!\s+sur\s+(?:eux|lui))|\bacompte\b", re.I)
+_BETTER = re.compile(r"\b(?:acompte|rabais|r[ée]duction|ristourne|moins\s+cher|un\s+(?:bon\s+|meilleur\s+)?prix|davantage|(?:double|moiti[ée])\b|"
+                     r"plus\s+(?:d['’](?:or|argent)|de\s+pi[èe]ces|cher)|(?:meilleure?|plus\s+grosse?)\s+(?:r[ée]compense|paie|offre|part))|"
+                     r"\b(?:un|une)\s+(?:deal|march[ée]|arrangement)\b|\b(?:ton|votre|le|les|tes|vos)\s+prix\b", re.I)
+_CHEAPER = re.compile(r"\b(?:trop\s+ch[eè]\w*|rabais|r[ée]duction|ristourne|moins\s+cher|baiss\w*)", re.I)
+
+
+def _count(m: re.Match[str]) -> int:
+    word = m["n"].casefold()
+    return party._NUMBERS.get(word) or (int(word) if word.isdigit() else 0)
+
+
+def haggles(text: str, heard: str = "") -> bool:
+    """« Dix, ce n'est pas assez », « on veut une avance ». `heard` : la dernière parole du PNJ."""
+    if _TOO_LITTLE.search(text) and (_SUM.search(text) or _MONEY.search(text) or _SUM.search(heard)):
+        return True
+    if re.search(r"\b(?:combien|quels?|quelles?)\b", text, re.I) and not _ADVANCE.search(text):
+        return False
+    return any(_DEMAND.search(c) and (_SUM.search(c) or _ADVANCE.search(c) or _BETTER.search(c)) 
+               for c in [*combat_intent.affirmed_clauses(text), *re.findall(r"\bet\s+si\b[^.!]*", text, re.I)])
+
+
+def facing(snapshot: dict[str, Any]) -> dict[str, Any] | None:
+    """Celui à qui l'on parle sans le nommer : le dernier PNJ d'ici à avoir parlé, ou le seul présent."""
+    present = snapshot.get("present_npcs") or []
+    here = snapshot["campaign"].get("current_location_id", "") if snapshot.get("campaign") else ""
+    for m in reversed((snapshot.get("messages") or [])[-8:]):
+        who = next((n for n in present if m.get("role") == "npc" and n["id"] == m.get("speaker_id")), None)
+        if who and m.get("location_id") in ("", None, here):
+            return who
+    return present[0] if len(present) == 1 else None
+
+
+def _last_words(snapshot: dict[str, Any], npc: dict[str, Any] | None) -> str:
+    return next((m["text"] for m in reversed((snapshot.get("messages") or [])[-12:]) if npc and m.get("speaker_id") == npc["id"]), "")
+
+
+def _haggle(snapshot: dict[str, Any], npc: dict[str, Any], text: str) -> Attempt:
+    """Le montant demandé et celui déjà sur la table : plus l'écart est grand, plus c'est difficile."""
+    said = [m["text"] for m in reversed((snapshot.get("messages") or [])[-40:]) if m.get("speaker_id") == npc["id"]]
+    deal = ((snapshot["campaign"].get("director_meta") or {}).get("deals") or {}).get(npc["id"]) or {}
+    source = next((s for s in [*said, npc.get("knows") or ""] if _SUM.search(s)), "")
+    offer = int(deal.get("amount") or 0) or (_count(_SUM.search(source)) if source else 0)
+    sums = [_count(m) for m in _SUM.finditer(text)]
+    asked = sums[-1] if sums and sums[-1] != offer else 0
+    advance = bool(_ADVANCE.search(text))
+    gap = max(asked, offer) / max(1, min(asked, offer)) if asked and offer and not advance else 1
+    each = bool(_EACH.search(text) or deal.get("each") or _EACH.search(source))
+    return Attempt("marchandage", "CHA", "Persuasion", min(20, _social_dc(npc) + (4 if gap >= 3 else 2 if gap >= 2 else 0)),
+                   f"Négocier avec {npc['name']}", npc,
+                   extra={"asked": asked, "offer": offer, "each": each, "advance": advance,
+                          "cheaper": bool(_CHEAPER.search(text))})
 
 
 def _said(pattern: re.Pattern[str], clauses: list[str]) -> re.Match[str] | None:
@@ -117,8 +182,12 @@ def unowned(db: Any, campaign_id: str, snapshot: dict[str, Any], text: str) -> s
     return ""
 
 
-def read(text: str, snapshot: dict[str, Any], *, moving: bool = False) -> Attempt | None:
-    """La tentative contenue dans la phrase, ou None : le MJ juge alors s'il faut un jet."""
+def read(text: str, snapshot: dict[str, Any], *, moving: bool = False, to: dict[str, Any] | None = None) -> Attempt | None:
+    """La tentative contenue dans la phrase, ou None : le MJ juge alors s'il faut un jet. `to` : l'interlocuteur, s'il est connu."""
+    if text:
+        whom = to or consequences.aimed(snapshot.get("present_npcs") or [], text) or facing(snapshot)
+        if whom and haggles(text, _last_words(snapshot, whom)):
+            return _haggle(snapshot, whom, text)
     if not text or "?" in text and not _ME.search(text):
         return None
     clauses = [c for c in combat_intent.affirmed_clauses(text)]
@@ -130,7 +199,7 @@ def read(text: str, snapshot: dict[str, Any], *, moving: bool = False) -> Attemp
         return Attempt("impossible", why_not=why)
     if _said(_ASSAULT, clauses):
         return Attempt("agression grave", target=consequences.aimed(present, text))
-    someone = consequences.aimed(present, text)
+    someone = to or consequences.aimed(present, text)
     guarded = 3 if someone and consequences._hardy(someone) else 0
     wanted = _wanted(snapshot.get("campaign") or {})
     if wanted and not combat_intent.threatens(text) and (_CLAIM.search(text) or any(_said(p, clauses) for p in (_LIE, _CONVINCE))):
@@ -154,6 +223,10 @@ def read(text: str, snapshot: dict[str, Any], *, moving: bool = False) -> Attemp
         return Attempt("escalade", "FOR", "Athlétisme", 12, "Grimper ou sauter")
     if m := _said(_WRECK, clauses):
         return Attempt("saccage", what=_short(m["what"]))
+    # « J'essaie de le convaincre » : celui avec qui l'on parle.
+    talking = someone or (facing(snapshot) if any(_said(p, clauses) for p in (_LIE, _CHARM, _CONVINCE)) else None)
+    if talking and not someone:
+        someone = talking
     if someone and _said(_LIE, clauses):
         return Attempt("mensonge", "CHA", "Tromperie", _social_dc(someone), f"Tromper {someone['name']}", someone)
     if someone and _said(_CHARM, clauses):
@@ -164,7 +237,7 @@ def read(text: str, snapshot: dict[str, Any], *, moving: bool = False) -> Attemp
         return Attempt("discrétion", "DEX", "Discrétion", 12 + (2 if len(present) > 3 else 0), "Passer inaperçu")
     if moving:
         return None
-    if _said(_LISTEN, clauses) or _TRAPS.search(text):
+    if _said(_LISTEN, clauses) or _LOOK.search(text) and not re.search(r"\bne\s|\bn['’]", text, re.I) or _TRAPS.search(text):
         return Attempt("fouille", "SAG", "Perception", 12, "Relever un détail", what=text)
     m = _said(_SEARCH, clauses)
     who = m and re.match(r"cherch", m[0], re.I) and consequences.aimed(snapshot.get("npcs") or present, text)  # chercher quelqu'un
@@ -203,14 +276,34 @@ def _thing(what: str) -> str:
 # ===================== RÉSOLUTION =====================
 
 
+_READS = re.compile(r"\b(?:ment\w*|sinc[èe]r\w*|regard|voix|visage|r[ée]action|attitude|comportement|intuition|nerveu\w*|cache\s+quelque)\b", re.I)
+
+
+def _known_here(engine: Any, campaign_id: str) -> str:
+    """Ce que quelqu'un a vu dans cette pièce : « elle a vu une lettre dans sa chambre ». La fouille montre cela, pas une invention."""
+    camp = engine.db.get_campaign(campaign_id) or {}
+    here = camp.get("current_location_id", "")
+    if home(camp) == here or camp["director_meta"]["rooms"][here].get("found"):
+        return ""
+    words = {w for w in re.findall(r"\w{4,}", (engine.db.get_location(here) or {}).get("name", "").casefold())}
+    people = engine.db.list_npcs(campaign_id)
+    owner = next((n for n in people if n["name"].casefold() in words), None)
+    noun = words - {n["name"].casefold() for n in people}
+    for n in people:
+        for s in re.split(r"(?<=[.!?;])\s+", f"{n.get('secrets') or ''} {n.get('knows') or ''}"):
+            if noun and noun & set(re.findall(r"\w{4,}", s.casefold())) and re.search(r"\b(?:trouv|vu|cach|laiss|pos[ée])\w*", s, re.I) and (
+                    not owner or n["location_id"] == home(camp) or n["id"] == owner["id"]):
+                return s
+    return ""
+
+
 def _clue(engine: Any, campaign_id: str, a: Attempt, text: str) -> dict[str, Any] | None:
     """L'indice de ce lieu que ce geste peut livrer : celui dont parle la phrase d'abord."""
     camp = engine.db.get_campaign(campaign_id) or {}
-    here = camp.get("current_location_id", "")
     social = a.kind in ("persuasion", "charme", "mensonge")
     found = []
     for node in engine.db.list_story_nodes(campaign_id):
-        if node["location_id"] != here or node["status"] == "locked" or node["node_type"] == "climax":
+        if node["location_id"] != home(camp) or node["status"] == "locked" or node["node_type"] == "climax":
             continue
         for c in node.get("clues") or []:
             if not isinstance(c, dict) or c.get("found"):
@@ -220,6 +313,9 @@ def _clue(engine: Any, campaign_id: str, a: Attempt, text: str) -> dict[str, Any
             if social != (skill in ("persuasion", "intimidation", "tromperie", "représentation")) and not (lost and not social):
                 continue
             own = _stems(str(c.get("text")))
+            if not social and not lost and (skill == "intuition" and not _READS.search(text) or home(camp) != camp.get("current_location_id")
+                                            and not own & _stems(text) - _stems(a.reason)):
+                continue  # Fouiller un lit n'apprend rien sur une voix, ni une chambre sur la salle du bas.
             if social and a.target and not _stems(a.target["name"]) & own:
                 continue
             found.append((len(own & _stems(text)), c))
@@ -278,21 +374,31 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
             facts.append(f"🔓 Ouvert pour de bon : {a.what}.")
         else:
             facts.append(f"🔒 Rien ne cède : {a.what}. Le bruit a pu s'entendre.")
-        order = "Dis ce qu'il y a derrière ou dedans, simplement." if won else "Montre le bruit et qui a pu l'entendre."
+        order = "Dis ce qu'il y a derrière ou dedans, simplement, sans inventer de preuve contre quelqu'un." if won else "Montre le bruit et qui a pu l'entendre."
     elif a.kind == "escalade":
         facts.append(f"🧗 {name} passe." if won else _hurt(db, hero, max(1, engine.rng.randint(1, 4)), "tombe"))
     elif a.kind == "fouille":
         if won and clue:
             facts += engine.director.discover_clue(campaign_id, str(clue["id"]))[1]
             order = "Il TROUVE : livre cet indice clairement, en une ou deux phrases."
+        elif won and (thing := _known_here(engine, campaign_id)):
+            order = (f"Il TROUVE ce que dit cette note du scénario : « {thing} » Montre l'objet lui-même, clairement, sans dire qui l'avait "
+                     "vu avant. Le héros le tient et le garde. N'ajoute aucune autre trouvaille.")
+            camp = db.get_campaign(campaign_id)
+            meta = copy.deepcopy(camp["director_meta"])
+            meta["rooms"][camp["current_location_id"]]["found"] = True
+            db.update_campaign(campaign_id, {"director_meta": meta})
         elif won:
             order = ("Il a bien cherché : donne un détail vrai et utile de ce lieu, ou dis franchement qu'il n'y a rien de plus. "
-                     "N'invente ni passage, ni trésor.")
+                     "N'invente ni passage, ni trésor, ni papier, ni preuve contre quelqu'un.")
         else:
             facts.append("🔍 Rien trouvé pour l'instant, et du temps perdu. On peut chercher autrement.")
             order = "Il ne trouve rien : dis-le simplement. Aucun objet n'est abîmé."
     elif a.kind == "discrétion":
         facts.append(f"🤫 Personne ne remarque {name}." if won else f"👀 {name} se fait remarquer.")
+    elif a.kind == "marchandage":
+        told, order = _settle_price(engine, campaign_id, hero, a, won, int(roll.get("total") or 0) - a.dc)
+        facts += told
     elif a.target:
         gain = 4 if won else -3
         fresh = db.get_npc(a.target["id"])
@@ -312,6 +418,58 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
         if a.kind == "charme":
             order += " Le ton reste léger et pudique."
     return [roll], facts, order
+
+
+def _settle_price(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, won: bool, margin: int) -> tuple[list[str], str]:
+    """Le prix convenu est retenu, et une avance accordée change vraiment de mains."""
+    db, npc = engine.db, engine.db.get_npc(a.target["id"]) or a.target
+    asked, offer = int(a.extra["asked"]), int(a.extra["offer"])
+    each = " par personne" if a.extra["each"] else ""
+    first = npc["name"]
+    if not won:
+        stays = f" Son offre reste : {offer} pièces d'or{each}." if offer else ""
+        return ([f"🗨️ {first} ne cède pas sur le prix.{stays}"],
+                f"{first} refuse à voix haute et dit simplement pourquoi.{stays} Il ne donne aucune pièce et n'annonce aucun autre montant.")
+    got = 0
+    if a.extra["advance"]:
+        pass  # Le prix ne change pas : seule une part est versée tout de suite.
+    elif asked and offer and margin < 5:
+        got = (asked + offer + (1 if asked > offer else 0)) // 2  # réussite de justesse : on coupe la poire en deux
+    elif asked:
+        got = asked
+    elif offer:
+        got = max(1, offer * 2 // 3) if a.extra["cheaper"] else offer * 3 // 2
+    price = got or offer
+    facts, order = [], f"{first} accepte à voix haute"
+    meta = copy.deepcopy((db.get_campaign(campaign_id) or {}).get("director_meta") or {})
+    before = (meta.get("deals") or {}).get(npc["id"]) or {}
+    if got:
+        facts.append(f"🤝 Marché conclu avec {first} : {got} pièces d'or{each}.")
+        order += f" et répète le prix : {got} pièces d'or{each}, pas un autre chiffre"
+    paid = 0
+    if a.extra["advance"]:
+        paid = min(int(npc.get("gold") or 0), asked or max(1, (price or 10) // 2)) if not before.get("paid") else 0
+        if paid:
+            who = db.get_player(hero["id"])
+            db.update_npc(npc["id"], {"gold": int(npc["gold"]) - paid})
+            db.update_player(who["id"], {"gold": int(who["gold"]) + paid})
+            facts.append(f"🪙 {first} verse {paid} pièces d'or d'avance à {who['name']}.")
+            order += f". Il donne {paid} pièces d'or tout de suite à {who['name']} : montre-le"
+        else:
+            facts.append(f"🪙 {first} n'a plus une pièce à avancer : il paiera à la fin.")
+            order += ". Il n'a plus de quoi avancer : il paiera à la fin, il le dit"
+    meta.setdefault("deals", {})[npc["id"]] = {
+        "name": first, "amount": price, "each": bool(each), "paid": paid + int(before.get("paid") or 0)}
+    db.update_campaign(campaign_id, {"director_meta": meta})
+    if not facts:
+        facts.append(f"🗨️ {first} se laisse convaincre.")
+    return facts, order + "."
+
+
+def deals(camp: dict[str, Any]) -> list[str]:
+    """Les prix convenus, seuls accords d'argent qui existent."""
+    return [f"{d['name']} : {d['amount']} pièces d'or{' par personne' if d['each'] else ''}" + (f", dont {d['paid']} déjà versées en avance" if d["paid"] else "")
+            for d in ((camp.get("director_meta") or {}).get("deals") or {}).values() if d["amount"]]
 
 
 def _hurt(db: Any, hero: dict[str, Any], lost: int, how: str) -> str:
@@ -432,7 +590,9 @@ def scene(snapshot: dict[str, Any]) -> str:
     meta, here = camp.get("director_meta") or {}, camp.get("current_location_id", "")
     marks = (meta.get("scars") or {}).get(here) or []
     fire = (meta.get("fires") or {}).get(here)
-    return ((f"\nTRACES LAISSÉES ICI : {' ; '.join(marks)}. Elles priment sur la description du lieu." if marks else "")
+    agreed = deals(camp)
+    return ((f"\nPRIX CONVENU : {' ; '.join(agreed)}. Aucun autre montant n'existe." if agreed else "")
+            + (f"\nTRACES LAISSÉES ICI : {' ; '.join(marks)}. Elles priment sur la description du lieu." if marks else "")
             + (f"\n🔥 LE FEU BRÛLE ICI ({'il vient de prendre' if fire['stage'] == 1 else 'il gagne les murs'}) : on le voit, on le sent, "
                "les gens agissent en conséquence. Il ne s'éteint pas tout seul dans ton récit." if fire else ""))
 
