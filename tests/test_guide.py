@@ -109,6 +109,15 @@ class StuckTests(GuideScene):
         await self.says("Je regarde le plafond.", "[NARRATEUR] Le plafond est noir de suie.")
         self.assertEqual(guide.helped(self.meta()), 1)
 
+    def test_the_answer_right_here_comes_first(self) -> None:
+        clue = {"text": "Joshua avoue avoir vu la corde", "flag": "su", "skill": "Persuasion", "dc": 10}
+        self.node("fin", self.rite, node_type="climax", status="locked", required_flags=["su"])
+        self.node("ailleurs", self.quay, clues=[{**clue, "id": "c2"}])
+        self.node("ici", self.here, clues=[{**clue, "id": "c3"}])
+        self.npc("Mira Tavel")
+        self.npc("Joshua Tavel")
+        self.assertEqual(guide.lead(self.engine, self.snap())["who"]["name"], "Joshua Tavel")
+
     def test_an_enemy_never_helps(self) -> None:
         self.npc("Odo", relation=-40)
         self.stuck()
