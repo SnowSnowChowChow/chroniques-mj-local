@@ -76,7 +76,7 @@ def _gives(node: dict[str, Any]) -> set[str]:
     return {*(node.get("unlock_flags") or []), *(c.get("flag") for c in node.get("clues") or [] if isinstance(c, dict))} - {"", None}
 
 
-def _next_scene(nodes: list[dict[str, Any]], flags: set[str], known: set[str]) -> dict[str, Any] | None:
+def _next_scene(nodes: list[dict[str, Any]], flags: set[str], known: set[str], here: str = "") -> dict[str, Any] | None:
     """La scène qui rapproche du dénouement : lui-même s'il est ouvert, sinon celle qui livre ce qui manque."""
     final = next((n for n in nodes if n["node_type"] == "climax" and n["status"] != "resolved"), None)
     seen: set[str] = set()
@@ -85,7 +85,7 @@ def _next_scene(nodes: list[dict[str, Any]], flags: set[str], known: set[str]) -
         seen.add(target["id"])
         missing = set(target.get("required_flags") or []) - flags
         givers = [n for n in nodes if n["id"] not in seen and n["status"] != "resolved" and missing & _gives(n)]
-        target = min(givers, key=lambda n: (n["status"] == "locked", n["location_id"] not in known), default=None)
+        target = min(givers, key=lambda n: (n["status"] == "locked", n["location_id"] != here, n["location_id"] not in known), default=None)
     return target if target and target["status"] != "locked" else None
 
 
@@ -119,7 +119,7 @@ def lead(engine: Any, snapshot: dict[str, Any]) -> dict[str, Any]:
     known = {l["id"] for l in snapshot["locations"] if l.get("discovered")}
     left = [n for n in nodes if n["status"] in ("active", "available") and n.get("location_id")
             and (n["node_type"] == "climax" or any(isinstance(c, dict) and not c.get("found") for c in n.get("clues") or []))]
-    target = _next_scene(nodes, flags, known)
+    target = _next_scene(nodes, flags, known, here)
     if not target or not target.get("location_id"):
         target = min(left, key=lambda n: (n["location_id"] != here, n["location_id"] not in known), default=None)
     if not target:
@@ -132,7 +132,10 @@ def lead(engine: Any, snapshot: dict[str, Any]) -> dict[str, Any]:
     clue = next((c for c in clues if c.get("flag") in missing), clues[0] if clues else None)
     held = engine.captives(camp["id"])
     folk = [n for n in snapshot.get("present_npcs") or [] if n["id"] not in held and not visible.unnoticed(n)]
-    named = next((n for n in folk if clue and n["name"].split()[-1].casefold() in str(clue.get("text") or "").casefold()), None)
+    # Celui dont l'indice dit le nom, entier ou en partie : « Joshua avoue » désigne Joshua Tavel.
+    said = set(re.findall(r"[^\W\d_]{3,}", str((clue or {}).get("text") or ""))) - {"Les", "Une", "Des", "Père", "Mère", "Dame", "Maître", "Frère", "Sœur"}
+    match = {n["id"]: len(said & {w for w in re.findall(r"[^\W\d_]{3,}", n["name"]) if w[0].isupper()}) for n in folk}
+    named = max((n for n in folk if match[n["id"]]), key=lambda n: match[n["id"]], default=None)
     if clue and _TALK.search(str(clue.get("skill") or "")) and folk:
         return {"place": None, "who": named or folk[0], "search": False}
     return {"place": None, "who": None, "search": bool(clue)}
