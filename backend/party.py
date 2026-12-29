@@ -290,9 +290,12 @@ def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, A
             found = _names_place(said, places)
         if found and found["id"] != here["id"] and engine.can_travel(camp["id"], found["id"])[0]:
             return found
-    ways = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and not l["discovered"]
-            and not engine.director.is_sealed(camp["id"], l)]
-    if len(ways) == 1 and any(_INWARD.search(c) and re.search(r"\b(?:grotte|caverne|antre|donjon|crypte|int[ée]rieur|passage|couloir)\b", c, re.I)
+    exits = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and not engine.director.is_sealed(camp["id"], l)]
+    ways = [l for l in exits if not l["discovered"]]
+    if len(exits) == 1 and int(exits[0].get("danger_level") or 1) >= int(here.get("danger_level") or 1):
+        ways = exits  # Une seule issue, et ce n'est pas un retour vers le calme : c'est elle qu'on franchit.
+    if len(ways) == 1 and any(_INWARD.search(c) and re.search(r"\b(?:grotte|caverne|antre|donjon|crypte|int[ée]rieur|passage|couloir|tour|temple|ch[âa]teau|manoir|b[âa]timent|maison|"
+                                                                    r"ruines?|mine|tunnel|tombeau|porte)\b", c, re.I)
                               for c in affirmed_clauses(text)) and engine.can_travel(camp["id"], ways[0]["id"])[0]:
         return ways[0]  # « Je pénètre dans la grotte » : un seul chemin s'enfonce, on le prend.
     if int(here.get("danger_level") or 1) >= 2 and going and any(_OUTSIDE.search(c) for c in affirmed_clauses(text)):

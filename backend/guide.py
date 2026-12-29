@@ -21,7 +21,14 @@ def to(name: str) -> str:
     for article, short in (("Les ", "aux "), ("Le ", "au "), ("La ", "à la "), ("L'", "à l'"), ("L’", "à l'")):
         if name.startswith(article):
             return short + name[len(article):]
-    return f"à {name}"
+    first = re.match(r"\w*", name.casefold())[0]
+    if re.fullmatch(r"mairie|ferme|forêt|salle|place|chapelle|tour|grotte|caverne|boutique|maison|cour|cave|crypte|porte|taverne|gare|prison|rue|plage", first):
+        return f"à la {name}"
+    if re.fullmatch(r"auberge|église|hospice|hôpital|entrée|atelier|école|épicerie|étable|observatoire|infirmerie", first):
+        return f"à l'{name}"
+    if re.fullmatch(r"temple|campement|camp|port|marché|bric|moulin|château|cimetière|tombeau|puits|pont|quai|village|manoir|palais|donjon|hangar|sanctuaire|bar", first):
+        return f"au {name}"
+    return f"à cet endroit : {name}"
 
 
 def familiar(npc: dict[str, Any]) -> bool:

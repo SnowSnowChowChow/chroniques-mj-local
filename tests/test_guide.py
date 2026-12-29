@@ -62,6 +62,12 @@ class PlaceTests(GuideScene):
             self.assertEqual(self.goes(text), "La Salle d'Invocation")
         self.assertEqual(self.goes("On va ici : La Salle d'Invocation."), "La Salle d'Invocation")
 
+    def test_the_only_way_in_needs_no_name(self) -> None:
+        rite = next(l for l in self.db.list_locations(self.cid) if l["id"] == self.rite)
+        self.db.upsert_location(self.cid, {**rite, "discovered": True, "danger_level": 1, "connections": [self.hall]})
+        self.db.update_campaign(self.cid, {"current_location_id": self.rite})
+        self.assertEqual(self.goes("J'entre dans la tour."), "La Salle Commune")
+
     def test_every_exit_button_is_understood(self) -> None:
         for name in ("Les Quais Brumeux", "La Salle Commune"):
             self.assertEqual(self.goes(f"On va ici : {name}."), name)
@@ -203,6 +209,18 @@ class SoulTests(GuideScene):
         mood = self.plan(odo, "Tu caches quelque chose.")["mood"]
         self.assertIn("lui offrir du tabac", mood)
         self.assertNotIn("ouvert le grenier", mood)
+
+    def test_kindness_opens_the_one_who_waits_for_it(self) -> None:
+        roy = {"name": "Roy", "relation": 0, "secrets": "Il a rêvé.", "crack_condition": "Lui parler avec respect et empathie (Persuasion DD 11)."}
+        self.assertTrue(topics.may_crack(roy, "Je vous jure que je ne vous jugerai pas."))
+        self.assertFalse(topics.may_crack(roy, "Dites-moi la vérité !"))
+        self.assertFalse(topics.may_crack({**roy, "crack_condition": "Montrer le registre"}, "Je vous jure que je ne vous jugerai pas."))
+
+    def test_his_own_directions_are_not_contradicted(self) -> None:
+        roy = {"name": "Roy", "relation": 0, "personality": "Doux. Prend congé : « Allez voir Jeremy. »"}
+        step = {"who": "Hans Clock", "where": "Mairie de Lochen"}
+        self.assertEqual(topics.stock({"npc": roy, "step": step, "names": ["Jeremy Wurst"]}), "Allez voir Jeremy.")
+        self.assertTrue(topics.stock({"npc": {**roy, "personality": ""}, "step": step}).endswith("Allez voir Hans Clock, à la Mairie de Lochen."))
 
     def test_a_proof_is_never_named(self) -> None:
         self.assertNotIn("registre", souls.lever({"crack_condition": "Montrer le registre du grenier"}))

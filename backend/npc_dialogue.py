@@ -157,8 +157,10 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
         payload["déjà dit, à ne pas redire sauf si on te le redemande"] = list(told)
     if mood and not ending:
         payload["TON ATTITUDE"] = mood
+    if secret and npc.get("secrets") and not ending:
+        payload["TU AVOUES MAINTENANT, à la première personne, en phrases complètes : qui, quoi, pourquoi"] = npc["secrets"]
     if left and not ending:
-        payload["À LIVRER : dis maintenant ces informations, en clair, avec les noms exacts, dans tes mots"] = list(left)
+        payload["À LIVRER : dis maintenant ces informations, en clair, avec les noms exacts, dans tes mots, en phrases complètes même si tu parles mal"] = list(left)
     elif told and not ending and not mood:
         payload["plus rien d'autre à apprendre"] = "Tu peux préciser ou donner ton avis, jamais inventer un événement ou un témoignage."
     if ending:

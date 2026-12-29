@@ -97,7 +97,7 @@ def wanted(snapshot: dict[str, Any], text: str, facing: dict[str, Any] | None = 
                 # Sortir seul dans une ruelle : le MJ sait déjà inventer et nommer un lieu du dehors.
                 return None if word == "ruelle" and not aside.guests else aside
     if _FOLLOW.search(text or "") and "?" not in text and not any(  # « On y va, vers la caverne » : la phrase dit elle-même où.
-            party.lookalikes(c, elsewhere) or re.search(r"\b(?:vers|jusqu['’](?:à|au)|direction)\s+\w+", c, re.I) for c in affirmed_clauses(text)):
+            party.lookalikes(c, elsewhere) or re.search(r"\b(?:vers|jusqu['’](?:à|au)|direction|dans|par)\s+\w+", c, re.I) for c in affirmed_clauses(text)):
         # « On le suit » : la pièce est celle dont on vient de parler.
         for m in reversed((snapshot.get("messages") or [])[-4:]):
             noun = _NOUN.search(m.get("text") or "")

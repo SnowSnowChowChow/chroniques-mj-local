@@ -3221,7 +3221,8 @@ MÉCANIQUE : {facts_block}"""
                 if p["secret"] and topics.confesses(p["npc"], said.get(k, "")):
                     end_facts.extend(self.engine.director.crack_npc_secret(campaign_id, k)[1])
             parted = topics.record(self.engine, scene_before, saved_messages, facts + end_facts, rolls + end_rolls,
-                                   {k: p["end"] for k, p in talks.items()}, frozenset(k for k, p in talks.items() if p["secret"] and said.get(k)))
+                                   {k: p["end"] for k, p in talks.items()}, frozenset(k for k, p in talks.items() if p["secret"] and said.get(k)),
+                                   {k: p["give"] for k, p in talks.items() if not p["end"]})
             pass_res["suggested_actions"] = topics.suggestions(
                 pass_res.get("suggested_actions") or [], [talks[k]["npc"] for k in parted], [talks[k]["step"] for k in parted])
 

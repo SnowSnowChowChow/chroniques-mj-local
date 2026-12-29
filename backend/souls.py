@@ -11,6 +11,7 @@ from typing import Any
 
 ENOUGH = 3  # au troisième essai raté, il parle quand même, et le fait payer
 _NEEDS = re.compile(r"\b(?:retrouv|sauv|secour|délivr|lib[ée]r|gu[ée]ri|prot[ée]g|veng|aid|ramen|obtenir\s+de\s+l['’]aide|recrut|engag|convainc)\w*", re.I)
+_HIRES = re.compile(r"\b(?:engag|recrut|aide|secour)\w*|\bque\s+quelqu['’]un\b|\bqu['’]on\b", re.I)  # Son envie même est qu'on l'aide.
 _ASKING = re.compile(r"\?|\b(?:demand|dis|dites|racont|expliqu|parl|sa(?:is|vez)|conna[iî]|qui|quoi|o[ùu]|pourquoi|comment|quand|combien|aid|cherch|renseign|insist|question)\w*", re.I)
 _PROBE = re.compile(r"\b(?:cach\w*|secret\w*|ment\w*|v[ée]rit[ée]|avou\w*|insist\w*|vraiment|tout\s+dit|bizarre|louche|honn[êe]te\w*|sinc[èe]re\w*)\b", re.I)
 _PROOF = re.compile(r"\b(?:preuve|montrer|t[ée]moign|opposer|pr[ée]senter|r[ée]v[ée]l|rep[ée]r|captur|sabot|bluff|recoup|compar|confront|indice|registre|remarquer|mention|dire\s+«)\w*", re.I)
@@ -20,8 +21,9 @@ _RULES = re.compile(r"\((?:[^()]*\bDD\b[^()]*)\)|\b(?:r[ée]ussir\s+)?(?:un\s+(?
 
 def seeks_help(npc: dict[str, Any]) -> bool:
     """Il a besoin des héros et le dit de lui-même. Les autres attendent qu'on leur donne une raison de parler."""
-    return int(npc.get("relation", 0)) >= 0 and bool(_NEEDS.search(npc.get("motivations") or "")) and not _PROOF.search(
-        (npc.get("crack_condition") or "")[:40]) or int(npc.get("relation", 0)) >= 20
+    wish, bond = npc.get("motivations") or "", int(npc.get("relation", 0))
+    needs = _HIRES.search(wish) or _NEEDS.search(wish) and not _PROOF.search((npc.get("crack_condition") or "")[:40])
+    return bond >= 20 or bond >= 0 and bool(needs)
 
 
 def asking(text: str) -> bool:

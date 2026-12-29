@@ -29,6 +29,11 @@ _CHECK_WORDS = {w[:6] for w in (
     "dire pourquoi montrer prouver offrir gagner confiance concret concrète service bien donner promettre").split()}
 
 
+_HEART = re.compile(r"\b(?:respect|empathi|rassur|douceur|gentil|bienveill|confiance|juger|écout|compassion|prom(?:ettre|esse))\w*", re.I)
+_KIND = re.compile(r"\b(?:jure|promet\w*|promesse|juger\w*|juge\s+pas|rassur\w*|comprend\w*|confiance|n['’](?:aie|ayez)\s+pas\s+peur|rien\s+à\s+craindre|"
+                   r"(?:vais|allons|veux|voulons|peux|pouvons|on\s+va)\s+(?:\w+\s+)?(?:t['’]|vous\s+)?(?:aider|protéger))", re.I)
+
+
 def may_crack(npc: dict[str, Any], text: str, facts: list[str] | None = None) -> bool:
     """Le joueur a-t-il fait de quoi obtenir ce secret : un jet réussi, une vraie confiance, ou ce que la condition demande ?"""
     condition = npc.get("crack_condition") or ""
@@ -39,6 +44,8 @@ def may_crack(npc: dict[str, Any], text: str, facts: list[str] | None = None) ->
         return True
     wanted = _ideas(condition) - _ideas(npc["name"])
     gestures = {"offrir": r"\b(?:offr|pai|donn)\w*", "promet": r"\b(?:prome|jure)\w*"}
+    if _HEART.search(condition) and _KIND.search(text or ""):
+        return True  # Il attendait qu'on soit bon avec lui, et on vient de l'être.
     return bool((wanted - _CHECK_WORDS) & _ideas(text)) or any(
         k in wanted and re.search(p, text or "", re.I) for k, p in gestures.items())
 
@@ -59,7 +66,7 @@ def _news(snapshot: dict[str, Any], db: Any, npc_id: str) -> list[int]:
 
 def _state(snapshot: dict[str, Any], db: Any, npc: dict[str, Any]) -> dict[str, Any]:
     saved = ((snapshot["campaign"].get("director_meta") or {}).get("talk") or {}).get(npc["id"]) or {}
-    state = {"told": [], "heard": [], "turns": 0, "idle": 0, "closed": 0, "news": None, "owed": False, **copy.deepcopy(saved)}
+    state = {"told": [], "heard": [], "turns": 0, "idle": 0, "closed": 0, "news": None, "owed": 0, "given": [], **copy.deepcopy(saved)}
     if state["news"] is not None and state["news"] != _news(snapshot, db, npc["id"]):
         # Du neuf : il y réagit vraiment une fois, puis reprend sa phrase s'il n'a toujours rien à apprendre.
         state.update(turns=min(state["turns"], 1), idle=min(state["idle"], SPIN - 1), closed=0)
@@ -115,7 +122,8 @@ def stock(p: dict[str, Any]) -> str:
     if step and int(npc.get("relation", 0)) >= 0:
         low = line.casefold()
         names = [w for w in (step.get("who") or "", step.get("where") or "") if w]
-        if not any(w.casefold() in low for n in names for w in re.findall(r"\w{5,}", n)):
+        # Sa phrase envoie déjà quelque part : on n'en ajoute pas une deuxième, qui la contredirait.
+        if not any(w.casefold() in low for n in [*names, *p.get("names", ())] for w in re.findall(r"\w{5,}", n)):
             tu = guide.familiar(npc)
             if step.get("who") and step.get("where"):
                 line += f" {'Va' if tu else 'Allez'} voir {step['who']}, {guide.to(step['where'])}."
@@ -146,7 +154,9 @@ def plan(engine: Any, snapshot: dict[str, Any], npc: dict[str, Any], facts: list
             end = "close"
     about = [k for k in left if _about(text, [k], npc)] if text else []
     hides = bool(npc.get("secrets")) and not npc.get("secret_revealed")
-    secret = hides and not fighting and (state["owed"] or may_crack(npc, text, facts))
+    # Un indice trouvé à ce tour a pu percer son secret : il doit quand même le dire de sa bouche.
+    pierced = any(f.startswith("🗝️ Secret percé") and npc["name"] in f for f in facts or [])
+    secret = bool(npc.get("secrets")) and not fighting and bool(state["owed"] or pierced or hides and may_crack(npc, text, facts))
     if end and (about or secret):
         end = ""  # On lui demande justement ce qu'il n'a pas encore dit, ou l'on vient de le faire céder.
     give, teased = souls.share(npc, state, left, about, text, won)
@@ -154,6 +164,8 @@ def plan(engine: Any, snapshot: dict[str, Any], npc: dict[str, Any], facts: list
         teased = ""
     p = {"npc": npc, "told": told, "left": left, "end": end, "step": next_step(engine, snapshot, npc) if end else {}, "line": "", "mute": False,
          "give": give, "secret": secret,
+         "names": [n["name"] for n in snapshot["npcs"] if n["id"] != npc["id"]] + [l["name"] for l in snapshot["locations"]
+                                                                                   if l["id"] != snapshot["campaign"].get("current_location_id")],
          "mood": souls.manner(npc, state, teased, hides and not secret, text, any("ne marche pas" in f for f in facts or []))}
     if end:
         p["line"] = stock(p)
@@ -215,7 +227,7 @@ def prompt(engine: Any, snapshot: dict[str, Any], facts: list[str], text: str = 
         elif p["told"]:
             line += f" {NOTHING_MORE}"
         if p["secret"]:
-            line += f" Il AVOUE maintenant son secret, clairement : {npc['secrets']}"
+            line += f" Il AVOUE maintenant son secret de sa bouche, en deux phrases complètes, avec qui, quoi et pourquoi : {npc['secrets']}"
         if p["mood"] and (p["told"] or not visible.unnoticed(npc)):
             line += f" Son attitude, à lui : {p['mood']}"
         if line:
@@ -224,10 +236,11 @@ def prompt(engine: Any, snapshot: dict[str, Any], facts: list[str], text: str = 
 
 
 def record(engine: Any, before: dict[str, Any], messages: list[dict[str, Any]], facts: list[str], rolls: list[dict[str, Any]],
-           plans: dict[str, str], owed: frozenset[str] = frozenset()) -> list[str]:
+           plans: dict[str, str], owed: frozenset[str] = frozenset(), gave: dict[str, list[str]] | None = None) -> list[str]:
     """Après le tour : ce qui vient d'être livré, et si l'échange avance encore. Renvoie les PNJ qui ont pris congé.
 
-    `owed` : ceux qui devaient avouer leur secret. Si le modèle l'a oublié, ils l'avoueront à la prochaine question."""
+    `owed` : ceux qui devaient avouer leur secret. Si le modèle l'a oublié, ils l'avoueront à la prochaine question, deux fois au plus.
+    `gave` : ce que chacun devait livrer. Dit à moitié, ou demandé deux fois, c'est dit : il ne tourne pas autour."""
     db, cid = engine.db, before["campaign"]["id"]
     now = engine.get_snapshot(cid)
     speech: dict[str, str] = {}
@@ -243,13 +256,18 @@ def record(engine: Any, before: dict[str, Any], messages: list[dict[str, Any]], 
         mine = _ideas(npc["name"])
         wanted = [_ideas(i) - mine for i in items(npc)]
         heard = set(state["heard"]) | (_ideas(speech[npc["id"]]) & set().union(*wanted, set()))
-        told = [i for i, w in enumerate(wanted) if i in state["told"] or (w and len(w & heard) >= max(1, 0.6 * len(w)))]
-        fresh = moved or len(told) > len(state["told"])
+        due = {i for i, text in enumerate(items(npc)) if text in (gave or {}).get(npc["id"], ())}
+        told = [i for i, w in enumerate(wanted) if i in state["told"] or (
+            w and len(w & heard) >= max(1, (0.35 if i in due else 0.6) * len(w))) or i in due and i in state["given"]]
+        forced = {i for i in due if i in state["given"] and i not in state["told"] and len(wanted[i] & heard) < 0.35 * len(wanted[i])}
+        fresh = moved or len(set(told) - forced) > len(state["told"])  # Une information jamais vraiment dite ne relance pas l'échange.
         end = plans.get(npc["id"], "")
         talk[npc["id"]] = {
             "told": told, "heard": sorted(heard), "turns": state["turns"] + 1, "idle": 0 if fresh else state["idle"] + 1,
             "closed": 0 if moved else state["closed"] + bool(end), "news": _news(now, db, npc["id"]),
-            "owed": (state["owed"] or npc["id"] in owed) and not any(n["id"] == npc["id"] and n.get("secret_revealed") for n in now["npcs"])}
+            "given": sorted(due | set(state["given"])),
+            "owed": int(state["owed"]) + 1 if (state["owed"] or npc["id"] in owed) and int(state["owed"]) < 2
+            and not confesses(npc, speech[npc["id"]]) else 0}
         if end and not moved:
             left.append(npc["id"])
     if talk:
