@@ -1265,6 +1265,9 @@ def instantiate_scenario_pack(
                 "turns_without_progress": 0,
                 "total_turns": 0,
                 "pending_events": [],
+                # Facultatif : objectifs successifs ({"flag", "text"}) et personnages dont une scène ne peut se passer.
+                "goals": [g for g in norm.get("goals") or [] if isinstance(g, dict)],
+                "needs": norm.get("needs") if isinstance(norm.get("needs"), dict) else {},
             },
             "narrator_voice": {
                 "speaker": narr_sp,

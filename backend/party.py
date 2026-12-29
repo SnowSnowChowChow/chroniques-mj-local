@@ -201,19 +201,53 @@ def _own_words(name: str) -> list[str]:
 _GOING = re.compile(
     r"\b(?:je|on|nous)\s+(?:me\s+|m['’]|se\s+|s['’]|nous\s+|y\s+)*(?:en\s+)?(?:vais|va|allons|rend\w*|par[st]\w*|rentr\w+|retourn\w+|"
     r"revien\w+|rejoin\w+|dirig\w+|descen\w+|mont\w+|entr\w+|sor[st]\w*|quitt\w+|remont\w+)\b|\ballons\b|"
-    r"^\W*(?:aller|se\s+(?:diriger|rendre)|retourner|rejoindre|rentrer|revenir|entrer|descendre|remonter|quitter|sortir|parler\s+à)\b", re.I)
+    r"^\W*(?:aller|se\s+(?:diriger|rendre)|retourner|repartir|rejoindre|rentrer|revenir|entrer|descendre|monter|remonter|gagner|quitter|sortir|parler\s+à|"
+    r"(?:reprendre|prendre|suivre|emprunter)\s+(?:le|la|l['’])\s*\w+|(?:continuer|avancer|poursuivre)\s+(?:vers|jusqu))\b|"
+    r"\b(?:je|on|nous)\s+(?:re)?pren\w+\s+(?:le|la|l['’])\s*(?:chemin|route|couloir|passage|sentier|escalier)\b", re.I)
 _LEAVING = re.compile(r"\b(?:quitt\w*|sor(?:s|t|tons|tir)\b|par(?:s|t|tons|tir)\b|revien\w*)\s+(?:de\s+)?(?:du\s+|la\s+|le\s+|l['’])\w+", re.I)
 _INWARD = re.compile(r"\b(?:p[ée]n[èe]tr\w*|entr(?:e|er|ons)\b|continu\w*|poursui\w*|avan[cç]\w*|descen\w*|[èe]nfonc\w*\s+dans)", re.I)
 _OUTSIDE = re.compile(r"\b(?:ville|village|bourg|dehors)\b|\b(?:vers|jusqu['’]à|par|prend\w*)\s+la\s+sortie\b|\b(?:sor(?:s|t|tons|tir)|s['’]en\s+va)\b.*\b(?:grotte|caverne|antre|donjon|crypte|l[àa])\b", re.I)
 
 
-def _names_place(clause: str, places: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Le lieu cité par un mot qui n'appartient qu'à lui : « l'auberge », « la salle d'invocation »."""
+_CAVE = {"grotte", "caverne", "antre"}  # Trois mots d'un joueur pour le même trou dans la falaise.
+
+
+def _bare_name(name: str) -> str:
+    return re.sub(r"^(?:les?|la|l['’])\s*", "", " ".join(name.casefold().replace("’", "'").split()))
+
+
+def _full_name(clause: str, places: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Le lieu dit en toutes lettres. Le nom le plus long l'emporte : « la salle du puits noir » n'est pas « le puits »."""
+    low = " ".join(clause.casefold().replace("’", "'").split())
+    found = [l for l in places if len(_bare_name(l["name"])) >= 4 and re.search(rf"(?<!\w){re.escape(_bare_name(l['name']))}(?!\w)", low)]
+    found.sort(key=lambda l: -len(l["name"]))
+    return found[0] if found and (len(found) == 1 or _bare_name(found[1]["name"]) in _bare_name(found[0]["name"])) else None
+
+
+def _place_words(clause: str, places: list[dict[str, Any]]) -> tuple[set[str], dict[str, set[str]]]:
     said = set(re.findall(r"\w{5,}", clause.casefold()))
-    words = {l["id"]: set(re.findall(r"\w{5,}", l["name"].casefold())) for l in places}
+    if said & _CAVE:
+        said |= _CAVE
+    return said, {l["id"]: set(re.findall(r"\w{5,}", l["name"].casefold())) for l in places}
+
+
+def _names_place(clause: str, places: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Le lieu cité : son nom entier, ou un mot qui n'appartient qu'à lui (« l'auberge », « la salle d'invocation »)."""
+    if whole := _full_name(clause, places):
+        return whole
+    said, words = _place_words(clause, places)
     found = [l for l in places
              if any(sum(w in ws for ws in words.values()) == 1 for w in said & words[l["id"]])]
+    if len(found) > 1:  # « la salle d'invocation » : le lieu dont le plus de mots sont dits.
+        score = sorted((len(said & words[l["id"]]) for l in found), reverse=True)
+        found = [l for l in found if len(said & words[l["id"]]) == score[0]] if score[0] > score[1] else found
     return found[0] if len(found) == 1 else None
+
+
+def lookalikes(clause: str, places: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Les lieux que ce mot peut désigner tous à la fois : « la salle » quand il y en a trois."""
+    said, words = _place_words(clause, places)
+    return [l for l in places if said & words[l["id"]]]
 
 
 _SEEK = re.compile(r"\b(?:cherch\w*|trouv\w*|voir|rejoin\w*|retrouv\w*|parler\s+(?:à|avec)|rendre\s+visite\s+à)\s+(?P<who>[^,.;!?]+)", re.I)
@@ -246,15 +280,22 @@ def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, A
         going = going or bool(_GOING.search(clause))
         if not going:
             continue
-        found = _names_place(_LEAVING.sub(" ", clause), places)
-        if not found:  # Un passage que le MJ vient de nommer, même jamais visité.
-            found = _names_place(_LEAVING.sub(" ", clause), snapshot["locations"])
-            found = found if found and not found["discovered"] and int(here.get("danger_level") or 1) >= 2 else None
+        said = _LEAVING.sub(" ", clause)
+        # Le nom entier d'abord, connu ou non ; puis un mot propre à un seul lieu de toute la carte ; puis aux lieux connus.
+        whole = _full_name(said, snapshot["locations"])
+        among_all = _names_place(said, snapshot["locations"])
+        found = whole or (among_all if among_all and (among_all["discovered"] or among_all["id"] in (here.get("connections") or [])) else None)
+        if not found and not among_all and len([l for l in lookalikes(said, snapshot["locations"])
+                                                if engine.can_travel(camp["id"], l["id"])[0]]) < 2:
+            found = _names_place(said, places)
         if found and found["id"] != here["id"] and engine.can_travel(camp["id"], found["id"])[0]:
             return found
-    ways = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and not l["discovered"]
-            and not engine.director.is_sealed(camp["id"], l)]
-    if len(ways) == 1 and any(_INWARD.search(c) and re.search(r"\b(?:grotte|caverne|antre|donjon|crypte|int[ée]rieur|passage|couloir)\b", c, re.I)
+    exits = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and not engine.director.is_sealed(camp["id"], l)]
+    ways = [l for l in exits if not l["discovered"]]
+    if len(exits) == 1 and int(exits[0].get("danger_level") or 1) >= int(here.get("danger_level") or 1):
+        ways = exits  # Une seule issue, et ce n'est pas un retour vers le calme : c'est elle qu'on franchit.
+    if len(ways) == 1 and any(_INWARD.search(c) and re.search(r"\b(?:grotte|caverne|antre|donjon|crypte|int[ée]rieur|passage|couloir|tour|temple|ch[âa]teau|manoir|b[âa]timent|maison|"
+                                                                    r"ruines?|mine|tunnel|tombeau|porte)\b", c, re.I)
                               for c in affirmed_clauses(text)) and engine.can_travel(camp["id"], ways[0]["id"])[0]:
         return ways[0]  # « Je pénètre dans la grotte » : un seul chemin s'enfonce, on le prend.
     if int(here.get("danger_level") or 1) >= 2 and going and any(_OUTSIDE.search(c) for c in affirmed_clauses(text)):
@@ -285,6 +326,11 @@ def crossroads(engine: Any, snapshot: dict[str, Any], text: str) -> list[dict[st
     ways = [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or []) and not l["discovered"]
             and not engine.director.is_sealed(snapshot["campaign"]["id"], l)]
     named = any(_names_place(c, snapshot["locations"]) for c in affirmed_clauses(text))
+    alike = [] if named else next((found for c in affirmed_clauses(text) if _GOING.search(c) and len(
+        found := [l for l in lookalikes(_LEAVING.sub(" ", c), snapshot["locations"]) if l["id"] != here.get("id")
+                  and engine.can_travel(snapshot["campaign"]["id"], l["id"])[0]]) >= 2), [])
+    if alike:
+        return alike  # « On va dans la salle » : il y en a plusieurs, le MJ demande laquelle.
     return ways if len(ways) >= 2 and not named else []
 
 
@@ -339,6 +385,15 @@ def shut(story: str) -> bool:
     """Le récit laisse le groupe devant une porte fermée : il ne peut pas être entré."""
     told = [s for s in re.split(r"(?<=[.!?…])\s+", story) if not _OTHER_DOOR.search(s)]
     return any(_SHUT.search(s) for s in told) and not any(_THROUGH.search(s) for s in told)
+
+
+_WALL = re.compile(r"\b(?:mur(?:s|aille)?|paroi|[ée]boul\w*|condamn\w*|mur[ée]e?s?|barr\w+|bloqu\w+|obstru\w*|infranchissable|sans\s+issue|cul-de-sac|"
+                   r"ne\s+pouvez\s+pas|impossible\s+(?:de\s+|d['’])|aucun\s+(?:passage|chemin)|pas\s+de\s+passage|n['’](?:existe|y\s+a)\s+(?:pas|plus|aucun))", re.I)
+
+
+def walled(sentence: str, ways: list[dict[str, Any]]) -> bool:
+    """Le récit mure un passage que le jeu tient ouvert, en le nommant."""
+    return bool(_WALL.search(sentence)) and _names_place(sentence, ways) is not None
 
 
 def doors(engine: Any, campaign_id: str, text: str, story: str, *, failed: bool) -> None:

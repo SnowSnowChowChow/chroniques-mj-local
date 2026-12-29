@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any, Callable
 
-from . import atlas, battle_map, belongings, consequences, ending, hero_art, spellcraft, srd, tv, visible
+from . import atlas, battle_map, belongings, consequences, ending, guide, hero_art, spellcraft, srd, tv, visible
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -182,6 +182,7 @@ class WorldEngine:
             "ending": ending.public(camp),
         }
         snapshot["atlas"] = atlas.public(self, snapshot)
+        snapshot["guide"] = guide.public(self, snapshot)
         return snapshot
 
     @staticmethod
@@ -1830,6 +1831,7 @@ class WorldEngine:
             found = self.find_location(campaign_id, move_to)
             if found and found["id"] != camp.get("current_location_id"):
                 self.bring_captives(campaign_id, found["id"])
+                guide.gather(self, campaign_id, found["id"])
                 self.db.update_campaign(campaign_id, {"current_location_id": found["id"]})
                 self.db.upsert_location(campaign_id, {**found, "discovered": True})
                 facts.append(f"🗺️ Le groupe se rend à : {found['name']}.")

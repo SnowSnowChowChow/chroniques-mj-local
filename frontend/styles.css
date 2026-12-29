@@ -680,6 +680,11 @@ select:focus, input:focus, textarea:focus {
   cursor: pointer;
 }
 .suggestion-chip:hover { background: rgba(217, 170, 82, 0.18); }
+.ways-bar { padding-top: 0; }
+.ways-bar:empty, .scene-goal:empty { display: none; }
+.way-chip { border-style: dashed; }
+.scene-goal { font-size: 13px; line-height: 1.3; color: var(--gold-bright); }
+body:not(.player-mode) .ways-bar { display: none; } /* Le PC a déjà ses sorties dans le bandeau du lieu. */
 
 /* ---------- Dock Micro & Action ---------- */
 .input-dock {

@@ -20,7 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import atlas, ending, feedback, hero_sheet, llm_health, names, ready_heroes, rooms, srd, tv, visible
+from . import atlas, ending, feedback, guide, hero_sheet, llm_health, names, ready_heroes, rooms, srd, tv, visible
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
@@ -1470,6 +1470,7 @@ async def move_location(request: Request, campaign_id: str, req: MoveLocationReq
         raise HTTPException(status_code=409, detail=why)
     db.push_undo(campaign_id, f"Déplacement vers {loc['name']}")
     engine.bring_captives(campaign_id, loc["id"])
+    guide.gather(engine, campaign_id, loc["id"])
     db.update_campaign(campaign_id, {"current_location_id": loc["id"]})
     db.upsert_location(campaign_id, {**loc, "discovered": True})
     atlas.note(db, campaign_id, loc["id"])

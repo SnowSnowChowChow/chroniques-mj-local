@@ -9,7 +9,7 @@ import copy
 import re
 from typing import Any
 
-from . import consequences
+from . import consequences, guide
 from .story_director import affirmed_clauses
 
 HEADLINES = {
@@ -88,6 +88,7 @@ def judge(engine: Any, campaign_id: str, text: str = "") -> str:
         kind = "abandon"
     elif (any(c["status"] == "triggered" for c in db.list_threat_clocks(campaign_id))
           and turn - int(meta.get("progress_turn", turn)) >= LOST_AFTER
+          and guide.helped(meta) >= 2  # Jamais perdu sans avoir été aidé : être bloqué n'est pas une défaite.
           and not any(n["status"] == "active" for n in finals)):
         kind = "echec"
     if kind:

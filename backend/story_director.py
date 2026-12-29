@@ -577,13 +577,25 @@ class StoryDirector:
     # ---------- Hooks automatiques par tour (anti-stagnation) ----------
     def _pick_active_clock_for_trigger(self, campaign_id: str, trigger: str) -> dict[str, Any] | None:
         clocks = [c for c in self.db.list_threat_clocks(campaign_id)
-                  if c["status"] == "active" and "exposure" not in c["advance_on"]]
+                  if c["status"] == "active" and "exposure" not in c["advance_on"]
+                  and (trigger in ("time_advance", "combat_round") or not self.asleep(campaign_id, c))]
         for c in clocks:
             if trigger in (c.get("advance_on") or []):
                 return c
         if trigger == "stagnation" and clocks:
             return clocks[0]
         return None
+
+    def asleep(self, campaign_id: str, clock: dict[str, Any]) -> bool:
+        """La menace vit dans un endroit dangereux et le groupe est ailleurs, au calme : bavarder en ville ne la réveille pas."""
+        places = {l["id"]: int(l.get("danger_level") or 1) for l in self.db.list_locations(campaign_id)}
+        if places.get(home(self.db.get_campaign(campaign_id) or {}), 1) > 1:
+            return False
+        own = {clock.get("trigger_flag")} - {"", None}
+        homes = {n["location_id"] for n in self.db.list_story_nodes(campaign_id) if own & {
+            *(n.get("required_flags") or []), *(n.get("unlock_flags") or []),
+            *(c.get("flag") for c in n.get("clues") or [] if isinstance(c, dict))}} & set(places)
+        return bool(homes) and all(places[h] >= 2 for h in homes)
 
     def process_turn_mechanics(
         self,
@@ -726,6 +738,10 @@ class StoryDirector:
             if cref and delta > 0:
                 if not calm:
                     break
+                aimed = next((c for c in self.db.list_threat_clocks(campaign_id) if cref.casefold() in (c["id"].casefold(), c["clock_key"].casefold())
+                              or cref.casefold() in c["title"].casefold()), None)
+                if aimed and self.asleep(campaign_id, aimed):
+                    continue
                 calm = False
                 _, c_facts, c_ev = self.tick_clock(campaign_id, cref, delta=1, reason=reason)
                 facts.extend(c_facts)

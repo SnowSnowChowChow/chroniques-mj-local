@@ -7,8 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
-  <link rel="stylesheet" href="/static/styles.css" />
-  <link rel="stylesheet" href="/static/atlas.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=carte2" />
+  <link rel="stylesheet" href="/static/atlas.css?v=carte2" />
 </head>
 <body>
   <!-- Barre supérieure -->
@@ -91,6 +91,7 @@
         <div class="scene-banner-top">
           <div>
             <div class="scene-location-name" id="locName">Chargement...</div>
+            <div class="scene-goal" id="sceneGoal"></div>
             <div class="scene-location-atmo" id="locAtmo"></div>
           </div>
           <button type="button" class="btn btn-sm btn-outline scene-more" id="sceneMoreBtn" aria-expanded="false" aria-controls="sceneBanner">Options ▾</button>
@@ -131,6 +132,7 @@
 
       <!-- Suggestions d'actions rapides -->
       <div class="suggestions-bar" id="suggestionsBar"></div>
+      <div class="suggestions-bar ways-bar" id="waysBar" aria-label="Où aller"></div>
 
       <!-- Zone de contrôle vocal + texte -->
       <div class="input-dock" id="inputDock">
@@ -761,10 +763,10 @@
   <script src="/static/battle_map.js"></script>
   <script src="/static/feedback.js"></script>
   <script src="/static/voice.js"></script>
-  <script src="/static/atlas.js"></script>
-  <script src="/static/dictation.js"></script>
+  <script src="/static/atlas.js?v=carte2"></script>
+  <script src="/static/dictation.js?v=carte2"></script>
   <script src="/static/heroes.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=carte2"></script>
   <script src="/static/tv_host.js"></script>
   <script src="/static/studio.js"></script>
 </body>

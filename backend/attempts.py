@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import combat_intent, consequences, party
+from . import combat_intent, consequences, party, souls
 from .database import new_id
 from .story_director import affirmed_clauses, home
 
@@ -443,6 +443,9 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
     elif a.target:
         gain = 4 if won else -3
         fresh = db.get_npc(a.target["id"])
+        dear = bool(fresh) and not won and not a.extra.get("watch") and _worn_down(db, campaign_id, fresh["id"])
+        if dear:
+            gain = -10  # Un refus coûte, mais ne ferme jamais une piste : à force d'insister, il parle et s'en souviendra.
         if fresh:
             db.update_npc(fresh["id"], {"relation": int(fresh["relation"]) + gain})
         facts.append(f"🗨️ {a.target['name']} {'se laisse convaincre' if won else 'ne marche pas'}.")
@@ -452,13 +455,29 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
                 deed["arrest"] = False
             db.update_campaign(campaign_id, {"director_meta": meta})
             facts.append("🕊️ Les gardes renoncent à l'arrestation, pour cette fois.")
-        if won and clue:
+        if (won or dear) and clue:
             facts += engine.director.discover_clue(campaign_id, str(clue["id"]))[1]
+        if dear:
+            facts.append(f"😠 {a.target['name']} finit par lâcher ce qu'il sait, excédé. Il ne l'oubliera pas.")
         order = f"{a.target['name']} répond de vive voix. " + (
-            "Il accorde quelque chose de concret et de plausible." if won else "Il refuse et dit pourquoi, selon son caractère.")
+            "Il accorde quelque chose de concret et de plausible." if won else
+            "Il est excédé, il lâche ce qu'il sait et prévient que cela se paiera." if dear else
+            "Il refuse, dit pourquoi selon son caractère, et laisse entendre ce qui le ferait changer d'avis.")
         if a.kind == "charme":
             order += " Le ton reste léger et pudique."
     return [roll], facts, order
+
+
+def _worn_down(db: Any, campaign_id: str, npc_id: str) -> bool:
+    """Compte les refus de cette personne. Au troisième, elle cède, à contrecœur."""
+    meta = copy.deepcopy((db.get_campaign(campaign_id) or {}).get("director_meta") or {})
+    refusals = meta.setdefault("refusals", {})
+    count = int(refusals.get(npc_id, 0)) + 1
+    refusals[npc_id] = 0 if count >= souls.ENOUGH else count
+    if count >= souls.ENOUGH:
+        meta.setdefault("talk", {}).setdefault(npc_id, {})["owed"] = True
+    db.update_campaign(campaign_id, {"director_meta": meta})
+    return count >= souls.ENOUGH
 
 
 def _settle_price(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, won: bool, margin: int) -> tuple[list[str], str]:

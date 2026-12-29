@@ -604,6 +604,15 @@
       });
     }
 
+    const guide = state.snapshot.guide || {};
+    $("sceneGoal").textContent = guide.goal ? `🎯 ${guide.goal}` : "";
+    $("waysBar").innerHTML = (guide.ways || [])
+      .map((w) => `<button class="suggestion-chip way-chip" data-way="${escapeHtml(w.name)}">🧭 ${escapeHtml(w.name)}</button>`)
+      .join("");
+    $("waysBar").querySelectorAll("[data-way]").forEach((btn) => {
+      btn.onclick = () => sendTextAction(`On va ici : ${btn.dataset.way}.`);
+    });
+
     renderPartyAndSheet();
     renderCombatPanel();
     renderDirectorPanel();

@@ -499,6 +499,7 @@
         if (this.until - now < this.SHOWN - 4) { this.due = false; this.fresh.clear(); }
         this.on = false;
         $("chart").classList.remove("on");
+        $("place").classList.remove("behind");
         return;
       }
       // Le MJ réfléchit encore après une action : on lui laisse le temps de répondre.
@@ -507,6 +508,7 @@
       this.until = now + this.SHOWN;
       this.on = true;
       $("chart").classList.add("on");
+      $("place").classList.add("behind"); // Le but et les sorties se liraient à travers la carte.
     },
   };
 
@@ -577,6 +579,10 @@
     show("start", !state.started || (!preview && context?.state !== "running"));
     $("placeName").textContent = view.place.name;
     $("clock").textContent = view.clock;
+    $("goal").textContent = view.goal ? `But : ${view.goal}` : "";
+    show("goal", Boolean(view.goal));
+    $("ways").textContent = view.ways?.length ? `On peut aller : ${view.ways.join(" · ")}` : "";
+    show("ways", Boolean(view.ways?.length));
     drawScene(view);
     setWeather(view);
     drawBattle(view);

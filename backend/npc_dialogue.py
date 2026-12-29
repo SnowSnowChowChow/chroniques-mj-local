@@ -79,7 +79,8 @@ def addressed(snapshot, text):
 
 
 def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=(), ending="", past=(), outcome="", deals=(), room="",
-                     scene=(), happened="", hint="", examples=False, secret=False, reported=""):
+                     scene=(), happened="", hint="", examples=False, secret=False, reported="", mood=""):
+    # `left` : ce qu'il livre à cette réplique. `mood` : comment il se tient. Ce qu'il garde pour lui n'est pas dans sa fiche.
     with db.transaction() as conn:
         rows = conn.execute(
             """SELECT player_name, utterance, reply FROM npc_dialogues
@@ -97,6 +98,7 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
     history = [{"personne": rows[i][0], "propos": rows[i][1][:350], "réponse": rows[i][2][:350]}
                for i in sorted(selected, reverse=True)]
     profile = {k: npc[k] for k in ("name", "role", "personality", "motivations", "knows", "mood", "relation")}
+    profile["knows"] = " ".join([*told, *left])
     profile["parle"] = manner.of(npc)
     if examples:
         profile["exemples de ton, à ne jamais reprendre tels quels"] = list(manner.lines(npc))
@@ -108,7 +110,8 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
     system = (
         "Incarne exclusivement le personnage de la fiche en français oral. Réponds directement en une "
         "ou deux phrases courtes AU DISCOURS DIRECT (1re personne « Je »), sans aucune description d'action "
-        "à la 3e personne, sans didascalie, sans balise ni commentaire. Fais avancer l'échange sans jamais "
+        "à la 3e personne, sans didascalie, sans balise ni commentaire. Chaque réplique apporte un renseignement, un but ou une réaction utile, "
+        "jamais une phrase mystérieuse ou vide. Fais avancer l'échange sans jamais "
         "répéter mot pour mot tes répliques précédentes. Tu ne connais que ta fiche, les échanges et les "
         "témoignages/rumeurs ci-dessous. Si tu rapportes une rumeur, cite sa source exacte. Si une promesse "
         "a été rompue ou tes intérêts menacés, réagis librement selon tes motivations sans jamais décider "
@@ -152,12 +155,16 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
         payload["promesses_rompues"] = social["broken"]
     if told:
         payload["déjà dit, à ne pas redire sauf si on te le redemande"] = list(told)
-    if told and left:
-        payload["pas encore dit, à livrer si la question s'y prête"] = list(left)
-    elif told and not ending:
+    if mood and not ending:
+        payload["TON ATTITUDE"] = mood
+    if secret and npc.get("secrets") and not ending:
+        payload["TU AVOUES MAINTENANT, à la première personne, en phrases complètes : qui, quoi, pourquoi"] = npc["secrets"]
+    if left and not ending:
+        payload["À LIVRER : dis maintenant ces informations, en clair, avec les noms exacts, dans tes mots, en phrases complètes même si tu parles mal"] = list(left)
+    elif told and not ending and not mood:
         payload["plus rien d'autre à apprendre"] = "Tu peux préciser ou donner ton avis, jamais inventer un événement ou un témoignage."
     if ending:
-        payload["FIN DE CONVERSATION"] = f"Ton personnage {ending} Fais-le uniquement en paroles, en trois phrases courtes au plus."
+        payload["FIN DE CONVERSATION"] = f"Ton personnage {ending} Fais-le uniquement en paroles."
     return system, json.dumps(payload, ensure_ascii=False)
 
 
