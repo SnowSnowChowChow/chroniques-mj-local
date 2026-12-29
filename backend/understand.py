@@ -239,6 +239,8 @@ def _phrase(act: Act, hero: dict[str, Any], snapshot: dict[str, Any], text: str)
     if act.kind == "fuir":
         return "Je m'enfuis."
     if act.kind == "se rendre":
+        if re.search(r"\brend(?:s[- ]toi|ez[- ]vous)\b", text, re.I):
+            return ""  # « Rends-toi ! » s'adresse à l'ennemi : le héros, lui, garde ses armes.
         return "On se rend, on pose les armes." if re.search(r"\b(?:on|nous)\b", text, re.I) else "Je me rends."
     if act.kind == "cesser":
         return "On arrête le combat, on se calme." if fighting else ""

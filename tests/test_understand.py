@@ -79,6 +79,7 @@ class Table(unittest.TestCase):
         self.assertTrue(self.meaning("On devait rapporter quoi, déjà ?", act("parler")).asks)
         self.assertFalse(self.meaning("Paul, tu sais quoi ?", act("parler", "Paul")).asks)
         self.assertTrue(combat_intent.yields(self.meaning("C'est bon, vous nous avez.", act("se rendre")).text))
+        self.assertFalse(combat_intent.yields(self.meaning("Rends-toi Paul, c'est terminé !", act("se rendre", "Paul")).text))
         self.snap["combat"] = {"active": True, "combatants": []}
         self.assertTrue(combat_intent.truce(self.meaning("Stop les conneries.", act("cesser")).text))
         self.assertEqual("flee", combat_intent.moves(self.meaning("On décroche.", act("fuir")).text))

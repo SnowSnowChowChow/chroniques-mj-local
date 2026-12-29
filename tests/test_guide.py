@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from test_consequences import Scene  # noqa: E402
 
-from backend import attempts, ending, guide, party, souls, topics, tv  # noqa: E402
+from backend import attempts, combat_intent, consequences, ending, guide, party, souls, topics, tv  # noqa: E402
 
 
 class GuideScene(Scene):
@@ -180,6 +180,56 @@ class ClockTests(GuideScene):
         self.db.update_campaign(self.cid, {"current_location_id": self.rite})
         self.assertFalse(self.engine.director.asleep(self.cid, clock))
         self.assertFalse(self.engine.director.asleep(self.cid, {"trigger_flag": "inconnu", "stop_flag": ""}))
+
+
+class SpokenTests(GuideScene):
+    """Ce qu'un personnage avoue ou ce qu'un héros a dans son sac compte, sans jet de plus."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.db.update_campaign(self.cid, {"current_location_id": self.hall})
+        self.odo = self.npc("Odo", location_id=self.hall, secrets="Il a caché le registre volé sous le plancher du grenier.")
+        self.node("salle", self.hall, status="active", node_type="revelation", clues=[
+            {"id": "aveu", "text": "Odo avoue que le registre volé est caché sous le plancher du grenier", "flag": "registre_connu", "skill": "Persuasion", "dc": 12},
+            {"id": "cle", "text": "La clé prise à Odo ouvre le grenier", "flag": "grenier_ouvert", "skill": "Discrétion", "dc": 12, "item": "Clé du grenier"}])
+
+    def flags(self) -> set[str]:
+        return {f["flag_key"] for f in self.db.list_story_flags(self.cid)}
+
+    def test_a_confession_is_the_clue(self) -> None:
+        director = self.engine.director
+        self.assertEqual(director.heard(self.cid, self.odo, "Il pleut encore, et le plancher craque.", False), [])
+        self.assertTrue(director.heard(self.cid, self.odo, "D'accord. Le registre volé est caché au grenier, sous le plancher.", False))
+        self.assertIn("registre_connu", self.flags())
+
+    def test_someone_else_telling_it_proves_nothing(self) -> None:
+        lise = self.npc("Lise", location_id=self.hall)
+        self.assertEqual(self.engine.director.heard(self.cid, lise, "Le registre volé est caché au grenier, sous le plancher.", False), [])
+
+    def test_the_stolen_key_opens_the_way(self) -> None:
+        self.assertEqual(self.engine.director.holding(self.cid), [])
+        self.db.update_npc(self.odo["id"], {"inventory": [{"id": "k", "name": "Clé du grenier", "kind": "misc", "quantity": 1}]})
+        text = "J'essaie de piquer la clé à la ceinture d'Odo sans qu'il me voie."
+        self.assertEqual(combat_intent.read(text, [self.odo])[0], "")
+        a = attempts.read(text, self.snap())
+        self.assertEqual(a.kind, "vol")
+        self.assertIn("Clé du grenier", attempts._steal(self.db, self.hero, a))
+        self.assertTrue(self.engine.director.holding(self.cid))
+        self.assertIn("grenier_ouvert", self.flags())
+
+    def test_nobody_defends_the_one_they_fear_or_the_unmasked(self) -> None:
+        brute = {"id": "b", "name": "Bran", "role": "Voyageur", "role_reveal": "bran_demasque"}
+        afraid = {"id": "1", "motivations": "Protéger les siens. Il a peur de Bran."}
+        mate = {"id": "2", "role": "Complice de Bran", "motivations": ""}
+        other = {"id": "3", "role": "Garde", "motivations": "Protéger Bran."}
+        for npc, flags, expected in ((afraid, set(), True), (other, set(), False), (other, {"bran_demasque"}, True), (mate, {"bran_demasque"}, False)):
+            self.assertEqual(consequences._no_friend(npc, brute, flags), expected, npc["id"])
+
+    def test_once_it_is_over_nobody_goes_back_to_the_first_leads(self) -> None:
+        odo = self.npc("Odo", location_id=self.hall, knows="Le voleur dort au moulin. Il revient chaque nuit.")
+        self.assertTrue(topics.plan(self.engine, self.snap(), odo, [], "Que sais-tu ?")["left"])
+        self.meta(ending={"kind": "reussite", "stage": "proche", "since": 0})
+        self.assertEqual(topics.plan(self.engine, self.snap(), odo, [], "Que sais-tu ?")["left"], [])
 
 
 class SoulTests(GuideScene):

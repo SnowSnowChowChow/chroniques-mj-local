@@ -144,6 +144,8 @@ def plan(engine: Any, snapshot: dict[str, Any], npc: dict[str, Any], facts: list
     known = items(npc)
     told = [known[i] for i in state["told"] if i < len(known)]
     left = [k for i, k in enumerate(known) if i not in state["told"]]
+    if (snapshot["campaign"].get("director_meta") or {}).get("ending"):
+        known, left = [], []  # L'affaire est réglée : il réagit à la fin, il ne ressort plus les pistes du début.
     fighting = bool((snapshot.get("combat") or {}).get("active")) or npc["id"] in engine.captives(snapshot["campaign"]["id"])
     won = any("RÉUSSITE" in f for f in facts or [])
     end = ""

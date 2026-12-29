@@ -1012,6 +1012,7 @@ def normalize_scenario_pack(
                         "skill": str(c.get("skill") or "Investigation").strip(),
                         "dc": max(5, min(25, _to_int(c.get("dc"), 12))) if c.get("dc") else 0,
                         "found": bool(c.get("found", False)),
+                        **({"item": str(c["item"]).strip()} if c.get("item") else {}),
                     }
                 )
 

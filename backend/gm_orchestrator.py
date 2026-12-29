@@ -3223,6 +3223,11 @@ MÉCANIQUE : {facts_block}"""
             parted = topics.record(self.engine, scene_before, saved_messages, facts + end_facts, rolls + end_rolls,
                                    {k: p["end"] for k, p in talks.items()}, frozenset(k for k, p in talks.items() if p["secret"] and said.get(k)),
                                    {k: p["give"] for k, p in talks.items() if not p["end"]})
+            end_facts.extend(self.engine.director.holding(campaign_id))
+            for n in scene_before["present_npcs"]:
+                if said.get(n["id"]):
+                    end_facts.extend(self.engine.director.heard(campaign_id, n, said[n["id"]], any(
+                        f.startswith("🗝️ Secret percé") and n["name"] in f for f in end_facts)))
             pass_res["suggested_actions"] = topics.suggestions(
                 pass_res.get("suggested_actions") or [], [talks[k]["npc"] for k in parted], [talks[k]["step"] for k in parted])
 

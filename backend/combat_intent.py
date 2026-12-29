@@ -22,7 +22,7 @@ _HIT = (r"(?:donn|(?:re)?met[st]?|(?:re)?mets|envoi|coll|ass[èe]n|port|flanqu)\
          r"tabass\w*|tap(?:e|er|es|ons)\b(?!.{0,18}\b(?:[ée]paule|porte|table|mains?|pieds?|discut\w*|dos|vitre|bois)\b)|"
         r"(?:donn|(?:re)?met[st]?|(?:re)?mets|(?:re)?coll|envoi|balanc|flanqu|fou[st]?|décoch|rend[s]?)\w*\s+(?:lui\s+)?(?:une?|mon|ma|des)\s+(?:\w+\s+)?(?:droite|beigne|patate|torgnole|mandale|poing|genou|coude)\b|"
         r"enfonc\w*\b.{0,40}?\bdans|d[ée]coup\w*|[ée]ventr\w*|empal\w*|lac[èe]r\w*|viss\w*\s+(?:sa|la|son|le)\s+(?:t[êe]te|cr[âa]ne|gueule)")
-_GRAB = (r"attrap\w*|empoign\w*|agripp\w*|saisi\w*|captur\w*|immobilis\w*|ma[iî]tris\w*|ceintur\w*|"
+_GRAB = (r"attrap\w*|empoign\w*|agripp\w*|saisi\w*|captur\w*|immobilis\w*|ma[iî]tris\w*|(?<!\bla\s)(?<!\bsa\s)(?<!\bma\s)(?<!\bta\s)(?<!\bune\s)ceintur\w*|"
          r"plaqu\w*|ligot\w*|coinc\w*\b(?=.{1,40}\bcontre\b)")
 _HOSTAGE = r"\b(?:en\s+otage|prisonni[eè]re?|captifs?|captive)\b"
 _FREE = r"rel[âa]ch\w*|lib[eè]r\w*|l[âa]ch\w*"

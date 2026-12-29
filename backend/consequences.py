@@ -184,6 +184,17 @@ def reaction(npc: dict[str, Any], victim: dict[str, Any] | None, level: int) -> 
     return "flee" if level >= 4 else "alert"
 
 
+def _no_friend(npc: dict[str, Any], victim: dict[str, Any] | None, flags: set[str]) -> bool:
+    """Il ne prend pas la défense de cette personne : il la craint, ou elle vient d'être démasquée. Un complice, si."""
+    if not victim or victim["id"] == npc["id"]:
+        return False
+    name = re.escape(victim["name"].split()[0])
+    if re.search(rf"\b{name}\b", npc.get("role") or "", re.I) or npc.get("role_reveal") and npc["role_reveal"] == victim.get("role_reveal"):
+        return False
+    return bool(victim.get("role_reveal")) and victim["role_reveal"] in flags or bool(re.search(
+        rf"\b(?:peur|m[ée]fi|crain|hai[nst]|d[ée]test)\w*[^.]*\b{name}\b", npc.get("motivations") or "", re.I))
+
+
 _ANSWER = {
     "yield": "{} cède : la peur le fait parler ou obéir", "attack": "{} riposte aussitôt, le combat s'engage",
     "flee": "{} prend peur et s'enfuit", "alert": "{} refuse et appelle à l'aide", "refuse": "{} encaisse, blessé, et refuse",
@@ -281,6 +292,11 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     if covert:
         return [], facts + ["🤫 Personne n'a rien vu."], (
             f"POIDS DE L'ACTION : {level}/5, {title}, mais personne ne l'a vu : aucun PNJ ne réagit pour l'instant.")
+    flags = {f["flag_key"] for f in db.list_story_flags(campaign_id)}
+
+    def react(n: dict[str, Any]) -> str:
+        return "watch" if _no_friend(n, now.get(vid) or victim, flags) else reaction(n, victim, level)
+
     told: list[str] = []
     fighters: list[dict[str, Any]] = []
     callers: list[dict[str, Any]] = []
@@ -300,7 +316,7 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
             db.update_npc(vid, {"mood": "Effrayé"})
         told.append(line)
     for n in witnesses:
-        act = reaction(n, victim, level)
+        act = react(n)
         if act != "watch":
             patch: dict[str, Any] = {"relation": int(n["relation"]) - _toll(_WITNESS_LOSS[level])}
             if level >= 3:
@@ -324,7 +340,7 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
             "location_id": camp.get("current_location_id", ""), "witness_npc_ids": [n["id"] for n in witnesses]})
         fact_id = db.list_social_facts(campaign_id)[-1]["id"]
         if level >= 3:
-            seen = [n for n in witnesses if reaction(n, victim, level) != "watch"]
+            seen = [n for n in witnesses if react(n) != "watch"]
             deeds.append({"victim": vid, "name": vname, "actor": hero["name"], "level": level, "what": title, "fact": fact_id,
                           "source": seen[0]["name"] if seen else "", "monster": bool(victim and is_monster(victim)),
                           "at": _now(camp), "news": bool(seen) and not is_remote(db, camp),

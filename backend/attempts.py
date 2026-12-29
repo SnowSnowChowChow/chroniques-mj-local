@@ -540,6 +540,11 @@ def _hurt(db: Any, hero: dict[str, Any], lost: int, how: str) -> str:
     return f"💢 {hero['name']} {how} : {lost} dégâts ({left}/{fresh['hp_max']} PV)."
 
 
+def _short_words(text: str) -> set[str]:
+    """« la clé » n'a que trois lettres : elle désigne quand même la clé de la grille."""
+    return set(re.findall(r"[^\W\d_]{3,}", (text or "").casefold())) - {"les", "des", "une", "son", "ses", "sur"}
+
+
 def _steal(db: Any, hero: dict[str, Any], a: Attempt) -> str:
     """Ce qui est volé change vraiment de mains."""
     hero, victim = db.get_player(hero["id"]), db.get_npc((a.target or {}).get("id", ""))
@@ -552,7 +557,7 @@ def _steal(db: Any, hero: dict[str, Any], a: Attempt) -> str:
         db.update_player(hero["id"], {"gold": int(hero["gold"]) + gold})
         return f"🪙 {hero['name']} vole {gold} pièces d'or{whose}."
     own = next((i for i in (victim or {}).get("inventory") or [] if i.get("kind") != "natural"
-                and _stems(i["name"]) & _stems(a.what)), None)
+                and (_stems(i["name"]) & _stems(a.what) or _short_words(i["name"]) & _short_words(re.split(r"\s(?:à|de)\s", a.what)[0]))), None)
     label = own["name"] if own else a.what[:1].upper() + a.what[1:]
     if not label:
         return f"🎒 {hero['name']} ne trouve rien à prendre."

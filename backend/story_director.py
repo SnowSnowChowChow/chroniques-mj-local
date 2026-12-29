@@ -142,6 +142,12 @@ _RE_LOST = re.compile(
     r"\bque\s+(?:peut-on|doit-on|faire)\b|\bo[ùu]\s+(?:on\s+va|aller|doit-on\s+aller)\b|\bon\s+est\s+(?:perdus?|bloqu[ée]s?)\b", re.IGNORECASE)
 
 
+def _tells(npc: dict[str, Any], clue: dict[str, Any]) -> bool:
+    """L'indice vient de la bouche de cette personne : « Untel avoue que… »."""
+    return len(npc["name"].split()[0]) >= 3 and bool(re.search(
+        rf"\b{re.escape(npc['name'])}\b\s+(?:r[ée]v|racont|expliqu|avou|dit|confi|montr|laiss|parl)", str(clue.get("text")), re.I))
+
+
 class StoryDirector:
     """Moteur déterministe de graphe narratif, d'indices, de flags et d'horloges de menace."""
 
@@ -272,8 +278,7 @@ class StoryDirector:
         if str(clue.get("skill") or "").casefold() not in ("persuasion", "intimidation", "tromperie", "représentation", "intuition"):
             return ""
         npcs = self.db.list_npcs(campaign_id)
-        source = next((n for n in npcs if len(n["name"].split()[0]) >= 3 and re.search(
-            rf"\b{re.escape(n['name'])}\b\s+(?:r[ée]v|racont|expliqu|avou|dit|confi|montr|laiss|parl)", str(clue.get("text")), re.I)), None)
+        source = next((n for n in npcs if _tells(n, clue)), None)
         if source:
             return "" if source["is_alive"] else f"mort de {source['name']}"
         here = [n for n in npcs if n["location_id"] == node["location_id"]]
@@ -287,6 +292,27 @@ class StoryDirector:
                  if n["status"] in ("active", "available") and n["node_type"] != "climax"
                  for c in n.get("clues") or [] if isinstance(c, dict) and not c.get("found") and c.get("flag") not in flags]
         return sorted(found, key=lambda f: (f[0]["location_id"] != here, not f[2]))
+
+    def heard(self, campaign_id: str, npc: dict[str, Any], line: str, confessed: bool) -> list[str]:
+        """Ce qu'il vient de dire de sa bouche vaut l'indice qui porte son nom : on ne demande pas un jet en plus."""
+        from . import topics
+        facts: list[str] = []
+        camp = self.db.get_campaign(campaign_id) or {}
+        talk = ((camp.get("director_meta") or {}).get("talk") or {}).get(npc["id"]) or {}
+        said = topics._ideas(line) | set(talk.get("heard") or []) | (topics._ideas(npc.get("secrets") or "") if confessed else set())
+        for node, clue, _ in self.open_clues(campaign_id):
+            if node["location_id"] != home(camp) or not _tells(npc, clue):
+                continue
+            matter = topics._ideas(re.sub(rf"^\W*{re.escape(npc['name'])}\s+\w+", " ", str(clue.get("text")), flags=re.I)) - topics._ideas(npc["name"])
+            if matter and len(matter & said) >= max(2, 0.6 * len(matter)):
+                facts += self.discover_clue(campaign_id, str(clue["id"]))[1]
+        return facts
+
+    def holding(self, campaign_id: str) -> list[str]:
+        """Un indice peut tenir à un objet (`item`) : volé, donné ou ramassé, il compte dès qu'un héros l'a dans son sac."""
+        bags = {str(i.get("name") or "").casefold() for p in self.db.list_players(campaign_id) for i in p.get("inventory") or []}
+        return [f for _, clue, _ in self.open_clues(campaign_id) if str(clue.get("item") or "").casefold() in bags - {""}
+                for f in self.discover_clue(campaign_id, str(clue["id"]))[1]]
 
     def inherit(self, campaign_id: str, npc: dict[str, Any]) -> list[str]:
         """Fouiller un mort livre ce qu'il aurait pu raconter : une note, une lettre, un registre sur lui."""
