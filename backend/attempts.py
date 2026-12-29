@@ -374,6 +374,15 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
         if a.kind == "fouille" and str(clue.get("skill")) in ("Perception", "Investigation", "Arcanes", "Intuition"):
             a.skill = str(clue["skill"])
             a.stat = {"Perception": "SAG", "Intuition": "SAG"}.get(a.skill, "INT")
+    if a.kind == "persuasion" and a.target and not a.extra.get("watch"):
+        from . import topics
+        fresh = db.get_npc(a.target["id"])
+        if fresh and fresh.get("secrets") and not fresh.get("secret_revealed") and int(fresh["relation"]) > -25 and topics.may_crack(fresh, text):
+            # On vient de lui donner exactement ce qu'il attendait : un dé raté ne peut pas le faire refuser et avouer à la fois.
+            db.update_npc(fresh["id"], {"relation": int(fresh["relation"]) + 4})
+            found = engine.director.discover_clue(campaign_id, str(clue["id"]))[1] if clue else []
+            return [], [f"🗨️ {fresh['name']} se laisse convaincre : c'est ce qu'il fallait lui dire.", *found], (
+                f"{fresh['name']} répond de vive voix et dit ce qu'il cachait.")
     roll, fact = engine.execute_skill_check(campaign_id, hero["id"], a.stat, a.skill, a.dc, reason=a.reason)
     won = bool(roll.get("success"))
     facts, order = [fact], ""

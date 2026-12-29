@@ -1067,6 +1067,8 @@ MÉCANIQUE : {facts_block}"""
         answers: dict[str, Any] | None = None,
         lines: dict[str, str] | None = None,
         mute: bool = False,
+        admits: dict[str, Any] | None = None,
+        talks: dict[str, Any] | None = None,
         coda: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Exécute une passe LLM streamée couplée en parallèle au worker FasterQwen3TTS sub-seconde."""
@@ -1753,18 +1755,21 @@ MÉCANIQUE : {facts_block}"""
                 timings["t_first_token"] = round(time.perf_counter() - t_turn_start, 3)
                 return
             if interlocutor:
+                asked = json.loads(user_prompt)
+                before = ((asked.get("échanges") or [{}])[-1].get("réponse") or "")
                 for thinking in (think, 0):
                     answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
                                                       max_tokens=60 + 2 * budget.npc_words, temperature=0.55, think=thinking)
-                    line = npc_dialogue.spoken_line(blows.latin_only(answer), json.loads(user_prompt)["paroles"],
-                                                    keep=budget.npc_sentences)
-                    if not npc_dialogue.broken(line):
-                        break
-                if npc_dialogue.broken(line) or npc_dialogue.overrides_player(line, snapshot["players"]):
+                    line = npc_dialogue.straight(npc_dialogue.spoken_line(blows.latin_only(answer), asked["paroles"],
+                                                                          keep=budget.npc_sentences), before)
+                    if not npc_dialogue.broken(line) and (not admits or topics.delivered(admits, line, some=True)):
+                        break  # Un aveu à demi-mot, ou une réponse à côté, est redemandé une fois.
+                line = npc_dialogue.allowed(line, snapshot["players"], asked["paroles"])
+                if npc_dialogue.broken(line):
                     line = "Je préfère ne pas me prononcer."
                 await _set_declared_speaker("npc", interlocutor["id"], interlocutor["name"], interlocutor["mood"])
                 await _append_spoken_delta(" ".join(line.split()), flush=True)
-                if interlocutor["id"] in (lines or {}):
+                if interlocutor["id"] in (lines or {}) and (not admits or topics.delivered(admits, line)):
                     await _stock(interlocutor["id"], interlocutor["name"], interlocutor["mood"])
                 timings["t_first_token"] = round(time.perf_counter() - t_turn_start, 3)
                 return
@@ -1890,6 +1895,15 @@ MÉCANIQUE : {facts_block}"""
                     await _finish_current_speaker()
                 if cast and not interlocutor:
                     await _speak_cues()
+                if talks and not coda and not interlocutor:
+                    voiced: dict[str, str] = {}
+                    for m in saved_messages:
+                        if m["role"] == "npc":
+                            voiced[m["speaker_id"]] = f"{voiced.get(m['speaker_id'], '')} {m['text']}"
+                    if off := topics.leaving(talks, voiced, heard):
+                        await _activate_voice("npc", off["npc"]["id"], off["npc"]["name"], "pressé")
+                        await _publish_delta(off["line"] + " ")
+                        await _finish_current_speaker()
                 if coda and saved_messages:
                     await _activate_voice("npc", coda["id"], coda["name"], "pressant")
                     await _publish_delta(coda["says"] + " ")
@@ -2721,10 +2735,12 @@ MÉCANIQUE : {facts_block}"""
         reported = recall.reported(self.db.list_messages(campaign_id, limit=2000), spoken) if interlocutor and meaning.acts else ""
         if meaning.to and budget.npc_sentences == 3 and not reported:
             budget.npc_sentences, budget.npc_words = 2, 40  # Une question simple : deux phrases suffisent.
-        if sure.get("end"):
+        if sure.get("end") in ("close", "closed"):
             budget.npc_sentences, budget.npc_words = 1, 40  # Il répond en une phrase ; celle de son congé est ajoutée par le jeu.
         elif sure.get("secret") or len(sure.get("give") or ()) > 1:
-            budget.npc_sentences, budget.npc_words = max(3, budget.npc_sentences), max(70, budget.npc_words)
+            budget.npc_sentences, budget.npc_words = 4, 60
+        elif interlocutor:
+            budget.npc_sentences, budget.npc_words = min(3, budget.npc_sentences), min(50, budget.npc_words)
         if goal and not started_in_combat:
             guide.gather(self.engine, campaign_id, goal["id"])  # Ceux dont la scène a besoin y sont avant le récit de l'arrivée.
         awaiting = [n["id"] for n in self.db.list_npcs(campaign_id) if goal and n["location_id"] == goal["id"] and n["is_alive"]]
@@ -2811,8 +2827,9 @@ MÉCANIQUE : {facts_block}"""
             budget=budget,
             called=near,
             heard=spoken, free_way=bool(goal), cast=cast, answers=answers,
-            lines=lines, coda=coda,
+            lines=lines, coda=coda, talks=talks,
             mute=bool(sure.get("mute")) and not reported,
+            admits=sure if sure.get("end") == "last" else None,
         )
 
         # Si le LLM a demandé un [ROLL:] / [COMBAT_START:] en ligne 1 (~0,35 s) :
@@ -2901,7 +2918,7 @@ MÉCANIQUE : {facts_block}"""
                 facts=facts,
                 budget=budget,
                 called=near,
-                heard=spoken, free_way=bool(goal), cast=cast, answers=answers, lines=lines, coda=coda,
+                heard=spoken, free_way=bool(goal), cast=cast, answers=answers, lines=lines, coda=coda, talks=talks,
                 thought=3,
             )
 
@@ -2924,7 +2941,7 @@ MÉCANIQUE : {facts_block}"""
                 campaign_id=campaign_id, snapshot=snapshot, actual_pid=actual_pid,
                 system_prompt=self._build_stable_system_prompt(snapshot["campaign"], resolved=True, cast=bool(cast)),
                 user_prompt=user_prompt, rolls_for_first_msg=rolls, allow_roll=False, emit=_emit,
-                t_turn_start=t_turn_start, facts=facts, budget=sized(), called=near, heard=spoken, free_way=bool(goal), cast=cast, answers=answers, lines=lines, coda=coda, thought=3)
+                t_turn_start=t_turn_start, facts=facts, budget=sized(), called=near, heard=spoken, free_way=bool(goal), cast=cast, answers=answers, lines=lines, coda=coda, talks=talks, thought=3)
         saved_messages = pass_res["messages"]
         read_as, player_text = player_text, spoken  # Le tour est joué : la suite relit ce que le joueur a vraiment dit.
         if interlocutor and saved_messages and saved_messages[0]["speaker_id"] == interlocutor["id"]:
@@ -3215,19 +3232,22 @@ MÉCANIQUE : {facts_block}"""
         witness.record(self.engine, campaign_id, scene_before, actual_pname, facts + end_facts)
 
         if not quotes:
-            talks = {k: p for k, p in talks.items() if not (p["end"] and any("RÉUSSITE" in f for f in facts))}
+            talks = {k: p for k, p in talks.items() if not (p["end"] in ("close", "closed") and any("RÉUSSITE" in f for f in facts))}
             said = {n["id"]: " ".join(m["text"] for m in saved_messages if m.get("speaker_id") == n["id"]) for n in scene_before["present_npcs"]}
             for k, p in talks.items():
+                if p["end"] == "last" and p["line"] not in said.get(k, ""):
+                    p["end"] = ""  # Sa phrase de congé n'a pas été dite : on peut encore lui parler.
                 if p["secret"] and topics.confesses(p["npc"], said.get(k, "")):
                     end_facts.extend(self.engine.director.crack_npc_secret(campaign_id, k)[1])
             parted = topics.record(self.engine, scene_before, saved_messages, facts + end_facts, rolls + end_rolls,
                                    {k: p["end"] for k, p in talks.items()}, frozenset(k for k, p in talks.items() if p["secret"] and said.get(k)),
-                                   {k: p["give"] for k, p in talks.items() if not p["end"]})
+                                   {k: p["give"] for k, p in talks.items() if p["end"] in ("", "last")})
             end_facts.extend(self.engine.director.holding(campaign_id))
             for n in scene_before["present_npcs"]:
                 if said.get(n["id"]):
                     end_facts.extend(self.engine.director.heard(campaign_id, n, said[n["id"]], any(
                         f.startswith("🗝️ Secret percé") and n["name"] in f for f in end_facts)))
+            topics.settle(self.engine, scene_before, [k for k, line in said.items() if line])
             pass_res["suggested_actions"] = topics.suggestions(
                 pass_res.get("suggested_actions") or [], [talks[k]["npc"] for k in parted], [talks[k]["step"] for k in parted])
 

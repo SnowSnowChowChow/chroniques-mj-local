@@ -19,6 +19,24 @@ def echoes(sentence, heard):
     return len(said.split()) >= 3 and said in _bare(heard) or bool(said) and said == _bare(heard)
 
 
+_FILLER = re.compile(r"^(?:(?:bon|voilà|franchement|honnêtement|écoute[sz]?|d['’]accord|eh bien|ben|alors|vous savez|tu sais|en fait|par contre|d['’]ailleurs|"
+                     r"résultat|bref|je (?:vais (?:tout )?|)(?:te|vous) dis?(?:re)?(?: tout| ça)?|voici la vérité|il (?:me|vous) reste une chose|"
+                     r"j['’]ai une chose à dire|autre chose(?: que vous devriez savoir)?)\s*[,:.…!]+\s*)+", re.I)
+
+
+def straight(line, previous=""):
+    """Droit au but : sans mot d'appui au début des phrases, ni le même juron qu'à sa réplique d'avant."""
+    tic = re.match(r"\s*([^,.!?…:;]{3,28}),\s", previous or "")
+    if tic and len(tic[1].split()) >= 2 and line.casefold().startswith(tic[1].casefold() + ","):
+        line = line[len(tic[1]) + 1:].lstrip()
+    kept = []
+    for sentence in re.findall(r"[^.!?…]+[.!?…]*\s*", line):
+        bare = _FILLER.sub("", sentence.strip())
+        if bare and re.search(r"\w", bare):
+            kept.append(bare[0].upper() + bare[1:])
+    return " ".join(kept) or line
+
+
 def spoken_line(answer, question="", keep=3):
     line = re.sub(r"^\[PNJ:[^]]+\]\s*", "", answer.strip(), flags=re.I)
     line = line.split("[", 1)[0].strip()
@@ -111,7 +129,9 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
         "Incarne exclusivement le personnage de la fiche en français oral. Réponds directement en une "
         "ou deux phrases courtes AU DISCOURS DIRECT (1re personne « Je »), sans aucune description d'action "
         "à la 3e personne, sans didascalie, sans balise ni commentaire. Chaque réplique apporte un renseignement, un but ou une réaction utile, "
-        "jamais une phrase mystérieuse ou vide. Fais avancer l'échange sans jamais "
+        "jamais une phrase mystérieuse ou vide. DROIT AU BUT : le premier mot porte déjà l'information, une seule information par phrase, quinze mots "
+        "par phrase. Aucun préambule (« Voilà », « Franchement », « D'accord », « Je te dis tout »), aucun commentaire sur ce que tu dis, "
+        "n'annonce jamais que tu sais autre chose. Quand l'information est dite, tais-toi. Fais avancer l'échange sans jamais "
         "répéter mot pour mot tes répliques précédentes. Tu ne connais que ta fiche, les échanges et les "
         "témoignages/rumeurs ci-dessous. Si tu rapportes une rumeur, cite sa source exacte. Si une promesse "
         "a été rompue ou tes intérêts menacés, réagis librement selon tes motivations sans jamais décider "
@@ -182,6 +202,16 @@ def overrides_player(text, players):
     return re.search(rf"\b(?:{subject})\s+(?:(?:te|vous)\s+)?(?:décid\w*|accept\w*|refus\w*|"
                      r"choisi\w*|ressent\w*|éprouv\w*|avez peur|as peur|"
                      r"promet\w*|jur\w*|répond\w*|déclar\w*|tomb\w* amoureux)\b", text, re.I)
+
+
+def allowed(line, players, heard=""):
+    """Sans les phrases qui décident à la place du joueur. Lui rappeler ce qu'il vient de dire (« tu promets… ») n'en est pas une."""
+    kept = []
+    for sentence in re.findall(r"[^.!?…]+[.!?…]*\s*", line):
+        found = overrides_player(sentence, players)
+        if not found or found[0].split()[-1].casefold()[:4] in (heard or "").casefold():
+            kept.append(sentence.strip())
+    return " ".join(kept)
 
 
 def stranger(name, campaign_id):

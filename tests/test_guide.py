@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from test_consequences import Scene  # noqa: E402
 
-from backend import attempts, combat_intent, consequences, ending, guide, party, souls, topics, tv  # noqa: E402
+from backend import attempts, combat_intent, consequences, ending, guide, npc_dialogue, party, souls, topics, tv  # noqa: E402
 
 
 class GuideScene(Scene):
@@ -245,7 +245,7 @@ class SoulTests(GuideScene):
     def test_he_who_needs_help_speaks_first(self) -> None:
         lise = self.npc("Lise", motivations="Retrouver son frère.", knows=self.KNOWS)
         p = self.plan(lise, "Bonjour.")
-        self.assertEqual(len(p["give"]), 1)
+        self.assertEqual(len(p["give"]), 2)
         self.assertIn("Retrouver son frère", p["mood"])
 
     def test_the_reserved_one_teases_then_gives(self) -> None:
@@ -256,6 +256,24 @@ class SoulTests(GuideScene):
         self.assertIn("Tu sais quelque chose", first["mood"])
         self.talked(odo, idle=1)
         self.assertTrue(self.plan(odo, "Belle soirée.")["give"])
+
+    def test_once_the_secret_is_out_he_leaves(self) -> None:
+        odo = self.npc("Odo", motivations="Garder sa place.", knows=self.KNOWS, secrets="Il a ouvert le grenier avec la clé volée.",
+                       crack_condition="Le rassurer", personality="Bourru. Prend congé : « J'ai du travail. »")
+        self.talked(odo)
+        p = self.plan(odo, "Je te promets de t'aider, parle.")
+        self.assertEqual((p["end"], p["secret"], p["give"]), ("last", True, []))
+        self.assertTrue(p["line"].startswith("J'ai du travail."))
+        self.assertTrue(topics.delivered(p, "J'ai ouvert le grenier avec la clé volée."))
+        self.assertFalse(topics.delivered(p, "Laisse-moi tranquille."))
+        # Ensuite : le reste de ce qu'il sait en une fois, puis toujours la même phrase, sans consulter le modèle.
+        self.db.update_npc(odo["id"], {"secret_revealed": 1})
+        self.talked(odo, closed=1)
+        rest = self.plan(odo, "Autre chose ?")
+        self.assertEqual((rest["end"], len(rest["give"])), ("last", 2))
+        self.assertTrue(self.plan(odo, "Belle soirée.")["mute"])
+        self.talked(odo, closed=1, told=[0, 1])
+        self.assertTrue(self.plan(odo, "Autre chose ?")["mute"])
 
     def test_the_right_question_gets_the_answer(self) -> None:
         odo = self.npc("Odo", motivations="Garder sa place.", knows=self.KNOWS)
@@ -280,6 +298,21 @@ class SoulTests(GuideScene):
         step = {"who": "Hans Clock", "where": "Mairie de Lochen"}
         self.assertEqual(topics.stock({"npc": roy, "step": step, "names": ["Jeremy Wurst"]}), "Allez voir Jeremy.")
         self.assertTrue(topics.stock({"npc": {**roy, "personality": ""}, "step": step}).endswith("Allez voir Hans Clock, à la Mairie de Lochen."))
+
+    def test_no_dice_when_the_right_words_were_said(self) -> None:
+        odo = self.npc("Odo", secrets="Il a ouvert le grenier.", crack_condition="Lui promettre la sécurité de sa famille, Persuasion DD 25")
+        a = attempts.Attempt("persuasion", target=self.db.get_npc(odo["id"]), stat="CHA", skill="Persuasion", dc=25)
+        rolls, facts, _ = attempts.resolve(self.engine, self.cid, self.hero, a, "Je te promets de protéger ta famille.", self.snap())
+        self.assertEqual(rolls, [])
+        self.assertIn("se laisse convaincre", facts[0])
+
+    def test_straight_to_the_point(self) -> None:
+        self.assertEqual(npc_dialogue.straight("Franchement, voilà : le puits est vide. D'ailleurs, il pue."), "Le puits est vide. Il pue.")
+        self.assertEqual(npc_dialogue.straight("Par ma barbe, la corde est usée.", "Par ma barbe, je l'ai vu."), "La corde est usée.")
+        self.assertEqual(npc_dialogue.straight("Bon pain, bon vin."), "Bon pain, bon vin.")
+        heroes = [{"name": "Thorin"}]
+        self.assertTrue(npc_dialogue.allowed("Tu promets de nous aider. Le puits est vide.", heroes, "Je te promets.").startswith("Tu promets"))
+        self.assertEqual(npc_dialogue.allowed("Tu acceptes. Le puits est vide.", heroes), "Le puits est vide.")
 
     def test_a_proof_is_never_named(self) -> None:
         self.assertNotIn("registre", souls.lever({"crack_condition": "Montrer le registre du grenier"}))

@@ -58,9 +58,8 @@ def share(npc: dict[str, Any], state: dict[str, Any], left: list[str], about: li
         return (about + [k for k in left if k not in about])[:2], ""
     if about:
         return about[:2], ""
-    if seeks_help(npc) or state["idle"] >= 1 or asking(text) and (
-            state["turns"] == 0 or not (npc.get("secrets") or npc.get("crack_condition"))):
-        return left[:1], ""
+    if seeks_help(npc) or state["idle"] >= 1 or asking(text):
+        return left[:2], ""  # Ce qui n'est pas un secret se dit sans se faire prier : seul le secret se mérite.
     return [], subject(left[0])
 
 
@@ -72,6 +71,6 @@ def manner(npc: dict[str, Any], state: dict[str, Any], teased: str, hides: bool,
     if teased:
         said.append(f"Tu sais quelque chose sur ce sujet : {teased}. Dis-le franchement, mais ne le raconte pas encore : il faut qu'on te pose la question ou qu'on te donne une bonne raison.")
     if hides and (refused or probing(text) or state["turns"] in (1, 4)):
-        said.append("Tu caches aussi autre chose. Laisse-le voir par une gêne ou une phrase coupée net, sans dire quoi, et laisse comprendre ce qui te "
-                    f"ferait parler : {lever(npc)}.")
+        said.append("Tu caches aussi autre chose. Montre-le en une seule phrase courte et complète, sans dire quoi, et laisse comprendre ce qui te "
+                    f"ferait parler, toi, pour toi ou les tiens : {lever(npc)}.")
     return " ".join(said)

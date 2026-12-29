@@ -27,8 +27,8 @@ class TalkTests(Scene):
 
     async def finish(self):
         await self.asks("Que sais-tu du moulin ?", "Le vieux moulin brûle chaque dimanche, je vous dis.")
-        await self.asks("Et les cloches ?", "Un marchand borgne achète des cloches, voilà tout.")
-        return await self.asks("Autre chose ?", "Non, j'ai des caisses à porter.")
+        self.last = await self.asks("Et les cloches ?", "Un marchand borgne achète des cloches, voilà tout.")
+        return self.last
 
     async def test_it_tracks_what_was_said(self) -> None:
         await self.asks("Que sais-tu du moulin ?", "Le vieux moulin brûle chaque dimanche, je vous dis.")
@@ -41,8 +41,9 @@ class TalkTests(Scene):
     async def test_it_ends_then_stays_brief(self) -> None:
         self.npc("Mira", knows="La barque du passeur fuit la nuit.")
         result = await self.finish()
-        self.assertIn("Odo n'a plus rien de neuf", self.prompts[-1])
-        self.assertIn("Mira, ici même", self.prompts[-1])
+        # Sa dernière information et sa phrase de congé viennent dans le même tour.
+        self.assertIn(f"avec les noms exacts : {SECOND}", self.prompts[-1])
+        self.assertTrue(result["messages"][-1]["text"].endswith("J'ai dit tout ce que je savais. Parlez plutôt à Mira."))
         self.assertEqual(result["suggested_actions"], ["Parler à Mira", "Regarder la mer"])
         await self.asks("Allez, dis-moi tout.", "Je ne sais rien de plus.")
         self.assertIn("Odo a déjà pris congé", self.prompts[-1])
@@ -51,11 +52,14 @@ class TalkTests(Scene):
         for _ in range(topics.SPIN):
             await self.asks("Alors ?", "Bof.")
         await self.asks("Alors ?", "Bof bof.")
-        self.assertIn("met LUI-MÊME fin", self.prompts[-1])
+        self.assertRegex(self.prompts[-1], "met LUI-MÊME fin|a déjà pris congé")
 
     async def test_the_author_chooses_the_farewell(self) -> None:
         self.db.update_npc(self.odo["id"], {"personality": "Bourru. Prend congé : crache dans ses mains et reprend sa caisse."})
         await self.finish()
+        self.db.add_social_fact(self.cid, {"kind": "act", "actor_name": "Lyana", "target_npc_id": self.odo["id"], "summary": "Lyana chante.",
+                                           "status": "active", "location_id": self.here, "witness_npc_ids": []})
+        await self.asks("Tu m'as entendue chanter ?", "Oui.")
         self.assertIn("de cette façon : crache dans ses mains et reprend sa caisse.", self.prompts[-1])
 
     async def test_news_reopens_the_talk(self) -> None:
@@ -91,6 +95,7 @@ class TalkTests(Scene):
         self.assertEqual([(m["role"], m["text"]) for m in result["messages"]], [("npc", "L'aubergiste exagère peut-être.")])
 
     async def test_nothing_is_made_up_once_all_is_said(self) -> None:
+        self.db.update_npc(self.odo["id"], {"secrets": "Il a caché la clé sous le quai.", "crack_condition": "Persuasion DD 25"})
         await self.asks("Que sais-tu du moulin et des cloches ?", "Le vieux moulin brûle chaque dimanche. Un marchand borgne achète des cloches.")
         await self.asks("Autre chose ?", "Non.")
         self.assertIn(topics.NOTHING_MORE, self.prompts[-1])
