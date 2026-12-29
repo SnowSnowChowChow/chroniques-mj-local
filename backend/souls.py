@@ -56,7 +56,8 @@ def share(npc: dict[str, Any], state: dict[str, Any], left: list[str], about: li
         return (about + [k for k in left if k not in about])[:2], ""
     if about:
         return about[:2], ""
-    if seeks_help(npc) or state["idle"] >= 1 or state["turns"] == 0 and asking(text):
+    if seeks_help(npc) or state["idle"] >= 1 or asking(text) and (
+            state["turns"] == 0 or not (npc.get("secrets") or npc.get("crack_condition"))):
         return left[:1], ""
     return [], subject(left[0])
 

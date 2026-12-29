@@ -25,6 +25,9 @@ h1, h2 { font-family: Cinzel, Georgia, "Noto Serif", serif; font-weight: 700; }
 .place { position: fixed; top: 4.5vh; left: 4vw; max-width: 56vw; text-shadow: 0 0.2vw 0.9vw #000, 0 0 0.3vw #000; }
 .place h1 { font-size: 2.7vw; line-height: 1.15; color: #f8dca0; }
 .place p { margin-top: 0.6vh; font-size: 1.5vw; }
+.place .goal { font-size: 1.6vw; line-height: 1.25; font-weight: 600; }
+.place .ways { max-width: 46vw; font-size: 1.35vw; line-height: 1.3; color: #d9d2c2; }
+.fighting .goal, .fighting .ways { display: none; }
 
 /* Personnages présents. Chacun a deux calques peints une fois, sombre et éclairé : mettre en avant celui qui parle
    ne change que des opacités et des déplacements. Le script fixe --x, --y et --s. */

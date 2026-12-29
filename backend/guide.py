@@ -44,9 +44,10 @@ def goal(snapshot: dict[str, Any]) -> str:
     """Le but du moment : le premier objectif du scénario qui n'est pas encore rempli."""
     meta = snapshot["campaign"].get("director_meta") or {}
     flags = {f["flag_key"] for f in (snapshot.get("director") or {}).get("flags") or []}
-    for step in meta.get("goals") or []:
-        if step.get("flag") not in flags:
-            return str(step.get("text") or "")
+    steps = meta.get("goals") or []
+    reached = max((i + 1 for i, step in enumerate(steps) if step.get("flag") in flags), default=0)
+    if reached < len(steps):  # Une étape sautée est derrière le groupe : on n'y revient pas.
+        return str(steps[reached].get("text") or "")
     main = next((q for q in snapshot.get("quests") or [] if q.get("giver_npc_id") != "mj_improvise" and q.get("status") == "active"), None)
     if not main or meta.get("goals"):
         return ""

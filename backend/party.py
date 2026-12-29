@@ -201,7 +201,9 @@ def _own_words(name: str) -> list[str]:
 _GOING = re.compile(
     r"\b(?:je|on|nous)\s+(?:me\s+|m['’]|se\s+|s['’]|nous\s+|y\s+)*(?:en\s+)?(?:vais|va|allons|rend\w*|par[st]\w*|rentr\w+|retourn\w+|"
     r"revien\w+|rejoin\w+|dirig\w+|descen\w+|mont\w+|entr\w+|sor[st]\w*|quitt\w+|remont\w+)\b|\ballons\b|"
-    r"^\W*(?:aller|se\s+(?:diriger|rendre)|retourner|rejoindre|rentrer|revenir|entrer|descendre|remonter|quitter|sortir|parler\s+à)\b", re.I)
+    r"^\W*(?:aller|se\s+(?:diriger|rendre)|retourner|repartir|rejoindre|rentrer|revenir|entrer|descendre|monter|remonter|gagner|quitter|sortir|parler\s+à|"
+    r"(?:reprendre|prendre|suivre|emprunter)\s+(?:le|la|l['’])\s*\w+|(?:continuer|avancer|poursuivre)\s+(?:vers|jusqu))\b|"
+    r"\b(?:je|on|nous)\s+(?:re)?pren\w+\s+(?:le|la|l['’])\s*(?:chemin|route|couloir|passage|sentier|escalier)\b", re.I)
 _LEAVING = re.compile(r"\b(?:quitt\w*|sor(?:s|t|tons|tir)\b|par(?:s|t|tons|tir)\b|revien\w*)\s+(?:de\s+)?(?:du\s+|la\s+|le\s+|l['’])\w+", re.I)
 _INWARD = re.compile(r"\b(?:p[ée]n[èe]tr\w*|entr(?:e|er|ons)\b|continu\w*|poursui\w*|avan[cç]\w*|descen\w*|[èe]nfonc\w*\s+dans)", re.I)
 _OUTSIDE = re.compile(r"\b(?:ville|village|bourg|dehors)\b|\b(?:vers|jusqu['’]à|par|prend\w*)\s+la\s+sortie\b|\b(?:sor(?:s|t|tons|tir)|s['’]en\s+va)\b.*\b(?:grotte|caverne|antre|donjon|crypte|l[àa])\b", re.I)

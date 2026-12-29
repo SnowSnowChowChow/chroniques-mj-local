@@ -526,6 +526,10 @@
     show("start", !state.started || (!preview && context?.state !== "running"));
     $("placeName").textContent = view.place.name;
     $("clock").textContent = view.clock;
+    $("goal").textContent = view.goal ? `But : ${view.goal}` : "";
+    show("goal", Boolean(view.goal));
+    $("ways").textContent = view.ways?.length ? `On peut aller : ${view.ways.join(" · ")}` : "";
+    show("ways", Boolean(view.ways?.length));
     drawScene(view);
     setWeather(view);
     drawBattle(view);

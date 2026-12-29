@@ -835,6 +835,7 @@ class ModelOutputTests(Table):
 
     async def test_model_cannot_rush_a_clock(self) -> None:
         clock = self.db.list_threat_clocks(self.cid)[0]
+        self.enterContext(patch.object(self.engine.director, "asleep", return_value=False))
         for n in range(4):
             self.engine.director.apply_director_intents(self.cid, {"clocks_tick": [{"id": clock["clock_key"], "delta": 5}]})
             self.engine.director.finalize_turn(self.cid, made_progress=True, in_combat=False)

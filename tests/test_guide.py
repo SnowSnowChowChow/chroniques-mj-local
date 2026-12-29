@@ -1,0 +1,237 @@
+"""Le groupe sait toujours quoi faire : but affiché, coup de pouce, personnages à leur place, et des gens qui ont une âme."""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
+from test_consequences import Scene  # noqa: E402
+
+from backend import attempts, ending, guide, party, souls, topics, tv  # noqa: E402
+
+
+class GuideScene(Scene):
+    def setUp(self) -> None:
+        super().setUp()
+        self.alone()
+        for n in self.db.list_story_nodes(self.cid):
+            self.db.update_story_node(n["id"], {"status": "resolved"})
+        for l in self.db.list_locations(self.cid):  # Une carte à nous : l'ancienne n'est plus reliée à rien.
+            self.db.upsert_location(self.cid, {**l, "connections": [], "danger_level": 1})
+        self.quay = self.place("Les Quais Brumeux")
+        self.hall = self.place("La Salle Commune")
+        self.rite = self.place("La Salle d'Invocation", discovered=False, danger_level=3)
+        self.join(self.here, self.quay, self.hall)
+        self.join(self.hall, self.rite)
+
+    def place(self, name: str, **data) -> str:
+        return self.db.upsert_location(self.cid, {"name": name, "description": "", "atmosphere": "", "danger_level": 1, "connections": [],
+                                                  "discovered": True, **data})["id"]
+
+    def join(self, a: str, *others: str) -> None:
+        here = next(l for l in self.db.list_locations(self.cid) if l["id"] == a)
+        self.db.upsert_location(self.cid, {**here, "connections": [*here["connections"], *others]})
+
+    def node(self, key: str, place: str, **data):
+        return self.db.upsert_story_node(self.cid, {"node_key": key, "title": key, "location_id": place, "node_type": "scene", "status": "available",
+                                                    "summary": "", "clues": [], "required_flags": [], "unlock_flags": [], **data})
+
+    def meta(self, **data):
+        meta = {**(self.db.get_campaign(self.cid)["director_meta"] or {}), **data}
+        if data:
+            self.db.update_campaign(self.cid, {"director_meta": meta})
+        return meta
+
+    def snap(self):
+        return self.engine.get_snapshot(self.cid)
+
+    def stuck(self, turns: int = guide.STUCK, helped: int = 0) -> None:
+        self.meta(stuck={"mark": guide._mark(self.engine, self.cid), "turns": turns, "helped": helped})
+
+
+class PlaceTests(GuideScene):
+    def goes(self, text: str) -> str:
+        found = party.destination(self.engine, self.snap(), text)
+        return found["name"] if found else ""
+
+    def test_the_full_name_wins_even_unknown(self) -> None:
+        self.db.update_campaign(self.cid, {"current_location_id": self.hall})
+        self.assertEqual(self.goes("On va à la salle d'invocation."), "La Salle d'Invocation")
+        for text in ("Aller vers l'invocation", "Monter vers la Salle d'Invocation", "Reprendre le couloir vers la Salle d'Invocation"):
+            self.assertEqual(self.goes(text), "La Salle d'Invocation")
+        self.assertEqual(self.goes("On va ici : La Salle d'Invocation."), "La Salle d'Invocation")
+
+    def test_every_exit_button_is_understood(self) -> None:
+        for name in ("Les Quais Brumeux", "La Salle Commune"):
+            self.assertEqual(self.goes(f"On va ici : {name}."), name)
+
+
+class ScreenTests(GuideScene):
+    def test_goal_and_ways_reach_the_screens(self) -> None:
+        self.meta(goals=[{"flag": "a_su", "text": "Trouver qui a volé la cloche"}, {"flag": "b_su", "text": "Rendre la cloche"}])
+        view = tv.view_of(self.snap())
+        self.assertEqual(view["goal"], "Trouver qui a volé la cloche")
+        self.assertEqual(set(view["ways"]), {"Les Quais Brumeux", "La Salle Commune"})
+        self.engine.director.set_flag(self.cid, "a_su")
+        self.assertEqual(tv.view_of(self.snap())["goal"], "Rendre la cloche")
+
+
+class StuckTests(GuideScene):
+    def setUp(self) -> None:
+        super().setUp()
+        self.node("quai", self.quay, clues=[{"id": "c1", "text": "Une corde coupée", "flag": "corde", "skill": "Investigation", "dc": 10}])
+
+    def test_silence_until_really_stuck(self) -> None:
+        self.stuck(guide.STUCK - 1)
+        self.assertIsNone(guide.nudge(self.engine, self.snap()))
+
+    async def test_someone_here_changes_tone(self) -> None:
+        self.npc("Odo")
+        self.stuck()
+        res = await self.says("Je regarde le plafond.", "[NARRATEUR] Le plafond est noir de suie.")
+        last = res["messages"][-1]
+        self.assertEqual(last["speaker_name"], "Odo")
+        self.assertIn("aux Quais Brumeux", last["text"])
+        self.assertEqual(guide.helped(self.meta()), 1)
+
+    async def test_alone_the_gm_says_it_out_of_character(self) -> None:
+        self.stuck()
+        hint = guide.nudge(self.engine, self.snap())
+        self.assertIsNone(hint["npc"])
+        self.assertIn("aux Quais Brumeux", hint["text"])
+        await self.says("Je regarde le plafond.", "[NARRATEUR] Le plafond est noir de suie.")
+        self.assertEqual(guide.helped(self.meta()), 1)
+
+    def test_an_enemy_never_helps(self) -> None:
+        self.npc("Odo", relation=-40)
+        self.stuck()
+        self.assertIsNone(guide.nudge(self.engine, self.snap())["npc"])
+
+    def test_progress_resets_the_count(self) -> None:
+        self.stuck(9, 1)
+        self.engine.director.set_flag(self.cid, "neuf")
+        self.assertEqual(guide.follow(self.engine, self.cid), 0)
+        self.assertEqual(guide.helped(self.meta()), 0)
+
+
+class GatherTests(GuideScene):
+    def setUp(self) -> None:
+        super().setUp()
+        self.odo = self.npc("Odo Brann", location_id="ailleurs")
+        self.meta(needs={"porte": ["Odo Brann"]})
+
+    def where(self) -> str:
+        return self.db.get_npc(self.odo["id"])["location_id"]
+
+    def test_the_needed_one_is_there_once(self) -> None:
+        self.node("porte", self.quay)
+        self.assertEqual(guide.gather(self.engine, self.cid, self.quay), ["Odo Brann"])
+        self.assertEqual(self.where(), self.quay)
+        self.db.update_npc(self.odo["id"], {"location_id": "ailleurs"})
+        self.assertEqual(guide.gather(self.engine, self.cid, self.quay), [])
+
+    def test_never_a_dead_man_nor_a_locked_scene(self) -> None:
+        self.node("porte", self.quay, status="locked")
+        self.assertEqual(guide.gather(self.engine, self.cid, self.quay), [])
+        self.node("porte", self.quay)
+        self.db.update_npc(self.odo["id"], {"is_alive": False})
+        self.assertEqual(guide.gather(self.engine, self.cid, self.quay), [])
+
+    def test_the_climax_names_its_actors(self) -> None:
+        self.meta(needs={})
+        self.node("fin", self.quay, node_type="climax", summary="La mer monte. Odo attend au bout du quai.")
+        self.assertEqual(guide.gather(self.engine, self.cid, self.quay), ["Odo Brann"])
+
+    def test_he_walks_in_when_the_group_already_waits(self) -> None:
+        self.node("porte", self.here)
+        guide.turn_over(self.engine, self.cid)
+        self.assertEqual(self.where(), self.here)
+        self.assertTrue(any("[ARRIVÉE] Odo Brann" in e for e in self.meta()["pending_events"]))
+
+    async def test_travel_brings_him_before_the_story(self) -> None:
+        self.node("porte", self.quay)
+        await self.says("On va ici : Les Quais Brumeux.", "[NARRATEUR] Vous arrivez sur les quais.")
+        self.assertEqual(self.snap()["current_location"]["id"], self.quay)
+        self.assertEqual(self.where(), self.quay)
+        self.assertIn("Odo Brann", self.prompts[-1])
+
+
+class ClockTests(GuideScene):
+    def test_a_far_threat_sleeps_while_the_group_is_safe(self) -> None:
+        self.node("rite", self.rite, unlock_flags=["rite_su"])
+        clock = {"trigger_flag": "rite_su", "stop_flag": ""}
+        self.assertTrue(self.engine.director.asleep(self.cid, clock))
+        self.db.update_campaign(self.cid, {"current_location_id": self.rite})
+        self.assertFalse(self.engine.director.asleep(self.cid, clock))
+        self.assertFalse(self.engine.director.asleep(self.cid, {"trigger_flag": "inconnu", "stop_flag": ""}))
+
+
+class SoulTests(GuideScene):
+    KNOWS = "La cloche a été volée par Mathurin. Le grenier ferme à minuit."
+
+    def plan(self, npc, text: str, facts=None):
+        snap = self.snap()
+        return topics.plan(self.engine, snap, next(n for n in snap["present_npcs"] if n["id"] == npc["id"]), facts, text)
+
+    def talked(self, npc, **state) -> None:
+        self.meta(talk={npc["id"]: {"told": [], "heard": [], "turns": 1, "idle": 0, "closed": 0, "news": None, "owed": False, **state}})
+
+    def test_he_who_needs_help_speaks_first(self) -> None:
+        lise = self.npc("Lise", motivations="Retrouver son frère.", knows=self.KNOWS)
+        p = self.plan(lise, "Bonjour.")
+        self.assertEqual(len(p["give"]), 1)
+        self.assertIn("Retrouver son frère", p["mood"])
+
+    def test_the_reserved_one_teases_then_gives(self) -> None:
+        odo = self.npc("Odo", motivations="Garder sa place.", knows=self.KNOWS, crack_condition="Lui offrir du tabac")
+        self.talked(odo)
+        first = self.plan(odo, "Belle soirée.")
+        self.assertEqual(first["give"], [])
+        self.assertIn("Tu sais quelque chose", first["mood"])
+        self.talked(odo, idle=1)
+        self.assertTrue(self.plan(odo, "Belle soirée.")["give"])
+
+    def test_the_right_question_gets_the_answer(self) -> None:
+        odo = self.npc("Odo", motivations="Garder sa place.", knows=self.KNOWS)
+        self.talked(odo)
+        self.assertEqual(self.plan(odo, "Et Mathurin ?")["give"], ["La cloche a été volée par Mathurin."])
+
+    def test_he_shows_he_hides_something_and_what_would_help(self) -> None:
+        odo = self.npc("Odo", motivations="Garder sa place.", knows=self.KNOWS, secrets="Il a ouvert le grenier.", crack_condition="Lui offrir du tabac")
+        self.talked(odo)
+        mood = self.plan(odo, "Tu caches quelque chose.")["mood"]
+        self.assertIn("lui offrir du tabac", mood)
+        self.assertNotIn("ouvert le grenier", mood)
+
+    def test_a_proof_is_never_named(self) -> None:
+        self.assertNotIn("registre", souls.lever({"crack_condition": "Montrer le registre du grenier"}))
+
+    def test_the_third_refusal_opens_the_lead(self) -> None:
+        odo = self.npc("Odo", knows=self.KNOWS, secrets="Il a ouvert le grenier.", crack_condition="Persuasion DD 25")
+        worn = [attempts._worn_down(self.db, self.cid, odo["id"]) for _ in range(souls.ENOUGH)]
+        self.assertEqual(worn, [False] * (souls.ENOUGH - 1) + [True])
+
+    def test_an_owed_secret_is_told_at_the_next_question(self) -> None:
+        odo = self.npc("Odo", knows=self.KNOWS, secrets="Il a ouvert le grenier.", crack_condition="Persuasion DD 25")
+        self.talked(odo, owed=True)
+        self.assertTrue(self.plan(odo, "Alors ?")["secret"])
+
+
+class DefeatTests(GuideScene):
+    def test_no_defeat_without_help(self) -> None:
+        for q in self.db.list_quests(self.cid):
+            self.db.upsert_quest(self.cid, {**q, "status": "active"})
+        self.node("fin", self.quay, node_type="climax", status="locked", required_flags=["cle"])
+        clock = self.db.list_threat_clocks(self.cid)[0]
+        self.db.update_threat_clock(clock["id"], {"status": "triggered"})
+        ending.judge(self.engine, self.cid, "")  # Pose le repère de la dernière avancée.
+        self.meta(total_turns=int(self.meta().get("progress_turn", 0)) + ending.LOST_AFTER)
+        self.stuck(ending.LOST_AFTER, helped=0)
+        self.assertEqual(ending.judge(self.engine, self.cid, ""), "")
+        self.stuck(ending.LOST_AFTER, helped=2)
+        self.assertEqual(ending.judge(self.engine, self.cid, ""), "echec")
+
+
+if __name__ == "__main__":
+    unittest.main()

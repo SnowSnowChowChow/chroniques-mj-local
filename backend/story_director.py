@@ -591,7 +591,7 @@ class StoryDirector:
         places = {l["id"]: int(l.get("danger_level") or 1) for l in self.db.list_locations(campaign_id)}
         if places.get(home(self.db.get_campaign(campaign_id) or {}), 1) > 1:
             return False
-        own = {f for f in (clock.get("trigger_flag"), clock.get("stop_flag")) if f}
+        own = {clock.get("trigger_flag")} - {"", None}
         homes = {n["location_id"] for n in self.db.list_story_nodes(campaign_id) if own & {
             *(n.get("required_flags") or []), *(n.get("unlock_flags") or []),
             *(c.get("flag") for c in n.get("clues") or [] if isinstance(c, dict))}} & set(places)

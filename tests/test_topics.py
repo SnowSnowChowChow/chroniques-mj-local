@@ -35,7 +35,7 @@ class TalkTests(Scene):
         self.assertEqual(self.talk()["told"], [0])
         await self.asks("Et ensuite ?", "Hum.")
         self.assertIn("DÉJÀ DIT : " + FIRST, self.prompts[-1])
-        self.assertIn("reste à dire, si on l'y amène : " + SECOND, self.prompts[-1])
+        self.assertIn(f"il DIT en clair, avec les noms exacts : {SECOND}", self.prompts[-1])
         self.assertNotIn("met LUI-MÊME fin", self.prompts[-1])
 
     async def test_it_ends_then_stays_brief(self) -> None:
@@ -76,11 +76,15 @@ class TalkTests(Scene):
 
         from unittest.mock import patch
         from backend.gm_orchestrator import llama_service
+        said = []
         with patch.object(llama_service, "chat", chat):
-            result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Odo, rien d'autre ?")
-        self.assertIn("FIN DE CONVERSATION", asked[0]["user_prompt"])
-        self.assertIn(FIRST, asked[0]["user_prompt"])
-        self.assertEqual(result["messages"][0]["speaker_name"], "Odo")
+            for _ in range(2):
+                result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], "Odo, rien d'autre ?")
+                self.assertEqual(result["messages"][0]["speaker_name"], "Odo")
+                said.append(result["messages"][0]["text"])
+        self.assertEqual(asked, [])  # Sa phrase est écrite d'avance : le modèle n'a rien à inventer.
+        self.assertEqual(said[0], said[1])
+        self.assertIn("J'ai dit tout ce que je savais.", said[0])
 
     async def test_speaking_of_someone_else_stays_his_line(self) -> None:
         result = await self.asks("Et l'auberge ?", "L'aubergiste exagère peut-être.")
