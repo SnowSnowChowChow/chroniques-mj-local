@@ -127,6 +127,12 @@ class PhoneTests(_Access):
                 sent = self.bob.post(self.url + "/voice-action", files={"audio": ("v.webm", b"x" * 900)})
             self.assertEqual(sent.status_code, 200)
             self.assertEqual(turn.await_args.kwargs["player_id"], self.friend["id"])
+            # À relire : le texte revient au téléphone, sans jouer le tour ni rien montrer à la table.
+            before, shown = turn.await_count, AsyncMock()
+            with patch.object(main.stt_service, "transcribe", AsyncMock(return_value={"text": " Bonjour. "})), patch.object(main.hub, "broadcast", shown):
+                draft = self.bob.post(self.url + "/voice-action", files={"audio": ("v.webm", b"x" * 900)}, data={"draft": "true"})
+            self.assertEqual(draft.json(), {"transcript": "Bonjour.", "empty": False})
+            self.assertEqual((turn.await_count, shown.await_count), (before, 0))
         roll = {"player_id": self.hero["id"], "expression": "1d20"}
         self.assertEqual(self.bob.post(self.url + "/roll", json=roll).status_code, 403)
         move = {"player_id": self.hero["id"], "x": 1, "y": 1}

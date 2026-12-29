@@ -609,6 +609,7 @@
     renderDirectorPanel();
     renderNpcAndVoicesPanel();
     renderWorldPanel();
+    atlas.render();
     renderStoryFeed();
     renderEnding();
     $("undoTurnBtn").disabled = !state.snapshot.undo_label;
@@ -1622,11 +1623,13 @@
 
   // ===================== ACTIONS API =====================
 
-  async function sendTextAction(text, actionType = "narrative", targetId = null, itemName = null) {
+  async function sendTextAction(text, actionType = "narrative", targetId = null, itemName = null, hero = null) {
     const clean = (text || "").trim();
     if (!clean || !state.campaignId || !heroReady()) return;
-    const p = getSelectedPlayer();
-    $("actionInput").value = "";
+    const p = hero || getSelectedPlayer();
+    // Un bouton d'action n'efface pas la phrase que le joueur est en train de relire.
+    if (!dictation.open) $("actionInput").value = "";
+    dictation.grow();
     $("sendActionBtn").disabled = $("sendQuestionBtn").disabled = true;
     try {
       await api(`/api/campaigns/${state.campaignId}/action`, {
@@ -1643,6 +1646,7 @@
       });
     } catch (err) {
       toast(`Erreur action : ${err.message}`);
+      return err;
     } finally {
       $("sendActionBtn").disabled = $("sendQuestionBtn").disabled = false;
     }
@@ -1670,7 +1674,7 @@
   async function moveLocation(locId) {
     const dialog = $("travelDialog");
     const campaign = state.campaignId;
-    const place = state.snapshot.locations.find(l => l.id === locId);
+    const place = [...state.snapshot.locations, ...(state.snapshot.atlas?.places || [])].find(l => l.id === locId);
     $("travelTitle").textContent = "Voyager vers " + (place?.name || "la destination");
     $("travelMinutes").value = 0;
     dialog.returnValue = "";
@@ -1777,6 +1781,13 @@
     state.wakeLock = await navigator.wakeLock.request("screen").catch(() => null);
   }
 
+  const dictation = bindDictation({
+    state, getSelectedPlayer, toast, api, isPhone: () => IS_PLAYER_MODE,
+    send: (text, { type, hero }) => sendTextAction(text, type, null, null, hero),
+  });
+
+  const atlas = window.Atlas.bind({ state, api, toast, travel: (id) => moveLocation(id) });
+
   const MIC_BUTTONS = {
     narrative: { btn: "micBtn", label: "micLabel", idle: "Maintenir : action" },
     ooc: { btn: "offMicBtn", label: "offMicLabel", idle: "Maintenir : question" },
@@ -1784,7 +1795,7 @@
 
   // actionType : "narrative" (le héros agit) ou "ooc" (question au MJ hors jeu).
   async function startRecording(actionType = "narrative") {
-    if (state.feedbackBusy || state.isRecording || state.micStarting || !heroReady()) return;
+    if (state.feedbackBusy || state.isRecording || state.micStarting || dictation.open || !heroReady()) return;
     state.micStarting = true;
     const firstTime = !state.activeStream;
     const mic = MIC_BUTTONS[actionType];
@@ -1806,7 +1817,9 @@
       mr.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
       };
-      mr.onstop = () => uploadRecordedVoice(mime, actionType);
+      // Mains-libres : personne n'a le téléphone en main pour valider, la phrase part toute seule.
+      const direct = state.handsFree;
+      mr.onstop = () => uploadRecordedVoice(mime, actionType, direct);
 
       mr.start(150);
       $(mic.btn).classList.add("recording");
@@ -1841,7 +1854,7 @@
     }
   }
 
-  async function uploadRecordedVoice(mime, actionType) {
+  async function uploadRecordedVoice(mime, actionType, direct) {
     const blob = new Blob(state.recordedChunks, { type: mime || "audio/webm" });
     state.recordedChunks = [];
     if (blob.size < 900) return;
@@ -1853,6 +1866,7 @@
     form.append("player_id", p?.id || "");
     form.append("player_name", p?.name || "Joueur");
     form.append("action_type", actionType);
+    if (!direct) return dictation.transcribe(form, actionType);
 
     setGmStatus("transcribing", "Transcription de votre voix...");
     try {
@@ -2251,7 +2265,8 @@
     // Formulaire texte
     $("textActionForm").onsubmit = (e) => {
       e.preventDefault();
-      sendTextAction($("actionInput").value);
+      if (dictation.open) dictation.submit();
+      else sendTextAction($("actionInput").value);
     };
     const sendQuestion = () => {
       getPcmAudioCtx();
@@ -2259,9 +2274,12 @@
     };
     $("sendQuestionBtn").onclick = sendQuestion;
     $("actionInput").addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || !e.shiftKey) return;
+      if (e.key !== "Enter" || e.isComposing) return;
       e.preventDefault();
-      if (!$("sendQuestionBtn").disabled) sendQuestion();
+      if (dictation.open) dictation.submit();
+      else if ($("sendActionBtn").disabled) return;
+      else if (e.shiftKey) sendQuestion();
+      else $("textActionForm").requestSubmit();
     });
 
     // Boutons Push-to-Talk (souris + tactile mobile)

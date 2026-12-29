@@ -4,7 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chroniques — Écran télé</title>
-  <link rel="stylesheet" href="/static/tv.css?v=presents1" />
+  <link rel="stylesheet" href="/static/tv.css?v=carte1" />
+  <link rel="stylesheet" href="/static/atlas.css?v=carte1" />
 </head>
 <body>
   <!-- Fire OS met l'écran en veille sans vidéo en lecture : celle-ci est noire et muette. -->
@@ -36,6 +37,12 @@
     <p id="said"></p>
   </div>
 
+  <!-- La carte s'ouvre quand elle change, une fois le MJ silencieux. -->
+  <section class="chart" id="chart" aria-hidden="true">
+    <h2 id="chartTitle"></h2>
+    <div id="chartSheet"></div>
+  </section>
+
   <div class="cover" id="cover">
     <div class="sigil">✦</div>
     <h1>CHRONIQUES</h1>
@@ -56,7 +63,8 @@
   <script src="/static/battle_map.js"></script>
   <script src="/static/tv_art.js"></script>
   <script src="/static/voice.js"></script>
-  <script src="/static/tv.js?v=presents1"></script>
+  <script src="/static/atlas.js?v=carte1"></script>
+  <script src="/static/tv.js?v=carte1"></script>
   <script src="/static/studio.js"></script>
 </body>
 </html>

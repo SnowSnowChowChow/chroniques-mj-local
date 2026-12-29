@@ -82,6 +82,8 @@ La télé montre le décor du lieu, les personnages et les sous-titres, les jets
 
 Tous les personnages présents restent à l'écran, héros à gauche et autres personnages à droite, d'après ce que le jeu sait de la scène. Celui qui parle avance et s'éclaire, avec le héros à qui il répond. Au-delà de 8 héros ou de 6 autres personnages, la télé garde ceux qui ont parlé en dernier et indique combien d'autres sont là. En combat, la carte prend la place et seul celui qui parle apparaît.
 
+Quand le groupe découvre un lieu ou en change, la carte des lieux connus s'affiche une dizaine de secondes, dès que personne ne parle et hors combat.
+
 1. Sur le PC, cliquez sur **📺 Télé** : la fenêtre donne l'adresse à taper, du type `192.168.1.16:8001`.
 2. Sur le Fire Stick, ouvrez le navigateur (**Internet**, aussi appelé Silk) et tapez cette adresse. Si une recherche s'ouvre à la place, ajoutez `http://` devant.
 3. La télé affiche un code à quatre chiffres. Autorisez-le sur le PC. Elle sera reconnue les fois suivantes.
@@ -105,6 +107,8 @@ Cet écran n'utilise ni la carte graphique ni le modèle. Son port (`MJ_TV_PORT`
 ### Pendant la partie
 - **🎭 Action** : votre héros agit ou parle dans l'histoire. Maintenez le bouton (ou Espace) pour parler, ou écrivez puis **Agir** (Entrée).
 - **💬 Question** : vous parlez au MJ hors jeu (argent, points de vie, règles, rappel de l'histoire). Aucun PNJ ne répond et le temps n'avance pas. Maintenez le bouton, ou écrivez puis **Question** (Maj + Entrée). En mains-libres, commencez par « MJ, … ».
+- **Relire avant d'envoyer** : quand vous relâchez le bouton, la phrase reconnue arrive dans la zone de texte. Corrigez-la si besoin, puis touchez **Envoyer** ou **Annuler** (Entrée ou Échap au clavier). En mains-libres, elle part toujours directement.
+- **🗺️ Carte des lieux** (dans ☰ sur un téléphone) : les lieux visités, leurs sorties et ceux dont un personnage ou le MJ a parlé, y compris les pièces découvertes en jouant. Un passage encore secret n'y laisse aucune trace. Touchez un lieu pour vous y rendre, ou **📺 Montrer sur la télé**.
 - **🔄 Recommencer** : relance la même histoire depuis le début, avec des héros neufs. L'ancienne partie reste dans la liste. Pour une autre histoire : **📚 Scénarios**, puis **▶ Lancer**.
 - **Annuler le tour** : revient avant la dernière action (10 tours au maximum) : récit, dés, objets, horloge et indices.
 - **Couper le MJ** : arrête la voix en cours sans toucher à la partie.

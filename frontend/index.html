@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/atlas.css" />
 </head>
 <body>
   <!-- Barre supérieure -->
@@ -95,6 +96,7 @@
           <button type="button" class="btn btn-sm btn-outline scene-more" id="sceneMoreBtn" aria-expanded="false" aria-controls="sceneBanner">Options ▾</button>
           <div class="scene-banner-actions">
             <span class="danger-badge" id="locDanger">Danger 1/5</span>
+            <button class="btn btn-sm btn-outline" id="atlasBtn" title="Tous les lieux que vous connaissez">🗺️ Carte</button>
             <button class="btn btn-sm btn-outline" id="gmRecapBtn" title="Résumé par le MJ : explique le scénario, les personnages en jeu et ce qui a été dit et fait">📖 Résumé MJ</button>
             <button class="btn btn-sm btn-gold" id="gmHintBtn" title="Indice subtil du MJ : suggère une piste concrète pour avancer dans l'histoire">💡 Indice MJ</button>
             <button class="btn btn-sm btn-outline" id="restBtn" title="Se reposer pour récupérer des PV. Le temps passe, les menaces aussi.">🛏️ Repos</button>
@@ -131,7 +133,7 @@
       <div class="suggestions-bar" id="suggestionsBar"></div>
 
       <!-- Zone de contrôle vocal + texte -->
-      <div class="input-dock">
+      <div class="input-dock" id="inputDock">
         <div class="active-speaker-row">
           <label for="actingPlayerSelect">Vous jouez :</label>
           <select id="actingPlayerSelect"></select>
@@ -162,12 +164,18 @@
           </div>
 
           <form class="text-form" id="textActionForm">
-            <input
-              type="text"
+            <p class="draft-title" id="draftTitle" role="status"></p>
+            <textarea
               id="actionInput"
+              rows="1"
               placeholder="Ou écrivez votre action, ou votre question..."
+              aria-label="Votre action ou votre question"
               autocomplete="off"
-            />
+              enterkeyhint="send"
+            ></textarea>
+            <!-- Phrase dictée à relire : ces deux boutons remplacent les micros. -->
+            <button type="button" class="btn btn-draft btn-cancel" id="draftCancelBtn" title="Ne rien envoyer (Échap)">✕ Annuler</button>
+            <button type="button" class="btn btn-draft btn-gold" id="draftSendBtn" title="Envoyer (Entrée)">✓ Envoyer</button>
             <button type="submit" class="btn btn-gold" id="sendActionBtn" title="Votre héros le fait ou le dit dans l'histoire (Entrée)">🎭 <span class="wide">Agir</span></button>
             <button type="button" class="btn btn-off-game" id="sendQuestionBtn" title="Le MJ répond hors jeu, l'histoire n'avance pas (Maj + Entrée)">💬 <span class="wide">Question</span></button>
           </form>
@@ -235,6 +243,7 @@
 
   <!-- Menu du téléphone joueur : tout ce qui n'est pas jouer -->
   <dialog id="phoneMenu" aria-label="Menu">
+    <button type="button" class="btn btn-outline" data-press="atlasBtn">🗺️ Carte des lieux</button>
     <button type="button" class="btn btn-outline" data-press="gmHintBtn">💡 Demander un indice</button>
     <button type="button" class="btn btn-outline" data-press="gmRecapBtn">📖 Résumé de l'histoire</button>
     <button type="button" class="btn btn-outline" data-press="worldTabBtn">🎭 Personnages et quêtes</button>
@@ -242,6 +251,20 @@
     <button type="button" class="btn btn-outline" data-press="toggleAudioBtn" id="phoneSound">🔊 Son du téléphone</button>
     <button type="button" class="btn btn-outline" data-press="changeHeroBtn">🛡️ Changer de héros, tester le micro</button>
     <button type="button" class="btn btn-gold" data-press="">Fermer</button>
+  </dialog>
+
+  <!-- Carte des lieux connus -->
+  <dialog id="atlasDialog" aria-labelledby="atlasTitle">
+    <div class="atlas-head">
+      <h3 id="atlasTitle">🗺️ Carte des lieux</h3>
+      <button type="button" class="btn-icon" id="atlasCloseBtn" aria-label="Fermer la carte">✕</button>
+    </div>
+    <div id="atlasSheet"></div>
+    <p id="atlasInfo" role="status"></p>
+    <div class="atlas-foot">
+      <button type="button" class="btn btn-gold hidden" id="atlasGoBtn">🧭 Y aller</button>
+      <button type="button" class="btn btn-outline" id="atlasTvBtn">📺 Montrer sur la télé</button>
+    </div>
   </dialog>
 
   <!-- ==================== MODALES ==================== -->
@@ -738,6 +761,8 @@
   <script src="/static/battle_map.js"></script>
   <script src="/static/feedback.js"></script>
   <script src="/static/voice.js"></script>
+  <script src="/static/atlas.js"></script>
+  <script src="/static/dictation.js"></script>
   <script src="/static/heroes.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/tv_host.js"></script>

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import re
 import secrets
 import socket
 import time
 import unicodedata
+from functools import lru_cache
 from http.cookies import SimpleCookie
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -270,6 +272,7 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
         "cast": cast_of(snap, genre),
         "combat": None,
         "ending": snap.get("ending"),
+        "atlas": snap.get("atlas"),
     }
     if combat.get("active") and combat.get("map"):
         grid = combat["map"]
@@ -321,6 +324,19 @@ def media_url(kind: str, name: str, light: str = "") -> str:
     match = files.get(f"{wanted} {light}") if light else None
     match = match or files.get(wanted)
     return _url(kind, match) if match else ""
+
+
+@lru_cache(maxsize=128)
+def thumbnail(path: Path, _stamp: int) -> bytes:
+    """Vignette carrée d'un décor, pour la carte : quinze images entières satureraient le Fire Stick."""
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as img:
+        img.draft("RGB", (480, 480))
+        small = ImageOps.fit(img.convert("RGB"), (240, 240))
+    out = io.BytesIO()
+    small.save(out, "JPEG", quality=82)
+    return out.getvalue()
 
 
 def hero_stem(hero_id: str) -> str:
@@ -673,7 +689,7 @@ async def tv_status(request: Request) -> dict[str, Any]:
 
 
 @router.get("/tv/media/{kind}/{name}")
-async def tv_media(request: Request, kind: str, name: str) -> FileResponse:
+async def tv_media(request: Request, kind: str, name: str, mini: bool = False) -> Response:
     # Un téléphone de la table affiche aussi le fond de la carte de combat.
     if not (_allowed(request) or getattr(request.state, "has_key", False)):
         raise HTTPException(status_code=401, detail="Télé non autorisée.")
@@ -681,6 +697,9 @@ async def tv_media(request: Request, kind: str, name: str) -> FileResponse:
     match = next((p for p in _media_files(kind) if p.name == name), None) if kind in MEDIA_KINDS else None
     if not match:
         raise HTTPException(status_code=404, detail="Fichier introuvable")
+    if mini:
+        return Response(await asyncio.to_thread(thumbnail, match, match.stat().st_mtime_ns), media_type="image/jpeg",
+                        headers={"Cache-Control": "max-age=86400"})
     return FileResponse(str(match), headers={"Cache-Control": "max-age=86400"})
 
 

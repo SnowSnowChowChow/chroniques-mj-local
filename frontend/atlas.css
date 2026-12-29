@@ -1,0 +1,32 @@
+/* Carte des lieux connus : télé, PC et téléphones. */
+.atlas { display: block; width: 100%; height: 100%; }
+.atlas text { text-anchor: middle; font-family: "Segoe UI", Roboto, "Amazon Ember", sans-serif; }
+.atlas .road { fill: none; stroke: #b99b66; stroke-width: 5; stroke-dasharray: 3 13; stroke-linecap: round; opacity: 0.6; }
+.atlas .road.walked { stroke-dasharray: none; stroke-width: 6; opacity: 0.85; }
+.atlas .ring { fill: #232634; stroke: #8f8672; stroke-width: 3; }
+.atlas .known .ring { stroke-dasharray: 9 8; fill: #1a1c27; }
+.atlas .known .icon { opacity: 0.75; }
+.atlas .visited .ring { stroke: #d9aa52; }
+.atlas .here .ring { stroke: #ffe09a; stroke-width: 9; }
+.atlas .picked .ring { stroke: #fff; stroke-width: 7; stroke-dasharray: none; }
+.atlas .name { font-size: 20px; font-weight: 600; fill: #f3ecdd; stroke: #0b0d14; stroke-width: 5px; paint-order: stroke; }
+.atlas .known .name { fill: #cfc7b6; font-weight: 500; }
+.atlas .here .name { fill: #ffe09a; font-weight: 700; }
+.atlas .spot[role="button"] { cursor: pointer; outline: none; }
+.atlas .spot:focus-visible .ring { stroke: #fff; stroke-width: 7; }
+@keyframes atlas-in { from { opacity: 0; transform: scale(0.4); } }
+@keyframes atlas-road { from { opacity: 0; } }
+.atlas .spot.fresh .body { animation: atlas-in 0.9s 0.7s ease-out backwards; }
+.atlas .road.fresh { animation: atlas-road 0.8s 0.3s backwards; }
+.atlas .spot.fresh .name { fill: #9be8c0; }
+
+#atlasDialog { color: var(--text); background: #12141d; border: 1px solid var(--border); border-radius: 14px; padding: 12px; width: min(1100px, 96vw); height: min(780px, 94dvh); max-width: none; max-height: none; margin: auto; }
+#atlasDialog[open] { display: flex; flex-direction: column; gap: 10px; }
+#atlasDialog::backdrop { background: #07070ac9; }
+#atlasDialog h3 { margin: 0; color: var(--gold-bright); }
+.atlas-head { display: flex; justify-content: space-between; align-items: center; }
+.atlas-head .btn-icon { min-width: 44px; min-height: 44px; }
+#atlasSheet { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #5b5748 transparent; border-radius: 10px; background: radial-gradient(circle at 50% 40%, #262a3a, #12141d 85%); }
+#atlasInfo { margin: 0; min-height: 1.4em; }
+.atlas-foot { display: flex; gap: 8px; }
+.atlas-foot .btn { flex: 1; min-height: 48px; justify-content: center; }

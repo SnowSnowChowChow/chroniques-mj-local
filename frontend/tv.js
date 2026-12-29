@@ -88,6 +88,7 @@
     show("ending", Boolean(state.view?.ending) && !line); // le bilan attend la dernière phrase de l'épilogue
     if (line?.speaker) stage.heard(line.speaker, now);
     stage.update(line, now);
+    chart.step(now);
     const text = line ? pageAt(line, now) : "";
     const key = line ? `${line.speaker?.id || ""}|${text}` : "";
     if (key === shown) return;
@@ -459,6 +460,56 @@
     while ($("dice").children.length > 3) $("dice").firstChild.remove();
   }
 
+  // ===================== CARTE DES LIEUX =====================
+  // Elle s'ouvre seule quand un lieu s'ajoute ou que le groupe arrive quelque part, mais jamais pendant que quelqu'un parle.
+  const chart = {
+    known: null, campaign: "", place: "", fresh: new Set(), due: false, until: 0, quietSince: 0, on: false,
+    SHOWN: 11, // secondes à l'écran
+    note(view) {
+      const places = view.atlas?.places || [];
+      const ids = new Set(places.map((p) => p.id));
+      if (this.campaign !== view.campaign.id || !this.known) {
+        [this.campaign, this.due] = [view.campaign.id, false];
+        this.fresh.clear();
+      } else {
+        const added = places.filter((p) => !this.known.has(p.id));
+        added.forEach((p) => this.fresh.add(p.id));
+        for (const id of this.fresh) if (!ids.has(id)) this.fresh.delete(id); // tour annulé
+        if (added.length || view.place.id !== this.place) this.due = true;
+        if (this.on) this.draw();
+      }
+      this.known = ids;
+      this.place = view.place.id;
+    },
+    ask() { this.due = true; this.quietSince = 0; stage.waiting = false; },
+    draw() {
+      const atlas = state.view.atlas;
+      const names = atlas.places.filter((p) => this.fresh.has(p.id)).map((p) => p.name);
+      $("chartTitle").textContent = !names.length ? "Les lieux que vous connaissez"
+        : names.length > 2 ? `${names.length} nouveaux lieux sur la carte` : `Sur la carte : ${names.join(" et ")}`;
+      $("chartSheet").replaceChildren(window.Atlas.draw(atlas, { least: [5, 3], fresh: this.fresh }));
+    },
+    step(now) {
+      const busy = lines.length > 0;
+      if (busy) this.quietSince = now;
+      const blocked = busy || !state.view?.atlas?.places.length || state.view.combat || state.view.ending;
+      if (this.on) {
+        if (!blocked && now < this.until) return;
+        // Coupée trop tôt par une voix : elle reviendra au prochain silence.
+        if (this.until - now < this.SHOWN - 4) { this.due = false; this.fresh.clear(); }
+        this.on = false;
+        $("chart").classList.remove("on");
+        return;
+      }
+      // Le MJ réfléchit encore après une action : on lui laisse le temps de répondre.
+      if (!this.due || blocked || now - this.quietSince < (stage.waiting ? 25 : 2.5)) return;
+      this.draw();
+      this.until = now + this.SHOWN;
+      this.on = true;
+      $("chart").classList.add("on");
+    },
+  };
+
   // ===================== MUSIQUE =====================
   const music = {
     mood: "", level: 1, now: null, last: "",
@@ -546,11 +597,12 @@
   function receive(evt) {
     if (evt.type === "hello") state.tracks = evt.music;
     else if (evt.type === "options") { state.options = evt; apply(); }
-    else if (evt.type === "view") { state.view = evt.view; apply(); }
+    else if (evt.type === "view") { state.view = evt.view; chart.quietSince = performance.now() / 1000; chart.note(evt.view); apply(); }
     else if (evt.type === "hero") { stage.hero = evt.id; stage.waiting = true; tick(); }
     else if (evt.type === "speech") { stage.waiting = false; hear(evt); tick(); }
     else if (evt.type === "stop") { voice?.stop(); lines = []; tick(); }
     else if (evt.type === "rolls") rollDice(evt.rolls);
+    else if (evt.type === "atlas") chart.ask();
   }
 
   function connect() {
@@ -590,6 +642,6 @@
   setInterval(() => music.step(), 100);
   setInterval(drawWeather, 50);
   setInterval(() => { if (state.ws?.readyState === 1) state.ws.send("ping"); }, 20000);
-  window.TvScreen = { receive, state, music, start, stage }; // pour les essais
+  window.TvScreen = { receive, state, music, start, stage, chart }; // pour les essais
   join();
 })();

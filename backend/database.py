@@ -505,7 +505,7 @@ class Database:
     # ---------- Lieux ----------
     def list_locations(self, campaign_id: str) -> list[dict[str, Any]]:
         with self.transaction() as conn:
-            rows = conn.execute("SELECT * FROM locations WHERE campaign_id = ?", (campaign_id,)).fetchall()
+            rows = conn.execute("SELECT * FROM locations WHERE campaign_id = ? ORDER BY rowid", (campaign_id,)).fetchall()
             return [self._row_location(r) for r in rows]
 
     def get_location(self, location_id: str) -> dict[str, Any] | None:
@@ -928,6 +928,12 @@ class Database:
                 (campaign_id, limit),
             ).fetchall()
             return [self._row_message(r) for r in rows]
+
+    def told(self, campaign_id: str) -> tuple[set[str], list[str]]:
+        """Les lieux où le journal se déroule, et tout ce que le MJ et les personnages y ont dit."""
+        with self.transaction() as conn:
+            rows = conn.execute("SELECT location_id, role, text FROM messages WHERE campaign_id = ?", (campaign_id,)).fetchall()
+        return {r["location_id"] for r in rows if r["location_id"]}, [r["text"] for r in rows if r["role"] != "player"]
 
     def count_messages(self, campaign_id: str) -> int:
         with self.transaction() as conn:

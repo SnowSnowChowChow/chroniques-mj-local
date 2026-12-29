@@ -782,7 +782,7 @@ select:focus, input:focus, textarea:focus {
   gap: 6px;
 }
 
-.text-form input {
+.text-form textarea {
   flex: 1;
   min-width: 0;
   padding: 10px 12px;
@@ -1259,7 +1259,7 @@ select:focus, input:focus, textarea:focus {
 
   .mic-pair, .text-form { flex: 1 1 100%; }
   .text-form { flex-wrap: wrap; }
-  .text-form input { flex: 1 1 100%; }
+  .text-form textarea { flex: 1 1 100%; }
   .text-form .btn { flex: 1; }
   .mic-btn {
     padding: 13px 8px;
@@ -1303,7 +1303,7 @@ body { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
 .campaign-picker select { max-width: 260px; }
 .layout { flex: 1; height: auto; min-height: 0; grid-template-rows: minmax(0, 1fr); }
 .mobile-nav { flex-shrink: 0; }
-.panel, .text-form, .text-form input { min-width: 0; }
+.panel, .text-form, .text-form textarea { min-width: 0; }
 .scene-banner-actions { flex-shrink: 1; }
 @media (max-width: 1280px) {
   .layout { grid-template-columns: 240px minmax(0, 1fr) 270px; }
@@ -1332,7 +1332,7 @@ input[type="color"] { width: 100%; height: 34px; padding: 2px; border-radius: 8p
 .stats-edit-grid input { width: 100%; }
 @media (max-width: 980px) {
   /* En dessous de 16 px, l'iPhone zoome sur la page à chaque saisie. */
-  select, textarea, input[type="text"], input[type="number"], .text-form input { font-size: 16px; }
+  select, textarea, input[type="text"], input[type="number"], .text-form textarea { font-size: 16px; }
   .btn-sm { min-height: 34px; }
   .party-list { flex-shrink: 0; }
 }
@@ -1363,7 +1363,7 @@ input[type="color"] { width: 100%; height: 34px; padding: 2px; border-radius: 8p
   .mic-pair .mic-btn { padding: 13px 4px; gap: 5px; font-size: 13px; white-space: nowrap; }
   .text-form { flex-wrap: nowrap; }
   @media (max-width: 350px) { .mic-pair .mic-btn { white-space: normal; padding-block: 7px; } }
-  .text-form input { flex: 1 1 0; }
+  .text-form textarea { flex: 1 1 0; }
   .text-form .btn { flex: 0 0 46px; justify-content: center; padding-inline: 0; }
 }
 
@@ -1390,10 +1390,22 @@ input[type="color"] { width: 100%; height: 34px; padding: 2px; border-radius: 8p
   .player-mode .mic-pair #micBtn { flex: 1 1 0; }
   .player-mode #offMicLabel { display: none; }
   .player-mode .type-btn { display: flex; align-items: center; border-color: var(--border); background: var(--bg-card); }
-  .player-mode .input-dock:not(.typing) .text-form { display: none; }
+  .player-mode .input-dock:not(.typing, .reviewing) .text-form { display: none; }
   /* Les messages passent en haut : en bas, ils couvraient les boutons d'action. */
   .player-mode .toast-container { top: 64px; bottom: auto; }
 }
+
+/* ---------- Phrase dictée, à relire avant l'envoi ---------- */
+.text-form textarea { resize: none; max-height: 32vh; line-height: 1.4; font-family: inherit; }
+.draft-title, .btn-draft { display: none; }
+.reviewing :is(.mic-pair, #sendActionBtn, #sendQuestionBtn) { display: none; }
+.reviewing .text-form { flex-wrap: wrap; flex: 1 1 100%; }
+.reviewing .draft-title { display: block; flex: 1 1 100%; margin: 0; color: var(--gold-bright); font-weight: 600; font-size: 14px; }
+.reviewing .text-form textarea { flex: 1 1 100%; font-size: 16px; border-color: var(--gold); }
+.reviewing .text-form .btn-draft { display: flex; flex: 1 1 0; align-items: center; justify-content: center; min-height: 58px; font-size: 17px; font-weight: 700; touch-action: manipulation; }
+.reviewing .text-form #draftSendBtn { flex-grow: 1.6; }
+.btn-cancel { border: 1px solid #c9635d; background: #4a2325; color: #ffd0cc; }
+.btn-draft:disabled { opacity: 0.45; }
 
 /* ---------- Choisir et créer son héros, magie ---------- */
 .hero-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin: 8px 0; }

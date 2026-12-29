@@ -20,7 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import ending, feedback, hero_sheet, llm_health, names, ready_heroes, rooms, srd, tv, visible
+from . import atlas, ending, feedback, hero_sheet, llm_health, names, ready_heroes, rooms, srd, tv, visible
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
@@ -1368,10 +1368,12 @@ async def player_voice_action(
     player_id: str = Form(""),
     player_name: str = Form("Joueur"),
     action_type: Literal["narrative", "ooc"] = Form("narrative"),
+    draft: bool = Form(False),
 ) -> dict[str, Any]:
     """Reçoit un enregistrement micro (téléphone ou PC), transcrit en FR (faster-whisper), puis lance le tour MJ.
 
     `ooc` : question hors jeu, le MJ répond sans faire avancer l'histoire.
+    `draft` : rend seulement le texte, que le joueur relit avant de l'envoyer. La table n'en voit rien.
     """
     camp = db.get_campaign(campaign_id)
     if not camp:
@@ -1382,10 +1384,11 @@ async def player_voice_action(
     if len(audio_bytes) < 500:
         raise HTTPException(status_code=400, detail="Audio trop court ou vide.")
 
-    await hub.broadcast(
-        campaign_id,
-        {"type": "gm_status", "status": "transcribing", "detail": f"Écoute de {player_name} en cours..."},
-    )
+    if not draft:
+        await hub.broadcast(
+            campaign_id,
+            {"type": "gm_status", "status": "transcribing", "detail": f"Écoute de {player_name} en cours..."},
+        )
 
     # Construire le vocabulaire de noms propres de la campagne pour booster la précision Whisper
     vocab_str = names.vocabulary(camp, db.list_players(campaign_id), db.list_npcs(campaign_id), db.list_locations(campaign_id))
@@ -1397,10 +1400,13 @@ async def player_voice_action(
             context_vocab=vocab_str,
         )
     except Exception as exc:
-        await hub.broadcast(campaign_id, {"type": "gm_status", "status": "idle", "detail": "Erreur transcription."})
+        if not draft:
+            await hub.broadcast(campaign_id, {"type": "gm_status", "status": "idle", "detail": "Erreur transcription."})
         raise HTTPException(status_code=500, detail=f"Erreur transcription vocale : {exc}")
 
     transcript = (stt_res.get("text") or "").strip()
+    if draft:
+        return {"transcript": transcript, "empty": not transcript}
     if not transcript:
         await hub.broadcast(
             campaign_id,
@@ -1466,6 +1472,7 @@ async def move_location(request: Request, campaign_id: str, req: MoveLocationReq
     engine.bring_captives(campaign_id, loc["id"])
     db.update_campaign(campaign_id, {"current_location_id": loc["id"]})
     db.upsert_location(campaign_id, {**loc, "discovered": True})
+    atlas.note(db, campaign_id, loc["id"])
     rooms.tidy(engine, campaign_id)
     spire_facts = engine.director.track_numbered_room_move(campaign_id, loc["id"])
     _, ticks, time_facts = engine.advance_world_minutes(campaign_id, req.elapsed_minutes)
@@ -1480,6 +1487,17 @@ async def move_location(request: Request, campaign_id: str, req: MoveLocationReq
         await hub.broadcast(campaign_id, {"type": "mechanics", "rolls": [], "facts": d_facts})
     await hub.broadcast(campaign_id, {"type": "state_update", "state": snap})
     return _visible(request, {"state": snap, "facts": d_facts})
+
+
+@app.post("/api/campaigns/{campaign_id}/atlas/show")
+async def show_atlas(campaign_id: str) -> dict[str, Any]:
+    """Un joueur demande la carte sur la télé, pour en parler avec les autres."""
+    _need_campaign(campaign_id)
+    screens = tv.screens
+    on_screen = bool(screens.queues) and campaign_id == (screens.campaign_id or screens.latest())
+    if on_screen:
+        screens.send({"type": "atlas"})
+    return {"shown": on_screen}
 
 
 @app.post("/api/campaigns/{campaign_id}/rest")
