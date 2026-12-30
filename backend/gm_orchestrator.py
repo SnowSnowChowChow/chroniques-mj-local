@@ -27,7 +27,7 @@ from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
 from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, guide, manner, names, npc_dialogue, off_game, party,
-               props, recall, rooms, social_memory, souls, spellcraft, srd, topics, tv, visible, witness)
+               props, recall, rooms, social_memory, souls, spellcraft, srd, topics, trade, tv, visible, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
 from .world_engine import WorldEngine, _to_int
@@ -191,6 +191,7 @@ def _parse_kv_pairs(spec: str) -> dict[str, str]:
 
 def _clean_spoken_chunk(text: str) -> str:
     t = re.sub(r"<think>[\s\S]*?</think>", " ", text or "", flags=re.IGNORECASE)
+    t = re.sub(r"\[?\bD[ée]s\s*:\s*[^.!?\n]*=\s*\d[^.!?\n]*", " ", t)  # Un relevé de dés recopié ne se lit pas.
     t = re.sub(r"[*_`#\[\]|]", "", t)
     t = re.sub(r"\s+", " ", t).strip()
     return t
@@ -652,12 +653,8 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         history_lines = []
         for m in scene_msgs:
             who = m.get("speaker_name") or m.get("role")
-            roll_tag = ""
-            if m.get("rolls"):
-                r_short = ", ".join(f"{r.get('label', 'Dé')}={r.get('total')}" for r in m["rolls"][:2])
-                roll_tag = f" [Dés: {r_short}]"
             earlier = "[LIEU PRÉCÉDENT] " if m.get("location_id") and m["location_id"] != cur_loc_id else ""
-            history_lines.append(f"{earlier}{who}: {m['text'][:300 if earlier else 600]}{roll_tag}")
+            history_lines.append(f"{earlier}{who}: {m['text'][:300 if earlier else 600]}")
         history = "\n".join(history_lines)
         past = recall.past(self.db.list_messages(camp["id"], limit=2000), player_text, snapshot, skip={m["id"] for m in scene_msgs})
         absent = [n["name"] for n in snapshot["npcs"] if n.get("location_id") != cur_loc_id
@@ -2488,17 +2485,20 @@ MÉCANIQUE : {facts_block}"""
                 gesture or friend_hit or looting or shared or interlocutor or quotes or facts
                 or combat_intent.threatens(player_text) or _drunk_potion(player, player_text)):
             lacking = attempts.unowned(self.db, campaign_id, snapshot, spoken)
-            attempt = attempts.Attempt("impossible", why_not=f"personne dans le groupe n'a de {lacking}") if lacking else attempts.read(
-                player_text, snapshot, moving=bool(goal or choices or combat_intent.moves(player_text)))
+            attempt = None if started_in_combat else trade.read(snapshot, spoken, answers or meaning.listener)
+            attempt = attempt or (attempts.Attempt("impossible", why_not=f"personne dans le groupe n'a de {lacking}") if lacking else attempts.read(
+                player_text, snapshot, moving=bool(goal or choices or combat_intent.moves(player_text))))
             if started_in_combat and attempt and attempt.kind not in attempts.MID_FIGHT:
                 attempt = None
         # Marchander ou convaincre se joue aux dés, même en parlant directement à quelqu'un.
-        outcome = ""
+        outcome, traded = "", bool(attempt and attempt.kind == "achat")
         if interlocutor and player and int(player["hp"]) > 0 and not started_in_combat and consequences.read_words(words)[1] not in ("insulte", "menace"):
-            tried = attempts.read(words, snapshot, to=interlocutor)
-            if tried and tried.kind in ("marchandage", "persuasion", *(("mensonge", "charme") if meaning.acts else ())) and (
+            tried = trade.read(snapshot, speech, interlocutor) or (None if trade.asks(speech) else attempts.read(words, snapshot, to=interlocutor))
+            if tried and tried.kind in ("achat", "marchandage", "persuasion", *(("mensonge", "charme") if meaning.acts else ())) and (
                     (tried.target or {}).get("id") == interlocutor["id"] or meaning.acts and tried.extra.get("watch")):
-                rolls, facts, outcome = attempts.resolve(self.engine, campaign_id, player, tried, speech, snapshot)
+                rolls, facts, outcome = (trade.settle(self.engine, campaign_id, player, tried) if tried.kind == "achat"
+                                         else attempts.resolve(self.engine, campaign_id, player, tried, speech, snapshot))
+                traded = tried.kind == "achat"
                 outcome += "".join(f" Il apprend ceci au héros : {f}" for f in facts if f.startswith("🔎"))
                 facts.extend(self.engine.director.process_turn_mechanics(campaign_id, rolls=rolls)[0])
                 interlocutor = self.db.get_npc(interlocutor["id"])
@@ -2555,7 +2555,8 @@ MÉCANIQUE : {facts_block}"""
             await _emit({"type": "state_update", "state": snapshot})
 
         elif attempt:
-            rolls, facts, weight = attempts.resolve(self.engine, campaign_id, player, attempt, player_text if player_text == spoken else f"{player_text} {spoken}", snapshot)
+            rolls, facts, weight = trade.settle(self.engine, campaign_id, player, attempt) if traded else attempts.resolve(
+                self.engine, campaign_id, player, attempt, player_text if player_text == spoken else f"{player_text} {spoken}", snapshot)
             allow_roll, weighed = False, True
             d_facts, d_events = self.engine.director.process_turn_mechanics(campaign_id, rolls=rolls)
             facts.extend(d_facts)
@@ -3082,7 +3083,7 @@ MÉCANIQUE : {facts_block}"""
             for update in updates:
                 if bargained:
                     update.pop("gold_delta", None)
-                if looting or refused or shared:
+                if looting or refused or shared or traded:
                     update.pop("gold_delta", None)
                     update.pop("add_item", None)
                     if shared:
@@ -3104,7 +3105,7 @@ MÉCANIQUE : {facts_block}"""
                     update.pop("remove_item", None)
             # Le modèle raconte souvent « il prend la clé » sans l'écrire dans [STATE] : le moteur l'inscrit.
             purse = _RE_PURSE.search(player_text)
-            if purse and not had_failed and not (looting or refused or shared) and any(
+            if purse and not had_failed and not (looting or refused or shared or traded) and any(
                     _RE_TAKE.search(c) for c in affirmed_clauses(player_text)):
                 # Une bourse devient de l'or, pas un objet de plus dans le sac. Elle doit avoir été décrite.
                 seen = any("bourse" in src.casefold() for src in sources)
@@ -3113,7 +3114,7 @@ MÉCANIQUE : {facts_block}"""
                         s for s in _SENTENCE_SPLIT_RE.split(narrated_turn_text) if "bourse" in s.casefold())):
                     updates.append({"player_id": actual_pid, "gold_delta": int(purse[1])})
                 state_patch["player_updates"] = updates
-            taken = "" if had_failed or looting or refused or shared or purse or any(u.get("add_item") for u in updates) else _picked_up(
+            taken = "" if had_failed or looting or refused or shared or traded or purse or any(u.get("add_item") for u in updates) else _picked_up(
                 player, player_text if not takes or _RE_TAKE.search(player_text) else f"Je prends {takes}", narrated_turn_text, sources)
             if taken:
                 state_patch["player_updates"] = [
@@ -3215,7 +3216,7 @@ MÉCANIQUE : {facts_block}"""
         if player and not quotes:
             end_facts.extend(props.record(
                 self.engine, campaign_id, scene_before, player_text, saved_messages, facts, actor=actual_pid,
-                paid=bool(looting or shared) or any(_to_int(u.get("gold_delta")) for u in state_patch.get("player_updates") or [] if isinstance(u, dict))))
+                paid=bool(looting or shared or traded) or any(_to_int(u.get("gold_delta")) for u in state_patch.get("player_updates") or [] if isinstance(u, dict))))
         rooms.tidy(self.engine, campaign_id)
         stag_facts, _ = ([], []) if quotes else self.engine.director.finalize_turn(
             campaign_id,

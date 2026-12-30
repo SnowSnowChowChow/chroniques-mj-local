@@ -34,10 +34,15 @@ _KIND = re.compile(r"\b(?:jure|promet\w*|promesse|juger\w*|juge\s+pas|rassur\w*|
                    r"(?:vais|allons|veux|voulons|peux|pouvons|on\s+va)\s+(?:\w+\s+)?(?:t['’]|vous\s+)?(?:aider|protéger))", re.I)
 
 
+def _won_over(facts: list[str] | None) -> bool:
+    """Un jet réussi pour le convaincre. Un prix bien négocié n'achète que la chose : il ne fait pas avouer."""
+    return any("RÉUSSITE" in f for f in facts or []) and not any(f.startswith(("🪙", "🤝")) for f in facts or [])
+
+
 def may_crack(npc: dict[str, Any], text: str, facts: list[str] | None = None) -> bool:
     """Le joueur a-t-il fait de quoi obtenir ce secret : un jet réussi, une vraie confiance, ou ce que la condition demande ?"""
     condition = npc.get("crack_condition") or ""
-    if npc.get("secret_revealed") or any("RÉUSSITE" in f for f in facts or []):
+    if npc.get("secret_revealed") or _won_over(facts):
         return True
     level = re.search(r"relation\s*(?:>=?|≥)\s*(\d+)", condition, re.I)
     if int(npc.get("relation", 0)) >= (int(level[1]) if level else 30):
@@ -149,7 +154,7 @@ def plan(engine: Any, snapshot: dict[str, Any], npc: dict[str, Any], facts: list
     if (snapshot["campaign"].get("director_meta") or {}).get("ending"):
         known, left = [], []  # L'affaire est réglée : il réagit à la fin, il ne ressort plus les pistes du début.
     fighting = bool((snapshot.get("combat") or {}).get("active")) or npc["id"] in engine.captives(snapshot["campaign"]["id"])
-    won = any("RÉUSSITE" in f for f in facts or [])
+    won = _won_over(facts)
     about = [k for k in left if _about(text, [k], npc)] if text else []
     hides = bool(npc.get("secrets")) and not npc.get("secret_revealed")
     # Un indice trouvé à ce tour a pu percer son secret : il doit quand même le dire de sa bouche.

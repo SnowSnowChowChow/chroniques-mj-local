@@ -295,7 +295,7 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     flags = {f["flag_key"] for f in db.list_story_flags(campaign_id)}
 
     def react(n: dict[str, Any]) -> str:
-        return "watch" if _no_friend(n, now.get(vid) or victim, flags) else reaction(n, victim, level)
+        return "watch" if n["id"] in (meta.get("stood_down") or []) or _no_friend(n, now.get(vid) or victim, flags) else reaction(n, victim, level)
 
     told: list[str] = []
     fighters: list[dict[str, Any]] = []

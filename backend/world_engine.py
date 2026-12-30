@@ -449,6 +449,7 @@ class WorldEngine:
         known = self.db.list_npcs(campaign_id)
         valid = []
         captives = self.captives(campaign_id)
+        calm = (camp.get("director_meta") or {}).get("stood_down") or []  # Convaincus de s'en aller : il faut les attaquer eux.
         for enemy in enemies or []:
             if not isinstance(enemy, dict) or self._is_hero(campaign_id, enemy.get("name")):
                 continue
@@ -466,7 +467,8 @@ class WorldEngine:
             if npc:
                 if (not npc["is_alive"] or npc["hp"] <= 0 or npc["location_id"] != loc_id
                         or any(e.get("npc_id") == npc["id"] for e in valid)
-                        or npc["id"] in captives):
+                        or npc["id"] in captives
+                        or npc["id"] in calm and npc["name"] not in reason):
                     continue
                 enemy = {**enemy, "name": npc["name"], "npc_id": npc["id"], "voice_speaker": npc["voice_speaker"],
                          "innocent": enemy.get("innocent") or bool(first and consequences.is_innocent(npc)),
@@ -1369,7 +1371,8 @@ class WorldEngine:
         present = {c["id"] for c in combat["combatants"]} | {c["name"] for c in combat["combatants"]}
         notes = []
         for foe in foes:
-            if foe.get("npc_id") in present or foe["name"] in present or self._is_hero(campaign_id, foe["name"]):
+            if (foe.get("npc_id") in present or foe["name"] in present or self._is_hero(campaign_id, foe["name"])
+                    or foe.get("npc_id") in ((camp.get("director_meta") or {}).get("stood_down") or []) and foe["name"] not in reason):
                 continue
             npc = self.db.get_npc(foe.get("npc_id", "")) or {}
             speaker, fx = npc.get("voice_speaker", ""), npc.get("voice_fx", "none")

@@ -147,6 +147,26 @@ def _haggle(snapshot: dict[str, Any], npc: dict[str, Any], text: str) -> Attempt
 _CELL = re.compile(r"\b(?:cages?|cellules?|cachots?|ge[ôo]les?)\b", re.I)
 
 
+_STAND_DOWN = re.compile(r"\b(?:pars|partez|va[- ]t['’]en|allez[- ]vous[- ]en|laisse\s+tomber|laissez\s+tomber|fuis|fuyez|sauve[- ]toi|sauvez[- ]vous|"
+                         r"(?:pose|l[âa]che|baisse|range)[rz]?\s+(?:ta|ton|tes|votre|vos)\s+\w+|(?:ne\s+)?te\s+bats?\s+pas|reste\s+(?:en\s+dehors|à\s+l['’][ée]cart))\b", re.I)
+
+
+def opener(snapshot: dict[str, Any], what: str) -> str:
+    """L'objet du groupe qui ouvre cette serrure : son nom ou son indice la désigne. '' s'il n'y en a pas."""
+    locks = {w[:5] for w in re.findall(_LOCK, (what or "").casefold())}
+    if not locks:
+        return ""
+    clues = {str(c.get("item")).casefold(): str(c.get("text") or "") for node in (snapshot.get("director") or {}).get("nodes") or []
+             for c in node.get("clues") or [] if isinstance(c, dict) and c.get("item")}
+    for p in snapshot.get("players") or []:
+        for i in p.get("inventory") or []:
+            name = str(i.get("name") or "").casefold()
+            told = clues.get(name, "").casefold()
+            if re.search(r"\bcl(?:é|ef)s?\b", name) and any(k in name for k in locks) or re.search(r"\b(?:ouvr|forc)\w*", told) and any(k in told for k in locks):
+                return str(i["name"])
+    return ""
+
+
 def missing_here(text: str, snapshot: dict[str, Any]) -> str:
     """Une cage ou un bâtiment d'ailleurs : ce qui n'est pas ici ne s'ouvre pas et ne brûle pas."""
     here = snapshot.get("current_location") or {}
@@ -238,6 +258,9 @@ def read(text: str, snapshot: dict[str, Any], *, moving: bool = False, to: dict[
         return Attempt("eau", "FOR", "Athlétisme", 10, "Tenir dans l'eau", what=water[0], extra={"self_harm": bool(_SELF_HARM.search(text))})
     if _SELF_HARM.search(" ".join(clauses)):
         return Attempt("détresse")
+    if (m := next((m for c in clauses if (m := re.search(rf"\b(?:ouvr|croch[eè]t|forc|d[ée]verrouill)\w*\s[^.!?]{{0,30}}?\b{_LOCK}\b", c, re.I))), None)) and (
+            tool := opener(snapshot, m[0])):
+        return Attempt("ouverture", what=_lock_said(m[0]), extra={"tool": tool})  # La clé est dans le sac : rien à tenter.
     if m := _said(_PICK, clauses):
         return Attempt("serrure", "DEX", "Escamotage", 13, "Crocheter la serrure", what=_lock_said(text))
     if m := _said(_FORCE, clauses):
@@ -368,6 +391,10 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
     if a.kind == "saccage":
         _scar(db, campaign_id, f"{a.what} : cassé par {name}")
         return [], [f"💥 {name} casse pour de bon : {a.what}."], "Montre la casse et le bruit. Les débris restent là."
+    if a.kind == "ouverture":
+        _open(db, campaign_id, a.what)
+        return [], [f"🔓 Ouvert pour de bon, avec « {a.extra['tool']} » : {a.what}."], (
+            "La serrure cède sans difficulté : montre-le, puis dis simplement ce qu'il y a derrière.")
     clue = _clue(engine, campaign_id, a, f"{text} regard voix") if a.kind == "intuition" else _clue(engine, campaign_id, a, text) if a.kind in ("fouille", "persuasion", "charme", "mensonge") else None
     if clue:
         a.dc = int(clue.get("dc") or a.dc)
@@ -381,7 +408,7 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
             # On vient de lui donner exactement ce qu'il attendait : un dé raté ne peut pas le faire refuser et avouer à la fois.
             db.update_npc(fresh["id"], {"relation": int(fresh["relation"]) + 4})
             found = engine.director.discover_clue(campaign_id, str(clue["id"]))[1] if clue else []
-            return [], [f"🗨️ {fresh['name']} se laisse convaincre : c'est ce qu'il fallait lui dire.", *found], (
+            return [], [f"🗨️ {fresh['name']} se laisse convaincre : c'est ce qu'il fallait lui dire.", *found, *_stands_down(db, campaign_id, fresh, text)], (
                 f"{fresh['name']} répond de vive voix et dit ce qu'il cachait.")
     roll, fact = engine.execute_skill_check(campaign_id, hero["id"], a.stat, a.skill, a.dc, reason=a.reason)
     won = bool(roll.get("success"))
@@ -464,6 +491,8 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
                 deed["arrest"] = False
             db.update_campaign(campaign_id, {"director_meta": meta})
             facts.append("🕊️ Les gardes renoncent à l'arrestation, pour cette fois.")
+        if won and fresh:
+            facts += _stands_down(db, campaign_id, fresh, text)
         if (won or dear) and clue:
             facts += engine.director.discover_clue(campaign_id, str(clue["id"]))[1]
         if dear:
@@ -475,6 +504,16 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
         if a.kind == "charme":
             order += " Le ton reste léger et pudique."
     return [roll], facts, order
+
+
+def _stands_down(db: Any, campaign_id: str, npc: dict[str, Any], text: str) -> list[str]:
+    """« Pars, on ne te suivra pas » : convaincu, il ne prendra pas les armes, sauf si on le frappe lui."""
+    if not _STAND_DOWN.search(text or ""):
+        return []
+    _, meta = _meta(db, campaign_id)
+    meta["stood_down"] = [*(i for i in meta.get("stood_down") or [] if i != npc["id"]), npc["id"]]
+    db.update_campaign(campaign_id, {"director_meta": meta})
+    return [f"🕊️ {npc['name']} ne se battra pas."]
 
 
 def _worn_down(db: Any, campaign_id: str, npc_id: str) -> bool:
