@@ -631,6 +631,7 @@ Format JSON :
       "name": "Nom du PNJ",
       "role": "Rôle exact",
       "location_key": "loc_1",
+      "public_look": "Apparence visible au premier regard, sans rien trahir de ses secrets (1 phrase)",
       "personality": "Tempérament (1 phrase)",
       "motivations": "Ce qu'il veut",
       "knows": "Ce qu'il sait",
@@ -955,6 +956,7 @@ def normalize_scenario_pack(
                 "role": str(n.get("role") or "Personnage").strip(),
                 "public_role": str(n.get("public_role") or "").strip(),  # titre montré aux joueurs
                 "role_reveal": slugify_key(str(n.get("role_reveal") or "")) if n.get("role_reveal") else "",
+                "public_look": str(n.get("public_look") or "").strip(),  # ce que l'on voit de lui, sans rien trahir
                 "location_key": lkey,
                 "personality": str(n.get("personality") or "").strip(),
                 "motivations": str(n.get("motivations") or n.get("ce_qu_il_veut") or "").strip(),
@@ -1334,6 +1336,7 @@ def instantiate_scenario_pack(
                 "role": npc["role"],
                 "public_role": npc["public_role"],
                 "role_reveal": npc["role_reveal"],
+                "public_look": npc["public_look"],
                 "location_id": lid,
                 "personality": npc["personality"],
                 "motivations": npc["motivations"],

@@ -20,6 +20,11 @@ _SPOILER = re.compile(
 NEUTRAL = "Inconnu"
 
 
+def spoils(text: str) -> bool:
+    """Ce texte contient-il un mot qui vendrait la mèche ?"""
+    return bool(_SPOILER.search(text))
+
+
 def facts(items: list[str] | None) -> list[str]:
     """Les faits du moteur montrables à la table."""
     return [_NEWCOMER.sub(r"\1.", f) for f in items or [] if not _BACKSTAGE.match(f)]
@@ -34,10 +39,10 @@ def title(npc: dict[str, Any] | None, flags: set[str] | frozenset[str] = frozens
         return role
     if npc.get("public_role"):
         return str(npc["public_role"])
-    if not _SPOILER.search(role):
+    if not spoils(role):
         return role
     first = role.split(",")[0].strip()
-    return NEUTRAL if _SPOILER.search(first) else first
+    return NEUTRAL if spoils(first) else first
 
 
 def unnoticed(npc: dict[str, Any]) -> bool:

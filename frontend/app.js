@@ -619,6 +619,7 @@
     renderNpcAndVoicesPanel();
     renderWorldPanel();
     atlas.render();
+    encounters.render();
     renderStoryFeed();
     renderEnding();
     $("undoTurnBtn").disabled = !state.snapshot.undo_label;
@@ -1796,6 +1797,7 @@
   });
 
   const atlas = window.Atlas.bind({ state, api, toast, travel: (id) => moveLocation(id) });
+  const encounters = window.Encounters.bind({ state });
 
   const MIC_BUTTONS = {
     narrative: { btn: "micBtn", label: "micLabel", idle: "Maintenir : action" },
@@ -2259,7 +2261,7 @@
         else if (tab === "sheet") document.querySelector(".panel-left").classList.add("mobile-active");
         else {
           document.querySelector(".panel-right").classList.add("mobile-active");
-          const rtab = tab === "combat" ? "combat" : "npcs";
+          const rtab = tab === "combat" ? "combat" : IS_PLAYER_MODE ? "world" : "npcs";
           document.querySelector(`.tab-btn[data-rtab="${rtab}"]`).click();
         }
       };

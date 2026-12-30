@@ -351,6 +351,7 @@ class Database:
                 ("gold", "INTEGER NOT NULL DEFAULT 0"),
                 ("public_role", "TEXT NOT NULL DEFAULT ''"),
                 ("role_reveal", "TEXT NOT NULL DEFAULT ''"),
+                ("public_look", "TEXT NOT NULL DEFAULT ''"),
             ],
             "messages": [
                 ("audio_urls_json", "TEXT NOT NULL DEFAULT '[]'"),
@@ -696,8 +697,8 @@ class Database:
                     crack_condition, secret_revealed,
                     relation, mood, hp, hp_max, ac, attack_bonus, damage_dice, is_alive, met_by_party,
                     voice_speaker, voice_style, voice_fx, voice_ref_audio, avatar_color, inventory_json, gold,
-                    public_role, role_reveal
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    public_role, role_reveal, public_look
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     name=excluded.name,
                     role=excluded.role,
@@ -725,7 +726,8 @@ class Database:
                     inventory_json=excluded.inventory_json,
                     gold=excluded.gold,
                     public_role=excluded.public_role,
-                    role_reveal=excluded.role_reveal
+                    role_reveal=excluded.role_reveal,
+                    public_look=excluded.public_look
                 """,
                 (
                     nid,
@@ -757,6 +759,7 @@ class Database:
                     max(0, int(data.get("gold") or 0)),
                     data.get("public_role") or "",
                     data.get("role_reveal") or "",
+                    data.get("public_look") or "",
                 ),
             )
         return self.get_npc(nid)  # type: ignore[return-value]
@@ -790,6 +793,7 @@ class Database:
             "gold",
             "public_role",
             "role_reveal",
+            "public_look",
         }
         sets: list[str] = []
         vals: list[Any] = []
@@ -934,6 +938,13 @@ class Database:
         with self.transaction() as conn:
             rows = conn.execute("SELECT location_id, role, text FROM messages WHERE campaign_id = ?", (campaign_id,)).fetchall()
         return {r["location_id"] for r in rows if r["location_id"]}, [r["text"] for r in rows if r["role"] != "player"]
+
+    def voices_heard(self, campaign_id: str) -> list[dict[str, Any]]:
+        """Le journal sans les paroles des joueurs, dans l'ordre : qui parle, où, et ce qui est dit."""
+        with self.transaction() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT role, speaker_id, text, location_id FROM messages WHERE campaign_id = ? AND role != 'player' "
+                "ORDER BY created_at, rowid", (campaign_id,))]
 
     def count_messages(self, campaign_id: str) -> int:
         with self.transaction() as conn:
@@ -1661,8 +1672,9 @@ class Database:
                         id, campaign_id, name, role, location_id, personality, motivations, knows,
                         secrets, crack_condition, secret_revealed, relation, mood, hp, hp_max, ac,
                         attack_bonus, damage_dice, is_alive, met_by_party, voice_speaker, voice_style,
-                        voice_fx, voice_ref_audio, avatar_color, inventory_json, gold
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        voice_fx, voice_ref_audio, avatar_color, inventory_json, gold,
+                        public_role, role_reveal, public_look
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         npc_map[r["id"]],
@@ -1692,6 +1704,9 @@ class Database:
                         r["avatar_color"],
                         r["inventory_json"],
                         r["gold"],
+                        r["public_role"],
+                        r["role_reveal"],
+                        r["public_look"],
                     ),
                 )
 

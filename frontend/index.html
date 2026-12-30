@@ -9,6 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="/static/styles.css?v=carte2" />
   <link rel="stylesheet" href="/static/atlas.css?v=carte2" />
+  <link rel="stylesheet" href="/static/encounters.css?v=1" />
 </head>
 <body>
   <!-- Barre supérieure -->
@@ -98,6 +99,7 @@
           <div class="scene-banner-actions">
             <span class="danger-badge" id="locDanger">Danger 1/5</span>
             <button class="btn btn-sm btn-outline" id="atlasBtn" title="Tous les lieux que vous connaissez">🗺️ Carte</button>
+            <button class="btn btn-sm btn-outline" id="encountersBtn" title="La fiche des personnages que vous avez rencontrés">👥 Rencontres</button>
             <button class="btn btn-sm btn-outline" id="gmRecapBtn" title="Résumé par le MJ : explique le scénario, les personnages en jeu et ce qui a été dit et fait">📖 Résumé MJ</button>
             <button class="btn btn-sm btn-gold" id="gmHintBtn" title="Indice subtil du MJ : suggère une piste concrète pour avancer dans l'histoire">💡 Indice MJ</button>
             <button class="btn btn-sm btn-outline" id="restBtn" title="Se reposer pour récupérer des PV. Le temps passe, les menaces aussi.">🛏️ Repos</button>
@@ -190,7 +192,7 @@
       <div class="right-tabs">
         <button class="tab-btn active" data-rtab="combat" id="tabBtnCombat">⚔️ Combat</button>
         <button class="tab-btn" data-rtab="director" id="tabBtnDirector">📜 Scénario</button>
-        <button class="tab-btn" data-rtab="npcs" id="tabBtnNpcs">🎭 PNJ</button>
+        <button class="tab-btn gm-only" data-rtab="npcs" id="tabBtnNpcs">🎭 PNJ</button>
         <button class="tab-btn" data-rtab="world" id="tabBtnWorld">🗺️ Monde</button>
       </div>
 
@@ -246,9 +248,10 @@
   <!-- Menu du téléphone joueur : tout ce qui n'est pas jouer -->
   <dialog id="phoneMenu" aria-label="Menu">
     <button type="button" class="btn btn-outline" data-press="atlasBtn">🗺️ Carte des lieux</button>
+    <button type="button" class="btn btn-outline" data-press="encountersBtn">👥 Personnages rencontrés</button>
     <button type="button" class="btn btn-outline" data-press="gmHintBtn">💡 Demander un indice</button>
     <button type="button" class="btn btn-outline" data-press="gmRecapBtn">📖 Résumé de l'histoire</button>
-    <button type="button" class="btn btn-outline" data-press="worldTabBtn">🎭 Personnages et quêtes</button>
+    <button type="button" class="btn btn-outline" data-press="worldTabBtn">📜 Quêtes et indices</button>
     <button type="button" class="btn btn-outline" data-press="handsFreeToggle" id="phoneHandsFree">🎙️ Mains-libres</button>
     <button type="button" class="btn btn-outline" data-press="toggleAudioBtn" id="phoneSound">🔊 Son du téléphone</button>
     <button type="button" class="btn btn-outline" data-press="changeHeroBtn">🛡️ Changer de héros, tester le micro</button>
@@ -267,6 +270,15 @@
       <button type="button" class="btn btn-gold hidden" id="atlasGoBtn">🧭 Y aller</button>
       <button type="button" class="btn btn-outline" id="atlasTvBtn">📺 Montrer sur la télé</button>
     </div>
+  </dialog>
+
+  <!-- Personnages rencontrés -->
+  <dialog id="encountersDialog" aria-labelledby="encountersTitle">
+    <div class="atlas-head">
+      <h3 id="encountersTitle">👥 Personnages rencontrés</h3>
+      <button type="button" class="btn-icon" id="encountersCloseBtn" aria-label="Fermer les personnages">✕</button>
+    </div>
+    <div id="encountersList"></div>
   </dialog>
 
   <!-- ==================== MODALES ==================== -->
@@ -764,9 +776,10 @@
   <script src="/static/feedback.js"></script>
   <script src="/static/voice.js"></script>
   <script src="/static/atlas.js?v=carte2"></script>
+  <script src="/static/encounters.js?v=1"></script>
   <script src="/static/dictation.js?v=carte2"></script>
   <script src="/static/heroes.js"></script>
-  <script src="/static/app.js?v=carte2"></script>
+  <script src="/static/app.js?v=rencontres1"></script>
   <script src="/static/tv_host.js"></script>
   <script src="/static/studio.js"></script>
 </body>

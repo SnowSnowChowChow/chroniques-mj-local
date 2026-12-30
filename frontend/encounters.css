@@ -1,0 +1,21 @@
+/* Personnages rencontrés : PC et téléphones. */
+#encountersDialog { color: var(--text); background: #12141d; border: 1px solid var(--border); border-radius: 14px; padding: 12px; width: min(900px, 96vw); height: min(780px, 94dvh); max-width: none; max-height: none; margin: auto; }
+#encountersDialog[open] { display: flex; flex-direction: column; gap: 10px; }
+#encountersDialog::backdrop { background: #07070ac9; }
+#encountersDialog h3 { margin: 0; color: var(--gold-bright); }
+#encountersList { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 10px; align-content: start; scrollbar-width: thin; scrollbar-color: #5b5748 transparent; }
+.met-card { display: flex; gap: 12px; padding: 10px; border: 1px solid var(--border); border-radius: 12px; background: #1b1e2a; }
+.met-card.here { border-color: #d9aa52; }
+.met-face { position: relative; flex: 0 0 96px; height: 124px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; font-size: 40px; font-weight: 700; color: #fff; background: color-mix(in srgb, var(--tint) 55%, #12141d); }
+.met-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.met-card.dead .met-face { filter: grayscale(1); opacity: 0.7; }
+.met-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.met-text h4 { margin: 0; font-size: 17px; color: var(--gold-bright); }
+.met-text p { margin: 0 0 6px; }
+.met-title { font-size: 14px; opacity: 0.8; }
+.met-look { font-size: 15px; line-height: 1.4; }
+.met-facts { margin: 0; font-size: 14px; }
+.met-facts div { display: flex; gap: 6px; }
+.met-facts dt { opacity: 0.7; white-space: nowrap; }
+.met-facts dt::after { content: " :"; }
+.met-facts dd { margin: 0; }
