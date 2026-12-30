@@ -459,6 +459,18 @@ def _absent_gestures(snapshot: dict[str, Any], called: frozenset[str] = frozense
         r"reste en retrait|détourné|levé|baissé|reculé|arrête|suit le groupe|marche|emboîte|accompagne)\b", re.I)
 
 
+_RE_NEXT_UP = re.compile(r"^\W*(?:c['’]est\s+)?(?:à|au\s+tour\s+de)\s+[\w'’ -]{2,40}?(?:\s+(?:de\s+jouer|d['’]agir))?\s*[.!]?\s*$", re.I)
+
+
+def _next_up(fight: dict[str, Any], just_played: str) -> str:
+    """Nom du héros à qui le combat passe la main, ou '' si personne ne change."""
+    order = fight.get("combatants") or []
+    if not fight.get("active") or not order:
+        return ""
+    actor = order[int(fight.get("turn_index") or 0) % len(order)]
+    return actor["name"] if actor["kind"] == "player" and actor["id"] != just_played and int(actor.get("hp") or 0) > 0 else ""
+
+
 class GMOrchestrator:
     """Coordonne llama-server en streaming, World Engine, RAG et FasterQwen3TTS sub-seconde."""
 
@@ -723,15 +735,13 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             clog_txt = (" | Journal combat: " + " ; ".join(recent_clog)) if recent_clog else ""
             combat_block = f"Round {combat.get('round', 1)}: " + " ; ".join(c_lines) + clog_txt
             combat_block += (
-                "\nMENACE : les ennemis libres se battent pour de bon. Montre ce que chacun fait CE tour (barrer la route, "
-                "encercler, frapper, viser), selon le rapport mécanique. Un déplacement n'est jamais une téléportation : décris "
-                "la distance, les obstacles et qui s'interpose. Respecte les distances données : « trop loin » = le coup n'a pas lieu. Aucun coup reçu ni blessure hors du rapport. "
+                "\nCOMBAT RAPIDE : raconte seulement les coups et les déplacements du rapport mécanique. Un ennemi sans action dans le "
+                "rapport n'est pas mentionné. Un déplacement n'est jamais une téléportation. Respecte les distances données : « trop loin » = le coup n'a pas lieu. Aucun coup reçu ni blessure hors du rapport. "
                 "Si un NOUVEL adversaire surgit, écris son nom exact dans [STATE] : \"enemies_join\": [\"Nom\"]."
             )
 
             if not any(f.startswith("🩸") for f in facts):
-                combat_block += ("\nPERSONNE N'A FRAPPÉ LES HÉROS CE TOUR : aucun coup ne les atteint. Tu peux montrer une menace, "
-                                 "une garde levée, jamais une arme qui touche.")
+                combat_block += ("\nPERSONNE N'A FRAPPÉ LES HÉROS CE TOUR : aucun coup ne les atteint.")
 
         facts_block = (
             " | ".join(facts)
@@ -1094,6 +1104,7 @@ MÉCANIQUE : {facts_block}"""
         ledger = props.Ledger(snapshot, facts or [], heard)
         gate.used = bool(interlocutor)  # Une parole directe est relue ailleurs, d'un seul bloc.
         held_intro = ""
+        held_line: tuple[dict[str, Any], str] | None = None  # Réplique tue en plein combat, dite seulement si le tour n'a rien d'autre.
         watch = blows.Watch(facts or [], [p["name"] for p in snapshot["players"]],
                             [c["name"] for c in fight.get("combatants") or [] if c["kind"] == "enemy"], bool(fight.get("active")))
         saved_messages: list[dict[str, Any]] = []
@@ -1340,7 +1351,9 @@ MÉCANIQUE : {facts_block}"""
             return None
 
         async def _emit_routed_sentence(piece: str, force_narrator: bool = False) -> None:
-            nonlocal omitted_gesture, opened, held_intro
+            nonlocal omitted_gesture, opened, held_intro, held_line
+            if budget.fight and _RE_NEXT_UP.search(piece or ""):
+                return  # Le jeu annonce lui-même le suivant, sans se tromper.
             # « L'horloge [clk_rituel] passe de 5/6 » : cuisine interne, pas du récit.
             if re.search(r"\b(?:clk|clue|node|npc|loc)_\w+", piece or ""):
                 return
@@ -1440,6 +1453,8 @@ MÉCANIQUE : {facts_block}"""
                 return
             opened = True
             if not budget.allow("narrator" if use_narrator else "npc", txt):
+                if not use_narrator and budget.fight and budget.empty and held_line is None:
+                    held_line = (dict(declared_speaker), txt)
                 return
 
             if use_narrator:
@@ -1464,6 +1479,10 @@ MÉCANIQUE : {facts_block}"""
             if held_intro and budget.empty:
                 line, held_intro = held_intro, ""
                 await _emit_routed_sentence(line, force_narrator=True)
+            if held_line and budget.empty and not blows.read(facts or []):
+                who, line = held_line
+                await _activate_voice(who["role"], who["speaker_id"], who["speaker_name"], who["emotion"])
+                await _publish_delta(line + " ")
 
         def already_talking() -> bool:
             return bool(cur_msg and cur_msg["text"].strip() and cur_msg["speaker_id"] == declared_speaker["speaker_id"])
@@ -1904,6 +1923,10 @@ MÉCANIQUE : {facts_block}"""
                 if coda and saved_messages:
                     await _activate_voice("npc", coda["id"], coda["name"], "pressant")
                     await _publish_delta(coda["says"] + " ")
+                    await _finish_current_speaker()
+                if saved_messages and (following := _next_up(fight, actual_pid)):
+                    await _activate_voice("narrator", "narrator", "Maître du Jeu", "vif")
+                    await _publish_delta(f"À {following} de jouer. ")
                     await _finish_current_speaker()
         except Exception as exc:
             logger.exception("Erreur pendant le stream LLM: %s", exc)
@@ -2728,6 +2751,7 @@ MÉCANIQUE : {facts_block}"""
                                 events=bool(turn_director_events), arriving=bool(goal or entered), choices=len(choices),
                                 trivial=not interlocutor and consequences.read_words(spoken)[1] == "banal",
                                 discovering=self._discovering(snapshot, player_text, goal, choices),
+                                talking=bool(interlocutor or meaning.to),
                                 level=consequences.weigh(player_text, victim, gesture)[0] if weight or gesture in (
                                     "attack", "seize", "execute") else 0)
 

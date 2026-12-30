@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from test_consequences import Scene  # noqa: E402
 
-from backend import blows, brevity, combat_intent, consequences, ending, party, visible  # noqa: E402
+from backend import blows, brevity, combat_intent, consequences, ending, gm_orchestrator, party, visible  # noqa: E402
 from backend.gm_orchestrator import _not_french  # noqa: E402
 
 
@@ -460,6 +460,31 @@ class LengthTests(Scene):
         self.assertGreater(brevity.plan("Je fouille la pièce.", []).words, simple)
         self.assertGreater(brevity.plan("J'attaque.", ["🏆 VICTOIRE !"]).words, simple)
         self.assertGreater(brevity.plan("Je vais au port.", [], arriving=True).words, simple)
+
+    def test_a_fight_goes_straight_to_the_result(self) -> None:
+        hit = "⚔️ Robert touche Gaspar avec Épée (jet 15 vs CA 12) et inflige 5 dégâts"
+        plain = brevity.plan("J'attaque Gaspar.", [hit], fighting=True)
+        self.assertLessEqual(plain.words, 24)
+        self.assertFalse(plain.allow("npc", "Tu vas mourir."))
+        self.assertIn("UNE seule phrase", plain.order())
+        down = brevity.plan("J'attaque Gaspar.", [hit + " — VAINCU !"], fighting=True)
+        crit = brevity.plan("J'attaque Gaspar.", [hit.replace("Robert", "COUP CRITIQUE ! Robert")], fighting=True)
+        over = brevity.plan("J'attaque Gaspar.", [hit, "🏆 VICTOIRE !"], fighting=True)
+        self.assertTrue(plain.words < down.words == crit.words < over.words)
+        fumble = brevity.plan("J'attaque Gaspar.", ["💥 ÉCHEC CRITIQUE ! Robert attaque Gaspar avec Épée (d20=1)"], fighting=True)
+        self.assertEqual(fumble.words, plain.words)
+        self.assertTrue(brevity.plan("Rends-toi, Gaspar !", [], fighting=True, talking=True).allow("npc", "Jamais."))
+        self.assertFalse(brevity.plan("Je vais au port.", [], fighting=True, arriving=True).fight)
+
+    def test_the_next_hero_is_named_only_when_the_turn_passes(self) -> None:
+        order = [{"id": "a", "name": "Robert", "kind": "player", "hp": 5}, {"id": "b", "name": "Lise", "kind": "player", "hp": 5}]
+        fight = {"active": True, "combatants": order, "turn_index": 1}
+        self.assertEqual(gm_orchestrator._next_up(fight, "a"), "Lise")
+        self.assertEqual(gm_orchestrator._next_up(fight, "b"), "")
+        self.assertEqual(gm_orchestrator._next_up({**fight, "active": False}, "a"), "")
+        for said in ("À Lise de jouer.", "C'est à Lise d'agir.", "À Lise."):
+            self.assertTrue(gm_orchestrator._RE_NEXT_UP.search(said), said)
+        self.assertFalse(gm_orchestrator._RE_NEXT_UP.search("À terre, Gaspar lâche son arme et recule."))
 
     async def test_leaks_are_silenced(self) -> None:
         self.alone()

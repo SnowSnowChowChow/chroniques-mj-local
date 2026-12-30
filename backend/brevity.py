@@ -27,6 +27,7 @@ class Budget:
     npc_sentences: int = 3
     npc_words: int = 45
     why: str = ""
+    fight: bool = False  # Un échange de coups : l'action, son résultat, et on passe au joueur suivant.
     free: bool = False  # Rien n'impose la longueur : le MJ choisit un format, le jeu en fixe la taille.
     _used: dict[str, list[int]] = field(default_factory=lambda: {"narrator": [0, 0], "npc": [0, 0]})
     _closed: set[str] = field(default_factory=set)
@@ -38,6 +39,8 @@ class Budget:
         count = len(re.findall(r"\w+(?:['’-]\w+)*", sentence))
         used = self._used[who]
         most, words = (self.sentences, self.words) if who == "narrator" else (self.npc_sentences, self.npc_words)
+        if not most:
+            return False
         if used[0] and (used[0] >= most or used[1] + count > words):
             self._closed.add(who)
             return False
@@ -56,6 +59,14 @@ class Budget:
             self.sentences, self.words, self.npc_sentences, self.npc_words = size
 
     def order(self) -> str:
+        if self.fight:
+            size = "UNE seule phrase courte" if self.sentences <= 2 and not self.why else f"{self.sentences} phrases courtes au maximum ({self.why})"
+            voices = ("Celui à qui le joueur parle répond en quelques mots, personne d'autre ne parle" if self.npc_sentences > 1 else
+                      "Une seule réplique de six mots au plus, si elle compte" if self.npc_sentences else
+                      "PERSONNE NE PARLE : n'écris aucun [PNJ], ni menace, ni moquerie")
+            return (f"LONGUEUR : combat rapide. {size}, {self.words - 4} mots au plus : qui frappe, et ce que le coup produit, riposte comprise. "
+                    f"Ce qui dépasse est supprimé. {voices}. Ni décor, ni bruit au loin, ni témoins, ni gestes sans effet, "
+                    "ni ce que la cible fait après le coup. N'annonce pas à qui de jouer, le jeu le dit.")
         if self.free:
             room = ("choisis d'abord le format et écris-le seul sur la première ligne, par exemple [FORMAT: expéditif]. "
                     + " ; ".join(f"{k} = {_HELP[k]}, récit de {v[0]} phrases et {v[1]} mots au plus" for k, v in FORMATS.items())
@@ -153,10 +164,31 @@ def refrains(texts: list[str], known: set[str]) -> list[str]:
     return [g for g, n in sorted(seen.items(), key=lambda kv: -kv[1]) if n >= 2][:5]
 
 
+_KEY = re.compile(r"(?<!ÉCHEC )CRITIQUE !|VAINCU|INCONSCIENT|Jets d'initiative|entre dans le combat")
+
+
+def _clash(facts: list[str], hits: int, *, busy: bool, events: bool, talking: bool) -> Budget:
+    """Un échange de coups tient en une phrase. Un moment fort en prend deux, la fin du combat trois."""
+    sentences, words, why = 2, 24, ""  # Deux phrases minuscules valent une phrase.
+    if any(f.startswith(_BIG) for f in facts):
+        sentences, words, why = 3, 48, "fin d'un combat ou reddition"
+    elif events:
+        sentences, words, why = 3, 48, "un événement en plus de l'action"
+    elif any(_KEY.search(f) for f in facts):
+        sentences, words, why = 2, 36, "un moment fort"
+    elif hits > 2 or busy:
+        sentences, words, why = 2, 36, "plusieurs actions à résoudre"
+    said = (2, 24) if talking else (1, 12) if why.startswith("fin") or events else (0, 0)
+    return Budget(sentences, words, *said, why=why, fight=True)
+
+
 def plan(text: str, facts: list[str], *, fighting: bool = False, events: bool = False, arriving: bool = False,
-         discovering: bool = False, choices: int = 0, level: int = 0, trivial: bool = False) -> Budget:
+         discovering: bool = False, choices: int = 0, level: int = 0, trivial: bool = False, talking: bool = False) -> Budget:
     """Place accordée au tour : une phrase pour un geste banal, un vrai récit quand il se passe beaucoup de choses."""
     said, why, room = text or "", [], 0
+    hits, parts = len(blows.read(facts)), len(combat_intent.affirmed_clauses(said))
+    if (fighting or hits) and not (discovering or arriving or choices):
+        return _clash(facts, hits, busy=parts >= 3 or bool(_READ.search(said) or _LOOK.search(said)), events=events, talking=talking)
     if any(f.startswith(_BIG) for f in facts):
         why, room = ["fin d'un combat ou grand tournant"], 3
     if discovering:
@@ -173,10 +205,8 @@ def plan(text: str, facts: list[str], *, fighting: bool = False, events: bool = 
         why, room = [*why, "un événement en plus de l'action"], room + 2
     if level >= 3:
         why, room = [*why, "un acte grave et ses conséquences"], room + 2
-    hits = len(blows.read(facts))
     if hits > 2:
         why, room = [*why, "plusieurs coups à raconter"], room + min(3, hits - 2)
-    parts = len(combat_intent.affirmed_clauses(said))
     if parts >= 3:
         why, room = [*why, "plusieurs actions à résoudre"], room + 1
     sentences = min(8, 2 + room)

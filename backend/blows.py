@@ -122,11 +122,17 @@ def _short_name(name: str) -> str:
 
 
 def untold(facts: list[str], story: str) -> str:
-    """Coups des adversaires que le récit a oubliés : la table doit savoir qu'elle a été attaquée."""
+    """Coups que le récit a oubliés : la table doit savoir si le héros a touché, et qui l'a attaquée."""
     said = re.split(r"(?<=[.!?…])\s+", story or "")
     lines = []
     for b in read(facts):
-        if b["hero"] or any(_spoken(b["by"], s) and (_CLASH.search(s) or _IMPACT.search(s) or _MISS.search(s)) for s in said):
+        if b["hero"]:
+            # Un récit qui ne parle d'aucun coup ne dit pas si le héros a touché.
+            if not any(_spoken(b["by"], s) or _spoken(b["on"], s) or _CLASH.search(s) or _IMPACT.search(s) or _MISS.search(s) or _WOUND.search(s)
+                       for s in said):
+                lines.append(_truth(b))
+            continue
+        if any(_spoken(b["by"], s) and (_CLASH.search(s) or _IMPACT.search(s) or _MISS.search(s)) for s in said):
             continue
         by, on = _short_name(b["by"]), _short_name(b["on"])
         lines.append(f"{by} riposte, mais son coup manque {on}." if not b["hit"] else
