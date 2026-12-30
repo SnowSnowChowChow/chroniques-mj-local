@@ -27,6 +27,7 @@ import numpy as np
 import soundfile as sf
 
 from .config import AUDIO_CACHE_DIR, VOICE_FX_PRESETS, VOICE_SPEAKERS, VOICES_DIR, settings
+from .silences import Silences
 from .voice_bank import voice_bank
 
 logger = logging.getLogger("chroniques.tts")
@@ -250,7 +251,7 @@ class TTSService:
             sp = speaker if speaker in VALID_SPEAKERS else "Ryan"
 
         cache_sig = hashlib.sha1(
-            f"v4|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
+            f"v5|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
         ).hexdigest()[:16]
         final_wav = AUDIO_CACHE_DIR / f"tts_{cache_sig}.wav"
         if final_wav.exists() and final_wav.stat().st_size > 1000:
@@ -331,7 +332,7 @@ class TTSService:
                     wavs, sr = model.generate_custom_voice(**kwargs)
 
             sample_rate = int(sr)
-            audio = np.asarray(wavs[0], dtype=np.float32)
+            audio = Silences(sample_rate)(np.asarray(wavs[0], dtype=np.float32), last=True)
             peak = float(np.max(np.abs(audio))) if audio.size else 0.0
             if peak > 0.98:
                 audio = audio * (0.95 / peak)
@@ -432,7 +433,7 @@ class TTSService:
         utterance_id = uuid.uuid4().hex[:10]
 
         cache_sig = hashlib.sha1(
-            f"v4s|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
+            f"v5s|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
         ).hexdigest()[:16]
         final_wav = AUDIO_CACHE_DIR / f"tts_{cache_sig}.wav"
 
@@ -557,8 +558,9 @@ class TTSService:
                             gen = model.generate_custom_voice_streaming(**kwargs)
 
                         c_idx = 0
+                        cut = Silences()
                         for chunk_np, sr, meta in gen:
-                            arr = np.asarray(chunk_np, dtype=np.float32).reshape(-1)
+                            arr = cut(chunk_np, last=bool((meta or {}).get("is_final", False)))
                             if arr.size == 0:
                                 continue
                             sample_rate = int(sr)
