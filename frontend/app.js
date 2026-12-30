@@ -1436,6 +1436,9 @@
         )
         .join("");
     };
+    // Une voix absente de la liste s'affiche telle quelle, au lieu de passer pour la première de la liste.
+    const missingOpt = (sel) => (speakers.some((v) => v.id === sel || v.id === LEGACY_MAP[sel])
+      ? "" : `<option value="${escapeHtml(sel)}" selected>${escapeHtml(sel)}</option>`);
     const fxOpts = (sel) =>
       Object.entries(fxPresets)
         .map(([k, v]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${escapeHtml(v.label)}</option>`)
@@ -1447,8 +1450,8 @@
         <button class="btn-icon" id="previewNarratorBtn" title="Tester la voix du Narrateur">🔊</button>
       </div>
       <div class="voice-mini-controls">
-        <select id="narrSpeakerSel">${spOpts(narr.speaker)}</select>
-        <select id="narrFxSel">${fxOpts(narr.fx || "narrator")}</select>
+        <select id="narrSpeakerSel" aria-label="Voix du Maître du Jeu">${spOpts(narr.speaker)}${missingOpt(narr.speaker)}</select>
+        <select id="narrFxSel" aria-label="Effet sur la voix du Maître du Jeu">${fxOpts(narr.fx || "narrator")}</select>
       </div>
     `;
     const saveNarr = async () => {

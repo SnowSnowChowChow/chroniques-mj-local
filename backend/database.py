@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .config import DB_PATH
+from .voice_bank import voice_bank
 
 
 def new_id(prefix: str = "") -> str:
@@ -496,10 +497,10 @@ class Database:
     def _row_campaign(self, row: sqlite3.Row) -> dict[str, Any]:
         d = dict(row)
         d["combat"] = _jload(d.pop("combat_json", "{}"), {"active": False})
-        d["narrator_voice"] = _jload(
+        d["narrator_voice"] = voice_bank.table_narrator(_jload(
             d.pop("narrator_voice_json", "{}"),
             {"speaker": "Ryan", "style": "Ton cinématique et posé", "fx": "narrator"},
-        )
+        ))
         d["director_meta"] = _jload(d.pop("director_meta_json", "{}"), {})
         return d
 

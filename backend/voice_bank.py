@@ -465,9 +465,8 @@ class VoiceBankManager:
 
     def reload(self) -> None:
         """Recharge le catalogue des 200 voix, `bank.json` et tout `.wav`/`.npz` présent dans `data/voice_bank/`."""
-        self._entries.clear()
-        self._catalog.clear()
-        self._npz_cache.clear()
+        entries: dict[str, dict[str, Any]] = {}
+        catalog: dict[str, dict[str, Any]] = {}
         preset_map = {p["id"]: p for p in ALL_VOICE_PRESETS}
 
         saved_entries: dict[str, dict[str, Any]] = {}
@@ -511,9 +510,9 @@ class VoiceBankManager:
                 "locked": npz_p.exists(),
                 "custom": False,
             }
-            self._catalog[vid] = merged
+            catalog[vid] = merged
             if wav_p.exists() or npz_p.exists():
-                self._entries[vid] = merged
+                entries[vid] = merged
 
         # 2. Ajouter les voix personnalisées (non présentes dans les 200 presets)
         custom_ids = set(saved_entries.keys()) | {p.stem for p in self.bank_dir.glob("*.wav")} | {p.stem for p in self.bank_dir.glob("*.npz")}
@@ -549,8 +548,11 @@ class VoiceBankManager:
                 "locked": npz_p.exists(),
                 "custom": True,
             }
-            self._catalog[vid] = merged
-            self._entries[vid] = merged
+            catalog[vid] = merged
+            entries[vid] = merged
+
+        # Remplacées d'un coup : une réplique lue pendant le rechargement trouve toujours sa voix.
+        self._entries, self._catalog, self._npz_cache = entries, catalog, {}
 
     def sync_to_database(self, db: Any) -> int:
         """Synchronise l'ensemble du catalogue (200+ voix & archétypes physiques) dans la table SQLite `voice_catalog`."""
@@ -585,6 +587,13 @@ class VoiceBankManager:
     def narrator_voice(self) -> str:
         """La voix du narrateur choisie pour la table, ou vide si elle n'est pas installée."""
         return NARRATOR_VOICE if self._entries.get(NARRATOR_VOICE, {}).get("locked") else ""
+
+    def table_narrator(self, saved: dict[str, Any]) -> dict[str, Any]:
+        """La voix du narrateur d'une partie : celle de la table, sauf si quelqu'un en a choisi une à l'écran."""
+        voice = self.narrator_voice()
+        if not voice or saved.get("chosen"):
+            return saved
+        return {**saved, "speaker": voice, "fx": self._entries[voice].get("default_fx") or "titan"}
 
     def list_catalog(self) -> list[dict[str, Any]]:
         """Retourne les 200+ voix du catalogue complet (verrouillées ou non)."""

@@ -1652,6 +1652,7 @@ async def update_narrator_voice(campaign_id: str, req: UpdateNpcVoiceRequest) ->
                 "speaker": req.voice_speaker,
                 "style": req.voice_style,
                 "fx": req.voice_fx,
+                "chosen": True,
             }
         },
     )
