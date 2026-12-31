@@ -43,6 +43,18 @@ class ToneTests(unittest.TestCase):
         self.assertEqual(tones.split("Le pont est fermé (depuis hier)."), ("", "Le pont est fermé (depuis hier)."))
         self.assertEqual(tones.split("(Bram) Le pont est fermé."), ("", "(Bram) Le pont est fermé."))
 
+    def test_a_feeling_repeated_later_is_not_spoken_either(self) -> None:
+        for raw, line in (
+            ("(effrayé) La porte a cédé. (effrayé) Ils sont partis. (effrayé) Je dormais…", "La porte a cédé. Ils sont partis. Je dormais…"),
+            ("La porte a cédé. [en colère] Dehors !", "La porte a cédé. Dehors !"),
+            ("(vexée) Tant pis. (vexée)", "Tant pis."),
+            ("(triste) Il est parti (triste). Voilà.", "Il est parti. Voilà."),
+            ("(neutre) « Entrez. (joyeux) Buvez ! »", "Entrez. Buvez !"),
+            ("(neutre) Le pont est fermé (depuis hier). C'est *vraiment* long.", "Le pont est fermé (depuis hier). C'est *vraiment* long."),
+        ):
+            self.assertEqual(npc_dialogue.spoken_line(raw), line, raw)
+        self.assertEqual(tones.split("(vexée) Tant pis.")[0], "vexée")
+
     def test_a_voice_without_tones_keeps_its_own_print(self) -> None:
         with patch.object(tones, "TONES_DIR", Path(self.enterContext(tempfile.TemporaryDirectory()))):
             self.assertEqual(tones.prompt("voix", "peur"), (None, ""))

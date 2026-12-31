@@ -41,10 +41,13 @@ BODY: dict[str, tuple[float, float, float, float, float, float]] = {
     "tristesse": (0.16, 4.6, 0.08, -3.0, -4.0, 0.0),
 }
 
-ASK = (" Commence TOUJOURS ta réponse par ce que ton personnage ressent à cet instant, entre parenthèses, un seul mot parmi : "
+ASK = (" Commence TOUJOURS ta réponse par ce que ton personnage ressent à cet instant, entre parenthèses, une seule fois, un seul mot parmi : "
        "neutre, effrayé, joyeux, moqueur, furieux, triste. Le mot vient de ce qui se passe et de ce qu'on te dit, pas de ton caractère "
        "habituel ; « neutre » si rien ne te touche. Exemple de forme : (neutre) Le pont est fermé.")
 _TAG = re.compile(r"^\s*(?:\[PNJ:[^\]]+\]\s*)?[«\"]?\s*[(\[*]+\s*([A-Za-zÀ-ÿ' ’-]{3,40}?)\s*[)\]*]+\s*[:,.]?\s*")
+
+# Le même mot répété plus loin. Une parenthèse de plusieurs mots (« depuis hier ») ou un nom propre font partie de la réplique.
+_AGAIN = re.compile(r"\s*([(\[*])\s*(en colère|[a-zà-ÿ][a-zà-ÿ'’-]{2,20})\s*[)\]*]\s*[:,]?")
 
 
 def of(emotion: str) -> str:
@@ -59,10 +62,16 @@ def split(answer: str) -> tuple[str, str]:
     if not found:
         return "", answer
     word = found[1].strip().lower()
-    if not of(word) and not re.match(r"neutre|calme", word):
+    if not of(word) and not re.match(r"neutre|calme", word) and not _AGAIN.fullmatch(f"({found[1].strip()})"):
         return "", answer
     quote = "«" if "«" in found[0] else '"' if '"' in found[0] else ""
     return word, quote + answer[found.end():]
+
+
+def bare(line: str) -> str:
+    """La réplique sans aucun mot d'émotion : le modèle le répète parfois devant chaque phrase."""
+    line = _AGAIN.sub(lambda m: m[0] if m[1] == "*" and not of(m[2]) else " ", split(line)[1])
+    return re.sub(r"([.!?…])\s+[.,](?=\s|$)", r"\1", re.sub(r"\s+([.,])", r"\1", re.sub(r"[ \t]{2,}", " ", line))).strip()
 
 
 def file_of(voice_id: str, tone: str) -> Path | None:

@@ -39,7 +39,7 @@ def straight(line, previous=""):
 
 def spoken_line(answer, question="", keep=3, words=0):
     # `words` : place totale. Une phrase de plus que `keep` est gardée si elle y tient, pour ne pas couper une idée.
-    line = re.sub(r"^\[PNJ:[^]]+\]\s*", "", tones.split(answer.strip())[1], flags=re.I)
+    line = re.sub(r"^\[PNJ:[^]]+\]\s*", "", tones.bare(answer.strip()), flags=re.I)
     line = line.split("[", 1)[0].strip()
     if not line:
         return ""
