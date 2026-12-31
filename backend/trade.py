@@ -13,7 +13,7 @@ from .database import new_id
 
 _SUM = attempts._SUM
 _N = r"(?:\d+|" + "|".join(sorted(party._NUMBERS, key=len, reverse=True)) + r")"
-_COINS = r"(?:pi[èe]ces?|po\b|[ée]cus?|or\b|d['’]or|couronnes?|deniers?|sous\b)"
+_COINS = r"(?:pi[èe]ces?|eurodollars?|eddies\b|€\$?|balles\b|po\b|[ée]cus?|or\b|d['’]or|couronnes?|deniers?|sous\b)"
 _BUY = re.compile(r"\b(?:(?:r)?ach[eè]t\w*|vend(?:s|ez|re|rais|riez)\b|command(?:e|er|ons)\b)", re.I)
 _PAY = re.compile(r"\b(?:pay(?:e|er|ons)\b|paie\b|r[èe]gl(?:e|er|ons)\b|voil[àa]|voici|tiens\b|tenez\b|prends?\b|prenez\b|(?:contre|pour|[ée]change\s+de)\s+" + _N + r"\b|"
                   r"(?:je|on)\s+(?:te\s+|vous\s+|lui\s+|t['’]en\s+)?(?:donne|offre|propose|file|tends?|pose|laisse)\b)", re.I)

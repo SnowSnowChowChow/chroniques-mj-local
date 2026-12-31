@@ -20,7 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import atlas, ending, feedback, guide, hero_sheet, llm_health, names, ready_heroes, rooms, srd, tv, visible
+from . import atlas, cyber, ending, feedback, guide, hero_sheet, llm_health, names, ready_heroes, rooms, srd, tv, visible
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
@@ -177,7 +177,7 @@ class ConnectionHub:
 
     async def broadcast(self, campaign_id: str, payload: dict[str, Any]) -> None:
         if payload.get("type") == "mechanics":
-            payload = {**payload, "facts": visible.facts(payload.get("facts"))}
+            payload = {**payload, "facts": [cyber.fit(f, cyber.world_of(db.get_campaign(campaign_id))) for f in visible.facts(payload.get("facts"))]}
             if not payload["facts"] and not payload.get("rolls"):
                 return  # Rien d'autre qu'une étape de scénario : ne rien annoncer du tout.
         routed = tv.screens.publish(campaign_id, payload)
@@ -478,6 +478,7 @@ async def get_system_info(request: Request) -> dict[str, Any]:
         "voice_samples": tts_service.list_voice_samples(),
         "player_templates": PLAYER_TEMPLATES,
         "rules": srd.catalog(),
+        "rules_cyber": srd.catalog(cyber.WORLD),
     }
     if not _is_gm(request):
         # Un téléphone n'a besoin ni des chemins de fichiers du PC, ni des réglages complets.
@@ -1011,6 +1012,9 @@ async def _party_changed(campaign_id: str, arrived: dict[str, Any] | None = None
 async def _join(request: Request, campaign_id: str, data: dict[str, Any]) -> dict[str, Any]:
     """Enregistre un héros et le donne à celui qui l'a demandé."""
     old = None if _is_gm(request) else db.player_of(campaign_id, _device(request))
+    level = int(((db.get_campaign(campaign_id) or {}).get("director_meta") or {}).get("start_level") or 1)
+    if level > 1 and (data.get("build") or {}).get("v"):
+        data = srd.raise_to(data, level)
     player = db.create_player(campaign_id, data)
     if _is_gm(request):
         db.play_from_table(player["id"])
@@ -1178,6 +1182,8 @@ async def create_player(request: Request, campaign_id: str, req: CreatePlayerReq
         if not _is_gm(request) and not _device(request):
             raise HTTPException(status_code=403, detail="Rechargez la page de la table, puis recommencez.")
         try:
+            if srd.CLASSES.get(req.class_id, {}).get("world", "") != cyber.world_of(db.get_campaign(campaign_id)):
+                raise srd.RuleError("Ce rôle n'existe pas dans ce monde. Rouvrez la création de héros.")
             sheet = srd.make_hero({**req.model_dump(), "skills": req.proficient_skills})
         except srd.RuleError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

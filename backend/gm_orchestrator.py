@@ -26,7 +26,7 @@ from .database import Database, new_id
 from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
 from .tts_service import tts_service
-from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, ending, guide, manner, names, npc_dialogue, off_game, party,
+from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, cyber, ending, guide, manner, names, npc_dialogue, off_game, party,
                props, recall, rooms, social_memory, souls, spellcraft, srd, topics, trade, tv, visible, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
@@ -263,7 +263,7 @@ def _healed_friend(snapshot: dict[str, Any], player: dict[str, Any] | None, text
     if not player or not any(i.get("kind") == "consumable" and i.get("heal") for i in player.get("inventory") or []):
         return ""
     clauses = [c.lower() for c in affirmed_clauses(text)
-               if re.search(r"\b(?:soign|gu[ée]ri|donn\w*\s+(?:ma|une)\s+potion)", c, re.IGNORECASE)]
+               if re.search(r"\b(?:soign|gu[ée]ri|inject\w*|donn\w*\s+(?:ma|une|mon|un)\s+(?:potion|stim)\w*)", c, re.IGNORECASE)]
     return next((p["id"] for p in snapshot.get("players") or []
                  if p["id"] != player["id"] and any(p["name"].split()[0].lower() in c for c in clauses)), "")
 
@@ -367,7 +367,7 @@ def _drunk_potion(player: dict[str, Any] | None, text: str) -> str:
     """Potion de la fiche que le héros boit en l'écrivant librement : elle doit soigner et disparaître."""
     if not player or _reality_notes(player, text):
         return ""
-    if not any(re.search(r"\b(?:je\s+|j['’])(?:bois|avale|vide|prends|utilise|me\s+soigne\s+avec)\b.*\b(?:potion|fiole|élixir|breuvage)", c, re.IGNORECASE)
+    if not any(re.search(r"\b(?:je\s+|j['’])(?:bois|avale|vide|prends|utilise|me\s+pique|injecte|me\s+soigne\s+avec)\b.*\b(?:potion|stims?|fiole|élixir|breuvage)", c, re.IGNORECASE)
                for c in affirmed_clauses(text)):
         return ""
     return next((str(i["name"]) for i in player.get("inventory") or []
@@ -471,6 +471,10 @@ def _next_up(fight: dict[str, Any], just_played: str) -> str:
     return actor["name"] if actor["kind"] == "player" and actor["id"] != just_played and int(actor.get("hp") or 0) > 0 else ""
 
 
+NEON = ("\nMONDE : futur cyberpunk. Aucune magie, aucun sort, aucune potion, aucune taverne médiévale. La monnaie est l'eurodollar, jamais la pièce d'or. "
+        "Les capacités des héros sont des implants, des programmes, des gadgets et des drogues de combat : raconte-les ainsi.")
+
+
 class GMOrchestrator:
     """Coordonne llama-server en streaming, World Engine, RAG et FasterQwen3TTS sub-seconde."""
 
@@ -518,7 +522,7 @@ class GMOrchestrator:
 
 UNIVERS : {camp['title']} ({camp['genre']} — {camp['tone']})
 LORE : {camp['world_lore']}
-TRAME SECRÈTE MJ (ne jamais divulguer directement) : {camp['gm_secret_plot']}
+TRAME SECRÈTE MJ (ne jamais divulguer directement) : {camp['gm_secret_plot']}{NEON if cyber.world_of(camp) else ""}
 
     FORMAT STRICT (streaming vocal temps réel) :
 {mechanics}
@@ -1751,7 +1755,8 @@ MÉCANIQUE : {facts_block}"""
                 await _append_spoken_delta(line)
             return False
 
-        # ===================== BOUCLE DE STREAMING LLM =====================
+        # ===================== BOUCLE DE STREAMING LLM ==============
+
         line_started_with_bracket = False
         header_resolved = False
 
@@ -1790,7 +1795,7 @@ MÉCANIQUE : {facts_block}"""
                 timings["t_first_token"] = round(time.perf_counter() - t_turn_start, 3)
                 return
             nonlocal meta_state_raw, meta_memory_raw, meta_suggestions_raw, held_intro
-            prompt, thinking = user_prompt, think
+            prompt, thinking = cyber.fit(user_prompt, cyber.world_of(snapshot["campaign"])), think
             while True:
                 source = llama_service.stream_chat(
                     system_prompt=system_prompt,

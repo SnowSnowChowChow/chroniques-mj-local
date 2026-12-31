@@ -4,7 +4,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from . import srd
+from . import cyber, srd
 from .database import Database
 
 
@@ -43,7 +43,7 @@ def offers(db: Database, campaign_id: str) -> list[dict[str, Any]]:
     camp = db.get_campaign(campaign_id) or {}
     taken = {p["name"].casefold() for p in db.list_players(campaign_id, everyone=True)}
     own = [{**copy.deepcopy(h), "scenario": True} for h in (camp.get("director_meta") or {}).get("ready_heroes") or []]
-    return [h for h in [*own, *READY_HEROES] if h["name"].casefold() not in taken]
+    return [h for h in [*own, *(cyber.READY_HEROES if cyber.world_of(camp) else READY_HEROES)] if h["name"].casefold() not in taken]
 
 
 def card(hero: dict[str, Any]) -> dict[str, Any]:

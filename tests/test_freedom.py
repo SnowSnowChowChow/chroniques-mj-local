@@ -435,7 +435,7 @@ class EndingTests(Room):
                 self.dice(20)
                 for n in self.db.list_npcs(cid):
                     self.db.update_npc(n["id"], {"is_alive": False, "hp": 0})
-                for _ in range(8):
+                for _ in range(14):  # Une longue histoire a plus d'étapes à la file.
                     for node in self.db.list_story_nodes(cid):
                         if node["status"] in ("locked", "resolved") or node["node_type"] == "climax":
                             continue

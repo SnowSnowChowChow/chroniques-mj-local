@@ -1257,6 +1257,7 @@ def instantiate_scenario_pack(
             "gm_secret_plot": norm["gm_secret_plot"],
             "day": 1,
             "time_of_day": norm["time_of_day"],
+            **({"world_minutes": max(0, min(1439, _to_int(norm["start_minutes"], 1110)))} if norm.get("start_minutes") is not None else {}),
             "weather": norm["weather"],
             "source_scenario": source_label,
             "director_meta": {
@@ -1271,6 +1272,11 @@ def instantiate_scenario_pack(
                 # Facultatif : objectifs successifs ({"flag", "text"}) et personnages dont une scène ne peut se passer.
                 "goals": [g for g in norm.get("goals") or [] if isinstance(g, dict)],
                 "needs": norm.get("needs") if isinstance(norm.get("needs"), dict) else {},
+                # Facultatif aussi : niveau de départ, actes fermés, fins prévues, drapeau gagné par un combat.
+                "start_level": max(1, min(5, _to_int(norm.get("start_level"), 1))),
+                "gated": bool(norm.get("gated")),
+                "endings": [e for e in norm.get("endings") or [] if isinstance(e, dict) and e.get("text")],
+                "win_flags": {str(n.get("node_key")): str(n["win_flag"]) for n in pack.get("story_nodes") or [] if isinstance(n, dict) and n.get("win_flag")},
             },
             "narrator_voice": {
                 "speaker": narr_sp,

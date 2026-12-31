@@ -27,7 +27,7 @@ from typing import Any, Callable
 import numpy as np
 from PIL import Image
 
-from . import build_images, tv
+from . import build_images, cyber, tv
 from .config import DB_PATH, settings
 from .database import Database
 from .default_campaign import PLAYER_TEMPLATES
@@ -66,11 +66,22 @@ CLASSES = (
     (r"ingenieu\w*|artificie\w*|mecanicien\w*|forgeron\w*", "an engineer in a thick leather apron with tools"),
     (r"guerrie\w*|soldat\w*|chevalie\w*|mercenaire\w*|garde", "a seasoned warrior in chainmail and a leather harness"),
 )
+# Tenues d'un monde de néons et d'implants.
+FUTURE_CLASSES = (
+    (r"solo", "a veteran mercenary in heavy grey tactical body armour with glowing seams"),
+    (r"chrome\w*", "a street brawler with two massive chrome cybernetic arms and a sleeveless armoured vest"),
+    (r"infiltre\w*", "a stealth operative in a matte black plated infiltration suit with thin neon lines"),
+    (r"nomade\w*", "a desert road nomad in a worn armoured leather biker jacket, scarf and goggles"),
+    (r"netrunner\w*", "a hacker in a dark padded netrunner suit with thin glowing cables plugged into the neck and a wrist computer"),
+    (r"medtech\w*", "a street medic in a white armoured vest with a faded red cross, syringes on the belt"),
+    (r"techie\w*", "a tinkerer engineer in an armoured work apron full of tools, a tiny drone on the shoulder"),
+    (r"rockeu\w*", "a rebel rock singer in a studded armoured stage jacket with an electric guitar on the back"),
+)
 WEAPONS = (
     (r"hach\w*", "an axe"), (r"dagues?|couteaux?|poignards?", "a dagger"), (r"arbaletes?", "a crossbow"),
     (r"arcs?", "a bow"), (r"masses?|gourdins?|massues?", "a mace"), (r"marteaux?|maillets?", "a hammer"),
     (r"lances?|hallebardes?|piques?", "a spear"), (r"batons?|baguettes?|sceptres?", "a wooden staff"),
-    (r"epees?|rapieres?|lames?|sabres?|cimeterres?", "a sword"), (r"pistolets?|fusils?|blasters?", "a firearm"),
+    (r"lames? de bras", "nothing, long blades sliding out of the metal forearms"), (r"epees?|rapieres?|lames?|sabres?|cimeterres?|katanas?", "a sword"), (r"pistolets?|fusils?|blasters?", "a firearm"),
 )
 # Le peintre suit mal une description en français : les mots d'apparence les plus courants lui sont traduits.
 WORDS = tuple((re.compile(rf"\b(?:{fr})\b", re.I), en) for fr, en in (
@@ -222,8 +233,11 @@ def order(player: dict[str, Any], genre: str = "", told: list[str] | None = None
     name, body = _species(player.get("race", ""))
     race, job = _clean(player.get("race"), 40), _clean(player.get("archetype"), 40)
     flat = tv.plain(job)
-    outfit = next((d for words, d in CLASSES if re.search(rf"\b(?:{words})\b", flat)), "")
-    if future or not outfit:
+    neon = cyber.world_of({"genre": genre})
+    if future and not name:
+        name, body, race = "humain", "human", ""
+    outfit = next((d for words, d in (FUTURE_CLASSES if neon else CLASSES) if re.search(rf"\b(?:{words})\b", flat)), "")
+    if future and not neon or not outfit:
         outfit = f"an adventurer whose trade is « {job or 'aventurier'} », dressed accordingly"
     bag = player.get("inventory") or []
     held = next((tv.plain(i.get("name", "")) for i in bag if i.get("kind") == "weapon" and i.get("equipped")), "")
@@ -248,7 +262,7 @@ def order(player: dict[str, Any], genre: str = "", told: list[str] | None = None
     parts.append("Fully clothed with the chest covered, head and face fully visible.")
     green_job = not dressed and re.search(r"\b(?:druid\w*|rodeu\w*)\b", flat)
     key = background(f"{'green ' if green_job else ''}{look}", name)
-    style = STYLE.format(world="Dark science-fiction" if future else "Dark fantasy", key=key)
+    style = STYLE.format(world="Cyberpunk, neon-lit, high-tech science-fiction" if neon else "Dark science-fiction" if future else "Dark fantasy", key=key)
     return {"prompt": " ".join(parts).replace("  ", " ") + " " + style, "key": key}
 
 
@@ -698,7 +712,7 @@ def presets() -> list[tuple[str, dict[str, Any]]]:
     try:
         from .ready_heroes import READY_HEROES, sheet
 
-        heroes += [sheet(h) for h in READY_HEROES]
+        heroes += [sheet(h) for h in [*READY_HEROES, *cyber.READY_HEROES]]
     except ImportError:
         pass
     if DB_PATH.is_file():
@@ -724,7 +738,7 @@ def main() -> int:
         for n, (stem, who) in enumerate(todo, 1):
             began = time.time()
             painter.open()
-            item = commission(painter, who)
+            item = commission(painter, who, "Cyberpunk" if str(who.get("class_id", "")).startswith("cy_") else "")
             paint_hero(painter, item, zlib.crc32(stem.encode()) + (int(began) if args.redo else 0), stem)
             print(f"[{n}/{len(todo)}] {stem} {who.get('name', '')} ({time.time() - began:.0f} s)", flush=True)
     finally:

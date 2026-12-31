@@ -83,7 +83,7 @@ _DOUSE = re.compile(r"\b[ée]tein\w*|\b(?:jett?|vers|lanc)\w*\s+(?:de\s+l['’]e
 
 
 # Marchander : réclamer plus, moins cher ou une avance, sans forcément dire « je négocie ».
-_SUM = re.compile(r"\b(?P<n>\d+|" + "|".join(sorted(party._NUMBERS, key=len, reverse=True)) + r")\s+(?:pi[èe]ces?|po\b|[ée]cus?|d['’]or|or\b|couronnes?|"
+_SUM = re.compile(r"\b(?P<n>\d+|" + "|".join(sorted(party._NUMBERS, key=len, reverse=True)) + r")\s*(?:pi[èe]ces?|eurodollars?|eddies\b|€\$?|balles\b|po\b|[ée]cus?|d['’]or|or\b|couronnes?|"
                   r"deniers?|sous\b|par\s+(?:personne|t[êe]te)|chacun)", re.I)
 _EACH = re.compile(r"\b(?:par\s+(?:personne|t[êe]te|h[ée]ros)|chacun)", re.I)
 _TOO_LITTLE = re.compile(r"\b(?:pas|gu[èe]re)\s+(?:assez|suffisant|beaucoup)|\btrop\s+(?:peu|cher|ch[èe]re|maigre)|\binsuffisant", re.I)

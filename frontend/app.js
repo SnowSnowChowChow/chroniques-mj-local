@@ -595,7 +595,9 @@
       $("locDanger").textContent = `Danger ${loc.danger_level}/5`;
 
       const locMap = Object.fromEntries(state.snapshot.locations.map((l) => [l.id, l]));
-      const exits = (loc.connections || []).map((id) => locMap[id]).filter(Boolean);
+      // Un scénario en actes garde des lieux fermés : le PC, visible de la table, ne les montre pas non plus.
+      const open = camp.director_meta?.gated && !state.snapshot.combat?.active ? new Set((state.snapshot.guide?.ways || []).map((w) => w.id)) : null;
+      const exits = (loc.connections || []).filter((id) => !open || open.has(id)).map((id) => locMap[id]).filter(Boolean);
       $("sceneExits").innerHTML = exits
         .map((ex) => `<button class="exit-btn" data-move="${ex.id}">🧭 Aller : ${escapeHtml(ex.name)}</button>`)
         .join("");
@@ -646,7 +648,7 @@
       </ul>
       ${list("Vos actes marquants :", end.deeds)}
       ${list("Ils ne sont plus là :", end.fallen)}
-      ${list("Héros :", end.heroes.map((h) => `${h.name}, niveau ${h.level}, ${h.gold} pièces d'or${h.alive ? "" : ", mort"}`))}`;
+      ${list("Héros :", end.heroes.map((h) => `${h.name}, niveau ${h.level}, ${h.gold} ${window.Heroes.words().money}${h.alive ? "" : ", mort"}`))}`;
   }
 
   function renderPartyAndSheet() {
@@ -686,7 +688,7 @@
             <div class="hp-bar-wrap"><div class="hp-bar-fill ${hpClass}" style="width:${pct}%"></div></div>
             <div class="pj-meta-row">
               <span>❤️ ${p.hp}/${p.hp_max} PV</span>
-              <span>🪙 ${p.gold} or · ✨ ${p.xp} XP</span>
+              <span>🪙 ${p.gold} ${window.Heroes.words().coin} · ✨ ${p.xp} XP</span>
             </div>
           </div>
         `;
@@ -1168,11 +1170,11 @@
       <div class="combat-actions-box">
         <button class="btn btn-gold btn-sm" id="btnCombatAttack" ${lock}>⚔️ Attaquer</button>
         <button class="btn btn-outline btn-sm" id="btnCombatDefend" ${lock}>🛡️ Se défendre</button>
-        <button class="btn btn-outline btn-sm" id="btnCombatHeal" ${lock}>🧪 Potion soin</button>
+        <button class="btn btn-outline btn-sm" id="btnCombatHeal" ${lock}>${window.Heroes.words().potion}</button>
         <button class="btn btn-danger btn-sm" id="btnCombatFlee" ${lock}>🏃 Fuir</button>
       </div>
       ${window.Heroes.combatButtons(waiting)}
-      <label class="muted" style="display:block;margin-top:6px;">Potion ou sort d'aide pour
+      <label class="muted" style="display:block;margin-top:6px;">${window.Heroes.words().remedy}
         <select id="healTargetSelect">${healOptions}</select>
       </label>
       <div class="muted" style="margin-top:8px;font-size:11.5px;">
@@ -1234,8 +1236,8 @@
     $("btnCombatHeal").onclick = () => {
       const target = state.snapshot.players.find((p) => p.id === $("healTargetSelect").value);
       const self = !target || target.id === state.selectedPlayerId;
-      sendTextAction(self ? "Je bois une potion de soin !" : `Je fais boire une potion de soin à ${target.name} !`,
-                     "combat_item", target?.id || null, "potion");
+      sendTextAction(self ? window.Heroes.words().drink : `${window.Heroes.words().give} ${target.name} !`,
+                     "combat_item", target?.id || null, window.Heroes.words().item);
     };
     $("btnCombatFlee").onclick = () => sendTextAction("Je tente de rompre le combat et de fuir !", "combat_flee");
   }
@@ -1484,7 +1486,7 @@
         const gmNpcBox = state.showGmSpoilers
           ? `<div class="gm-secret-box">
                <div><strong>Combat :</strong> ${Number(n.hp)}/${Number(n.hp_max)} PV, CA ${Number(n.ac)}, attaque +${Number(n.attack_bonus)}, dégâts ${escapeHtml(n.damage_dice)}</div>
-               ${(n.inventory || []).length || n.gold ? `<div><strong>Porte :</strong> ${escapeHtml([...(n.inventory || []).map((i) => i.name), ...(n.gold ? [`${n.gold} or`] : [])].join(", "))}</div>` : ""}
+               ${(n.inventory || []).length || n.gold ? `<div><strong>Porte :</strong> ${escapeHtml([...(n.inventory || []).map((i) => i.name), ...(n.gold ? [`${n.gold} ${window.Heroes.words().coin}`] : [])].join(", "))}</div>` : ""}
                ${n.motivations ? `<div><strong>Veut :</strong> ${escapeHtml(n.motivations)}</div>` : ""}
                ${n.knows ? `<div><strong>Sait :</strong> ${escapeHtml(n.knows)}</div>` : ""}
                ${n.secrets ? `<div><strong>Cache :</strong> ${escapeHtml(n.secrets)}</div>` : ""}
@@ -1978,7 +1980,7 @@
     try {
       const info = await api("/api/system/info");
       state.system = info;
-      window.Heroes.setRules(info.rules);
+      window.Heroes.setRules(info.rules, info.rules_cyber);
       $("memoryMode").textContent = "Dernière recherche mémoire du serveur · " + (info.memory_mode || "en attente");
 
       const pOl = $("pillOllama");

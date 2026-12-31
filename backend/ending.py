@@ -16,6 +16,7 @@ HEADLINES = {
     "reussite": "Quête accomplie", "echec": "La menace l'a emporté", "abandon": "Une autre route", "mort": "Les héros sont tombés",
 }
 WAIT = 3  # Tours laissés à une conversation avant l'épilogue.
+LINGER = 8  # Tours passés dans un dénouement sans combat, où les héros n'ont plus qu'à choisir, avant de conclure.
 LOST_AFTER = 30  # Tours sans aucune découverte après une catastrophe : la quête est perdue pour de bon.
 
 _ABANDON = re.compile(
@@ -109,10 +110,12 @@ def settle(engine: Any, campaign_id: str) -> list[str]:
         foes = [str(e.get("name") if isinstance(e, dict) else e).casefold() for e in (node.get("encounter") or {}).get("enemies") or []]
         known = [npcs[f] for f in foes if f in npcs]
         beaten = node["node_key"] in won or bool(known) and not any(n["is_alive"] for n in known)
+        choosing = bool(meta.get("endings")) and not foes and node["status"] == "active" and node["location_id"] == guide.home(camp)
+        beaten = beaten or choosing
         calm = int(meta.get("final_calm", 0)) + 1 if beaten else 0
         if calm != int(meta.get("final_calm", 0)):
             db.update_campaign(campaign_id, {"director_meta": {**copy.deepcopy(meta), "final_calm": calm}})
-        if calm >= 3:
+        if calm >= (LINGER if choosing else 3):
             facts = engine.director.resolve_node(campaign_id, node["id"])[1]
             return facts + engine.director._complete_main_quest(campaign_id)
     return []
@@ -155,9 +158,13 @@ def prompt(engine: Any, campaign_id: str) -> str:
         "abandon": "Le groupe a tourné le dos à la quête : dis ce qu'elle est devenue sans lui.",
         "mort": "Tous les héros sont morts. Leur histoire s'arrête ici, avec dignité et sans détail cru.",
     }[kind]
+    flags = {f["flag_key"] for f in db.list_story_flags(campaign_id)}
+    planned = [str(e["text"]) for e in (camp.get("director_meta") or {}).get("endings") or [] if set(e.get("if") or []) <= flags]
     return (
         f"[ÉPILOGUE] C'EST LA FIN DE LA PARTIE. {how} Règle d'abord en une phrase ce que le joueur vient de faire, puis raconte l'épilogue "
         "au narrateur, en six à huit phrases : ce que deviennent les gens touchés, puis le lieu, puis chaque héros. Appuie-toi sur ces faits seulement. "
+        "Personne ne change de camp dans l'épilogue : aucune trahison, aucune mort et aucun retournement qui n'a pas été joué. "
+        + (f"Fin prévue par l'auteur, à suivre sauf si les héros ont fait autrement : {' '.join(planned)} " if planned else "")
         + (f"Actes marquants : {' ; '.join(_deeds(camp))}. " if _deeds(camp) else "")
         + (f"Morts : {', '.join(_fallen(db, campaign_id))}. " if _fallen(db, campaign_id) else "")
         + (f"Ils se souviendront : {', '.join(n['name'] + (' en bien' if int(n.get('relation', 0)) > 15 else ' en mal' if int(n.get('relation', 0)) < -15 else '') for n in near)}. " if near else "")

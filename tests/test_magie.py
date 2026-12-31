@@ -39,7 +39,7 @@ class Caster(_Fight):
 class CreationTests(_Scene):
     def test_every_class_and_species_makes_a_legal_hero(self) -> None:
         for cls, c in srd.CLASSES.items():
-            for species in srd.SPECIES:
+            for species in (s for s, v in srd.SPECIES.items() if v.get("world") == c.get("world")):
                 for kit in c["kits"]:
                     hero = srd.make_hero({"class_id": cls, "species_id": species, "kit": kit})
                     self.assertTrue(8 <= hero["ac"] <= 20 and 15 <= hero["hp"] <= 60, (cls, species, hero["ac"], hero["hp"]))
