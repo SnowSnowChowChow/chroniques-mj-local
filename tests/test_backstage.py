@@ -92,6 +92,10 @@ class RefusedTests(unittest.TestCase):
         for word in ("taser", "nanites", "cyberdeck"):
             self.assertEqual(relecture.invented([f"Le {word} claque."], relecture._game_words(), lambda t, w=word: [w]), [])
 
+    def test_the_judge_reads_gear_in_plain_french(self) -> None:
+        self.assertEqual(relecture.plain("Le stim agit, les Stims manquent, le cyberdeck chauffe."), "Le remède agit, les remèdes manquent, le clavier chauffe.")
+        self.assertEqual(relecture.plain("Il stimule la foule."), "Il stimule la foule.")
+
 
 if __name__ == "__main__":
     unittest.main()

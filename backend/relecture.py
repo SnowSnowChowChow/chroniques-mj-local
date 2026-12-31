@@ -30,6 +30,8 @@ _speller: Any = None
 _judge: Any = None
 _words = ""
 _META = re.compile(r"\[\s*(?:STATE|MEMORY|SUGGESTIONS?)\b", re.I)
+# Mots du jeu que le juge, nourri de français ordinaire, prend pour des erreurs : il lit leur équivalent courant.
+_PLAIN = {"stim": "remède", "stims": "remèdes", "cyberdeck": "clavier", "cyberdecks": "claviers"}
 _DICE = re.compile(r"\[\s*(?:ROLL|JET|COMBAT_)", re.I)
 
 
@@ -115,6 +117,10 @@ def invented(texts: list[str], known: str, faults: Callable[[str], list[str]]) -
     return out
 
 
+def plain(text: str) -> str:
+    return re.sub(r"\b(?:stim|cyberdeck)s?\b", lambda m: _PLAIN[m[0].casefold()], text, flags=re.I)
+
+
 def _game_words() -> str:
     """Pouvoirs, matériel et drogues du jeu : « taser » et « nanites » sont inconnus de Windows, pas des joueurs."""
     global _words
@@ -157,7 +163,7 @@ def _score(raw: str, known: str) -> float:
         return 0.0
     try:
         words = invented(texts, f"{known} {_game_words()}", _speller.faults) if _speller else []
-        worst = max(_judge.scores(texts)) if _judge else 0.0
+        worst = max(_judge.scores([plain(t) for t in texts])) if _judge else 0.0
     except Exception as exc:
         logger.warning("Relecture impossible, la réponse passe : %s", exc)
         return 0.0
