@@ -75,6 +75,7 @@ from .scenario_compiler import (
     load_scenario_pack_by_id,
 )
 from .stt_service import stt_service
+from . import tones
 from .tts_service import tts_service
 from .universe_generator import generate_custom_campaign
 from .voice_bank import VOICE_BANK_DIR, voice_bank
@@ -1626,6 +1627,7 @@ async def speak_message(campaign_id: str, message_id: str) -> dict[str, Any]:
         fx=fx,
         ref_audio=ref_audio,
         on_pcm_chunk=_on_pcm,
+        tone=tones.of(msg.get("emotion") or "") if msg["role"] == "npc" else "",
     )
     audio_url = res.get("audio_url", "")
     if audio_url:

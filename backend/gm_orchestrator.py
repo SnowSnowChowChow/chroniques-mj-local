@@ -25,6 +25,7 @@ from .config import settings
 from .database import Database, new_id
 from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
+from . import tones
 from .tts_service import tts_service
 from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, cyber, ending, guide, manner, names, npc_dialogue, off_game, party,
                props, recall, rooms, social_memory, souls, spellcraft, srd, talking, topics, trade, tv, visible, witness)
@@ -1161,6 +1162,7 @@ MÉCANIQUE : {facts_block}"""
                     fx=fx,
                     ref_audio=ref_audio,
                     on_pcm_chunk=_on_pcm,
+                    tone="" if job["role"] == "narrator" else tones.of(emotion),
                 )
 
                 audio_url = res.get("audio_url", "")
@@ -1235,6 +1237,7 @@ MÉCANIQUE : {facts_block}"""
         open_ways = guide.ways(self.engine, snapshot)
         stocked: set[str] = set()  # les PNJ dont la phrase de fin est déjà dite
         cues: list[dict[str, Any]] = []  # les PNJ que le récit fait réagir, avec leur intention
+        felt: dict[str, str] = {}  # ce que chaque PNJ ressent à ce tour : il finit sur le ton où il a commencé
 
         # Phrases récentes (6 derniers messages MJ/PNJ) pour bloquer le perroquet mot-pour-mot
         recent_sentences_norm: set[str] = set()
@@ -1275,6 +1278,7 @@ MÉCANIQUE : {facts_block}"""
                 await tts_queue.put(
                     {
                         "message_id": cur_msg["id"],
+                        "role": cur_msg["role"],
                         "speaker_id": cur_msg["speaker_id"],
                         "speaker_name": cur_msg["speaker_name"],
                         "emotion": cur_msg["emotion"],
@@ -1314,6 +1318,7 @@ MÉCANIQUE : {facts_block}"""
             await _close_active_msg()
             rolls_here = rolls_for_first_msg if not first_msg_rolls_used else []
             first_msg_rolls_used = True
+            emotion = felt.get(sp_id) or emotion
             cur_msg = {
                 "id": new_id("msg"),
                 "role": role,
@@ -1612,6 +1617,7 @@ MÉCANIQUE : {facts_block}"""
                     line = await cast(cue, cue["hint"].strip(" .\n"), told)
                     if not line:
                         break
+                    felt[cue["id"]] = cue.get("felt", "")
                     await _set_declared_speaker(cue["role"], cue["id"], cue["name"], cue["emotion"])
                     await _append_spoken_delta(line, flush=True)
                     await _finish_current_speaker()
@@ -1777,6 +1783,7 @@ MÉCANIQUE : {facts_block}"""
                 for thinking in (think, 0):
                     answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
                                                       max_tokens=100 + 3 * budget.npc_words, temperature=0.55, think=thinking)
+                    felt[interlocutor["id"]] = tones.split(answer.strip())[0]
                     line = npc_dialogue.straight(npc_dialogue.spoken_line(blows.latin_only(answer), asked["paroles"],
                                                                           keep=budget.npc_sentences, words=0 if budget.fight else budget.npc_words), before)
                     if not npc_dialogue.broken(line) and (not admits or topics.delivered(admits, line, some=True)):
@@ -3381,6 +3388,7 @@ MÉCANIQUE : {facts_block}"""
             think = max(0, int(settings.get("llm_think_tokens", 0) or 0)) // 3
             answer = await llama_service.chat(system_prompt=system, user_prompt=user, max_tokens=100 + 3 * budget.npc_words,
                                               temperature=0.55, think=think)
+            cue["felt"] = tones.split(answer.strip())[0]
             line = npc_dialogue.spoken_line(blows.latin_only(answer), text, keep=budget.npc_sentences if asked else 2,
                                             words=budget.npc_words if asked and not budget.fight else 0)
             if npc_dialogue.broken(line):

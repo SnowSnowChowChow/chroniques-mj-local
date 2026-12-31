@@ -27,7 +27,8 @@ import numpy as np
 import soundfile as sf
 
 from .config import AUDIO_CACHE_DIR, VOICE_FX_PRESETS, VOICE_SPEAKERS, VOICES_DIR, settings
-from .silences import BREATH, Silences, room_for, spoken_parts
+from . import tones
+from .silences import BREATH, room_for, spoken_parts
 from .voice_bank import voice_bank
 
 logger = logging.getLogger("chroniques.tts")
@@ -46,6 +47,12 @@ def _voice_revision(bank_vid: str) -> str:
         return ""
     path = (voice_bank.get(bank_vid) or {}).get("npz_path")
     return str(Path(path).stat().st_mtime_ns) if path and Path(path).is_file() else ""
+
+
+def _voice_prompt(voice_id: str, tone: str, dtype: Any) -> tuple[dict[str, Any] | None, str]:
+    """L'empreinte de la voix, dans le ton voulu si elle l'a."""
+    prompt, text = tones.prompt(voice_id, tone, device="cuda", dtype=dtype)
+    return (prompt, text) if prompt else voice_bank.load_voice_clone_prompt(voice_id, device="cuda", dtype=dtype)
 
 
 class TTSService:
@@ -224,6 +231,7 @@ class TTSService:
         fx: str = "none",
         ref_audio: str = "",
         ref_text: str = "",
+        tone: str = "",
     ) -> dict[str, Any]:
         """Synthétise UNE phrase/segment court en un fichier WAV prêt à jouer immédiatement."""
         clean = _clean_text_for_tts(chunk)
@@ -251,7 +259,7 @@ class TTSService:
             sp = speaker if speaker in VALID_SPEAKERS else "Ryan"
 
         cache_sig = hashlib.sha1(
-            f"v6|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
+            f"v6|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}{tones.revision(bank_vid, tone)}|{clean}".encode("utf-8")
         ).hexdigest()[:16]
         final_wav = AUDIO_CACHE_DIR / f"tts_{cache_sig}.wav"
         if final_wav.exists() and final_wav.stat().st_size > 1000:
@@ -277,7 +285,7 @@ class TTSService:
                 for part in spoken_parts(clean):
                     est_max_tokens = room_for(part)
                     if actual_mode == "qwen3_bank":
-                        vcp, bank_ref_text = voice_bank.load_voice_clone_prompt(bank_vid, device="cuda", dtype=dtype)
+                        vcp, bank_ref_text = _voice_prompt(bank_vid, tone, dtype)
                         if vcp is not None:
                             wavs, sr = model.generate_voice_clone(
                                 text=part,
@@ -286,9 +294,8 @@ class TTSService:
                                 voice_clone_prompt=vcp,
                                 non_streaming_mode=True,
                                 max_new_tokens=est_max_tokens,
-                                temperature=0.45,
                                 top_k=20,
-                                top_p=0.82,
+                                **tones.freedom(bank_vid, tone),
                                 repetition_penalty=1.08,
                             )
                         else:
@@ -334,7 +341,7 @@ class TTSService:
                         wavs, sr = model.generate_custom_voice(**kwargs)
                     if sounds:
                         sounds.append(np.zeros(int(sr * BREATH), dtype=np.float32))
-                    sounds.append(Silences(int(sr))(np.asarray(wavs[0], dtype=np.float32), last=True))
+                    sounds.append(tones.Acting(tone, int(sr))(np.asarray(wavs[0], dtype=np.float32), last=True))
 
             sample_rate = int(sr)
             audio = np.concatenate(sounds)
@@ -385,6 +392,7 @@ class TTSService:
         fx: str = "none",
         ref_audio: str = "",
         ref_text: str = "",
+        tone: str = "",
     ) -> dict[str, Any]:
         """Synthèse simple (utilisée pour les tests vocaux et phrases courtes)."""
         loop = asyncio.get_running_loop()
@@ -397,6 +405,7 @@ class TTSService:
             fx,
             ref_audio,
             ref_text,
+            tone,
         )
 
     async def stream_utterance_pcm(
@@ -408,6 +417,7 @@ class TTSService:
         ref_audio: str = "",
         ref_text: str = "",
         on_pcm_chunk: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        tone: str = "",
     ) -> dict[str, Any]:
         """Streaming audio sub-seconde (~0.33s avant le 1er paquet 0.8s PCM16) via FasterQwen3TTS."""
         clean = _clean_text_for_tts(text)
@@ -438,7 +448,7 @@ class TTSService:
         utterance_id = uuid.uuid4().hex[:10]
 
         cache_sig = hashlib.sha1(
-            f"v6s|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
+            f"v6s|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}{tones.revision(bank_vid, tone)}|{clean}".encode("utf-8")
         ).hexdigest()[:16]
         final_wav = AUDIO_CACHE_DIR / f"tts_{cache_sig}.wav"
 
@@ -505,7 +515,7 @@ class TTSService:
                         for part_no, part in enumerate(parts, 1):
                             est_max_tokens = room_for(part)
                             if actual_mode == "qwen3_bank":
-                                vcp, bank_ref_text = voice_bank.load_voice_clone_prompt(bank_vid, device="cuda", dtype=dtype)
+                                vcp, bank_ref_text = _voice_prompt(bank_vid, tone, dtype)
                                 if vcp is not None:
                                     gen = model.generate_voice_clone_streaming(
                                         text=part,
@@ -514,9 +524,8 @@ class TTSService:
                                         voice_clone_prompt=vcp,
                                         non_streaming_mode=True,
                                         max_new_tokens=est_max_tokens,
-                                        temperature=0.45,
                                         top_k=20,
-                                        top_p=0.82,
+                                        **tones.freedom(bank_vid, tone),
                                         repetition_penalty=1.08,
                                         chunk_size=chunk_tokens,
                                     )
@@ -565,9 +574,9 @@ class TTSService:
                                     kwargs["instruct"] = instruct.strip()
                                 gen = model.generate_custom_voice_streaming(**kwargs)
 
-                            cut, breath = Silences(), part_no > 1
+                            act, breath = tones.Acting(tone), part_no > 1
                             for chunk_np, sr, meta in gen:
-                                arr = cut(chunk_np, last=bool((meta or {}).get("is_final", False)))
+                                arr = act(chunk_np, last=bool((meta or {}).get("is_final", False)))
                                 if arr.size == 0:
                                     continue
                                 sample_rate = int(sr)
@@ -632,7 +641,7 @@ class TTSService:
                     )
                 else:
                     # Repli propre sur synthèse bloc si backend standard sans streaming
-                    res = self._synthesize_single_chunk_sync(clean, sp, instruct, fx, ref_audio, ref_text)
+                    res = self._synthesize_single_chunk_sync(clean, sp, instruct, fx, ref_audio, ref_text, tone)
                     res["streamed"] = False
                     res["first_chunk_sec"] = res.get("elapsed_sec", 0.0)
                     result_box.update(res)

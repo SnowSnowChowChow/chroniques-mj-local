@@ -31,9 +31,13 @@ def spoken_parts(text: str, longest: int = LONGEST_PART) -> list[str]:
 
 
 class Silences:
-    """Retire le blanc du début et plafonne les trous du milieu. Un objet par réplique, un appel par paquet de son."""
+    """Retire le blanc du début et plafonne les trous du milieu. Un objet par réplique, un appel par paquet de son.
 
-    def __init__(self, sr: int = 24000) -> None:
+    `long` : durée visée des vraies pauses ; `short` : silence ajouté aux petites, en secondes. Une bouche fermée n'est pas une pause.
+    """
+
+    def __init__(self, sr: int = 24000, long: float = 0.0, short: float = 0.0) -> None:
+        self.long, self.short = long, short
         self.step = sr // 100
         self.rest = np.zeros(0, dtype=np.float32)
         self.lead: list[np.ndarray] | None = []  # avant le premier mot
@@ -53,9 +57,16 @@ class Silences:
                 if self.loud > 0.01:
                     out, self.lead = self.lead, None
                 continue
-            self.quiet = self.quiet + 1 if level < max(0.003, self.loud * 0.03) else 0
-            if self.quiet <= LONGEST:
-                out.append(frame)
+            if level < max(0.003, self.loud * 0.03):
+                self.quiet += 1
+                if self.quiet <= LONGEST:
+                    out.append(frame)
+                continue
+            heard, self.quiet = self.quiet / 100, 0
+            more = max(0.0, self.long - heard) if heard >= 0.24 else self.short if heard >= 0.12 else 0.0
+            if more:
+                out.append(np.zeros(int(more * 100) * self.step, dtype=np.float32))
+            out.append(frame)
         if last and len(self.rest):
             out.append(self.rest)
             self.rest = self.rest[:0]
