@@ -35,6 +35,9 @@ class RefusedTurn(Room):
         facts = ["💨 Gaspar attaque Robert de la Tour Noire (jet 4 vs CA 13) mais manque son coup !"]
         self.assertEqual(blows.untold(facts, "La lame entre dans le bras de Gaspar."), "Gaspar riposte, mais son coup manque Robert.")
         self.assertEqual(blows.untold(facts, "Gaspar riposte dans le vide."), "")
+        pair = ["⚔️ Robert touche Gaspar avec Épée (jet 15 vs CA 12) et inflige 5 dégâts", "💨 Gaspar attaque Lise (jet 6 vs CA 14) mais manque son coup !"]
+        self.assertEqual(blows.untold(pair, "Robert attaque Gaspar et le blesse."), "Gaspar riposte, mais son coup manque Lise.")
+        self.assertEqual(blows.untold(pair, "Robert blesse Gaspar, dont la lame passe à côté de Lise."), "")
         missed = ["🛡️ Robert attaque Gaspar avec Épée (jet 6 vs CA 14)"]
         self.assertEqual(blows.untold(missed, "Dehors, la pluie faiblit."), "Le coup de Robert manque Gaspar.")
 

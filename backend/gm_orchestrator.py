@@ -2771,6 +2771,8 @@ MÉCANIQUE : {facts_block}"""
             budget.npc_sentences, budget.npc_words = 4, 60
         elif interlocutor:
             budget.npc_sentences, budget.npc_words = min(3, budget.npc_sentences), min(50, budget.npc_words)
+        if budget.fight and not sure.get("secret"):
+            budget.npc_sentences, budget.npc_words = min(2, budget.npc_sentences), min(24, budget.npc_words)  # On ne discute pas longtemps l'arme à la main.
         if goal and not started_in_combat:
             guide.gather(self.engine, campaign_id, goal["id"])  # Ceux dont la scène a besoin y sont avant le récit de l'arrivée.
         awaiting = [n["id"] for n in self.db.list_npcs(campaign_id) if goal and n["location_id"] == goal["id"] and n["is_alive"]]

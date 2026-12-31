@@ -174,7 +174,7 @@ def _clash(facts: list[str], hits: int, *, busy: bool, events: bool, talking: bo
     if any(f.startswith(_BIG) for f in facts):
         sentences, words, why = 3, 48, "fin d'un combat ou reddition"
     elif events:
-        sentences, words, why = 3, 48, "un événement en plus de l'action"
+        sentences, words, why = 2, 36, "une phrase pour l'action, une pour l'événement"
     elif any(_KEY.search(f) for f in facts):
         sentences, words, why = 2, 36, "un moment fort"
     elif hits > 2 or busy:

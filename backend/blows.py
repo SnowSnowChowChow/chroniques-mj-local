@@ -121,6 +121,9 @@ def _short_name(name: str) -> str:
     return name.split()[0] if len(name.split()) > 2 else name
 
 
+_BACK = re.compile(r"\b(?:ripost|r[ée]pliqu|contre-attaqu)\w*", re.I)
+
+
 def untold(facts: list[str], story: str) -> str:
     """Coups que le récit a oubliés : la table doit savoir si le héros a touché, et qui l'a attaquée."""
     said = re.split(r"(?<=[.!?…])\s+", story or "")
@@ -132,7 +135,9 @@ def untold(facts: list[str], story: str) -> str:
                        for s in said):
                 lines.append(_truth(b))
             continue
-        if any(_spoken(b["by"], s) and (_CLASH.search(s) or _IMPACT.search(s) or _MISS.search(s)) for s in said):
+        # « Robert attaque Gaspar et le blesse » ne raconte pas le coup de Gaspar contre Lise.
+        struck = any(h["hero"] and h["on"] == b["by"] and h["by"] != b["on"] for h in read(facts))
+        if any(_spoken(b["by"], s) and (not struck or _spoken(b["on"], s) or _BACK.search(s)) and (_CLASH.search(s) or _IMPACT.search(s) or _MISS.search(s)) for s in said):
             continue
         by, on = _short_name(b["by"]), _short_name(b["on"])
         lines.append(f"{by} riposte, mais son coup manque {on}." if not b["hit"] else
