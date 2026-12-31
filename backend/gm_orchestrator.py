@@ -27,7 +27,7 @@ from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
 from . import tones
 from .tts_service import tts_service
-from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, cyber, ending, guide, manner, names, npc_dialogue, off_game, party, relecture,
+from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, cyber, ending, escort, guide, manner, names, npc_dialogue, off_game, party, relecture,
                props, recall, rooms, social_memory, souls, spellcraft, srd, talking, topics, trade, tv, visible, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
@@ -2536,6 +2536,22 @@ MÉCANIQUE : {facts_block}"""
             facts.extend(party.light(snapshot["players"], spoken))
             if choices:
                 party.show_ways(self.db, campaign_id, loc_id)
+        # « Emmène-nous là-bas », « on te suit » : celui qui sait mène vraiment le groupe, les autres disent non sans bouger.
+        escorted = None
+        if action_type == "narrative" and player and int(player["hp"]) > 0 and not (
+                gesture or friend_hit or looting or shared or entered or quotes or started_in_combat):
+            escorted = escort.wanted(self.engine, snapshot, spoken, interlocutor or attempts.facing(snapshot, actual_pid))
+        if escorted and not escorted.refusal:
+            facts.extend(escort.start(self.engine, campaign_id, escorted))
+            goal, choices, called, interlocutor = escorted.place, [], None, None
+            turn_director_events.append(escort.order(escorted))
+            snapshot = self.engine.get_snapshot(campaign_id)
+            await _emit({"type": "mechanics", "rolls": [], "facts": facts})
+            await _emit({"type": "state_update", "state": snapshot})
+        elif escorted:
+            goal = None  # Il refuse : le groupe n'arrive pas là-bas pour autant.
+            if not interlocutor:
+                turn_director_events.append(escort.order(escorted))
         # Le jeu rend son verdict avant le récit : impossible, réussi, ou joué aux dés.
         attempt = attempts.Attempt("impossible", why_not=f"{missing['name']} n'est pas ici") if missing else None
         if feat and not (gesture or friend_hit or looting or shared or interlocutor or quotes or facts):
@@ -2580,6 +2596,10 @@ MÉCANIQUE : {facts_block}"""
                 snapshot = self.engine.get_snapshot(campaign_id)
                 await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
                 await _emit({"type": "state_update", "state": snapshot})
+        if not escorted and interlocutor and not outcome and not (quotes or started_in_combat):
+            escorted = escort.asked_way(self.engine, snapshot, spoken, interlocutor)
+        if escorted and (escorted.refusal or escorted.offer) and interlocutor and not outcome:
+            outcome = escort.order(escorted)
         # 3. Si action de combat explicite via bouton UI → exécution déterministe immédiate (0 ms LLM)
         if not friend_hit and action_type in ("combat_attack", "combat_item", "combat_defend", "combat_flee") and (snapshot.get("combat") or {}).get("active"):
             old_round = int((snapshot.get("combat") or {}).get("round", 1))
@@ -3107,6 +3127,8 @@ MÉCANIQUE : {facts_block}"""
                 campaign_id, state_patch, player_text, had_failed_roll=had_failed)
             # Une destination proposée par le modèle doit être joignable, et on ne voyage pas en plein combat.
             wanted = goal
+            if escorted and not wanted:
+                state_patch.pop("move_to_location", None)
             goal = self.engine.find_location(campaign_id, str(state_patch.get("move_to_location") or ""))
             if goal and not wanted and rooms.inside(snapshot["campaign"]) and (entered or not combat_intent.moves(player_text)):
                 goal = None  # Le groupe vient de s'isoler : le récit ne le ramène pas dans la salle.
@@ -3311,6 +3333,7 @@ MÉCANIQUE : {facts_block}"""
                 self.engine, campaign_id, scene_before, player_text, saved_messages, facts, actor=actual_pid,
                 paid=bool(looting or shared or traded) or any(_to_int(u.get("gold_delta")) for u in state_patch.get("player_updates") or [] if isinstance(u, dict))))
         rooms.tidy(self.engine, campaign_id)
+        escort.settle(self.engine, campaign_id, escorted)
         stag_facts, _ = ([], []) if quotes else self.engine.director.finalize_turn(
             campaign_id,
             made_progress=(made_story_progress or bool(turn_director_events) or combat_just_ended),
