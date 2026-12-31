@@ -11,7 +11,7 @@ from typing import Any
 
 from . import combat_intent, social_memory
 from .config import settings
-from .story_director import affirmed_clauses
+from .story_director import affirmed_clauses, home
 
 # Relation perdue par la victime (si elle vit), puis par chaque témoin.
 _VICTIM_LOSS = {1: 4, 2: 10, 3: 15, 4: 30, 5: 50}
@@ -237,6 +237,17 @@ def _run_away(engine: Any, campaign_id: str, npc: dict[str, Any]) -> str:
     return exits[0]["name"] if exits else ""
 
 
+def _sworn_foe(engine: Any, campaign_id: str, camp: dict[str, Any], npc: dict[str, Any], under_way: str = "") -> bool:
+    """Hostile, et attendu ici par l'auteur dans un combat qui n'a pas encore été gagné. Un prisonnier n'en est plus un.
+    `under_way` : le combat prévu qui se jouait avant ce coup, peut-être gagné par ce coup même."""
+    if int(npc.get("relation", 0)) >= 0 or npc.get("held") or npc["id"] in engine.captives(campaign_id):
+        return False
+    won = (camp.get("director_meta") or {}).get("encounters_won") or []
+    return any(node["location_id"] == home(camp) and node["status"] != "locked" and (node["node_key"] == under_way or node["node_key"] not in won) and npc["name"] in {
+        str(e.get("name") if isinstance(e, dict) else e) for e in (node.get("encounter") or {}).get("enemies") or []}
+        for node in engine.db.list_story_nodes(campaign_id))
+
+
 def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str, Any], text: str, *,
           gesture: str = "", target: dict[str, Any] | None = None, rolls: list[dict[str, Any]] | None = None,
           act: tuple[int, str] | None = None) -> tuple[list[dict[str, Any]], list[str], str]:
@@ -262,6 +273,9 @@ def apply(engine: Any, campaign_id: str, before: dict[str, Any], hero: dict[str,
     aside = bool(victim) and victim["id"] not in {c["id"] for c in combat_before.get("combatants") or []}
     if combat_before.get("active") and not combat_before.get("opened_by") and gesture != "execute" and not aside:
         return [], [], ""  # Les héros se défendent : ce n'est pas un crime.
+    if gesture in ("attack", "seize") and victim and _sworn_foe(
+            engine, campaign_id, camp, now.get(victim["id"]) or victim, str(combat_before.get("encounter_key") or "") if combat_before.get("active") else ""):
+        return [], [], ""  # Il est venu se battre : tirer le premier ne choque aucun allié.
 
     level, kind = act or weigh(text, victim, gesture, bool(dead))
     captives = engine.captives(campaign_id)

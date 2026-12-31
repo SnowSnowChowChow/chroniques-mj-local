@@ -294,7 +294,7 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
             if raw.get("somme") and not _SUM.search(text):
                 raw["somme"] = 0  # Une somme que le joueur n'a pas dite.
             act = Act(raw["action"], people.get(raw.get("personne")), str(raw.get("objet") or ""), "" if place == NOWHERE else place, int(raw.get("somme") or 0))
-            act.who = _exactly(list(people.values()), act.who, text, act.kind in ("frapper", "maîtriser", "menacer", "voler"))
+            act.who = _exactly(list(people.values()), act.who, text, act.kind in ("frapper", "maîtriser", "menacer", "voler", "lancer un sort"))
             if act.kind == "aller" and (spot := _spelled([l["name"] for l in snapshot["locations"]], text)):
                 # Un lieu dit en toutes lettres l'emporte sur celui que le modèle a choisi ; celui où l'on est déjà n'est pas un départ.
                 act.place = "" if spot == (snapshot.get("current_location") or {}).get("name") else spot
@@ -383,7 +383,9 @@ def _spelled(names: list[str], text: str) -> str:
 def _exactly(people: list[dict[str, Any]], who: dict[str, Any] | None, text: str, aimed: bool = False) -> dict[str, Any] | None:
     """« J'attaque Loup gris » alors que le modèle a choisi Loup noir : à prénom égal, le nom complet dit par le joueur l'emporte."""
     said = _spelled([p["name"] for p in people], text)
-    if said and (aimed if not who else who["name"] != said and _first(who).casefold() == said.split()[0].casefold()):
+    # Viser quelqu'un en toutes lettres et en toucher un autre, que personne n'a nommé : jamais.
+    if said and (aimed if not who else who["name"] != said and (
+            _first(who).casefold() == said.split()[0].casefold() or aimed and not _said(who, text))):
         return next(p for p in people if p["name"] == said)
     return who
 

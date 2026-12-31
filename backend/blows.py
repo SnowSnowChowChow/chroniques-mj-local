@@ -15,7 +15,7 @@ _DODGED = re.compile(r"^💨 (.+?) attaque (.+?) \(jet .*manque son coup")
 
 _MISS = re.compile(
     r"\b(?:fend\w*|tranch\w*|frapp\w*|fouett\w*|déchir\w*|bala\w*|rencontr\w*|mord\w*|travers\w*|perc\w*)\s+(?:que\s+)?(?:de\s+)?(?:l['’]air|le\s+vide)\b|"
-    r"\bdans\s+le\s+vide\b|\bmanqu\w*\s+(?:sa\s+cible|son\s+coup|de\s+peu|complètement|le\s+gobelin)|\brat(?:e|ent)\s+(?:sa|son|de|le|la)\b|"
+    r"\bdans\s+le\s+vide\b|\bmanqu\w*\s+(?:sa\s+cible|son\s+coup|de\s+peu|complètement|le\s+gobelin)|\brat(?:e|ent)\s+(?:(?:sa|son|de|le|la)\b|(?-i:[A-ZÉ])\w+)|"
     r"\besquiv\w*|\beffleur\w*|\bsans\s+(?:le\s+|la\s+|les\s+|l['’])?(?:toucher|blesser|atteindre|entamer)\b|"
     r"\bévit\w*\s+(?:le\s+coup|la\s+lame|l['’]attaque|de\s+justesse)|\bpass\w*\s+(?:à\s+côté|au-dessus)|\bparv?e?n?\w*\s+à\s+(?:parer|esquiver)|"
     r"\bricoch\w*|\b(?:balles?|rafales?|tirs?|projectiles?)\b[^.;]{0,30}?\bse\s+perd\w*|"

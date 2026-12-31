@@ -265,6 +265,20 @@ def sought(snapshot: dict[str, Any], text: str) -> dict[str, Any] | None:
     return None
 
 
+_CARE = re.compile(r"\b(?:soign\w*|recou[ds]\w*|rafistol\w*|gu[ée]ri\w*|remettre?\s+(?:sur\s+pied|debout|d['’]aplomb))", re.I)
+
+
+def cared_for(engine: Any, campaign_id: str, npc: dict[str, Any], text: str) -> list[str]:
+    """« Tu peux nous soigner ? » à quelqu'un dont la fiche dit qu'il soigne les blessés : c'est fait, pour de vrai."""
+    if not _CARE.search(text or "") or not re.search(r"\bsoign\w*\s+(?:gratuitement\s+)?les\s+blessés", npc.get("knows") or "", re.I) or int(
+            npc.get("relation", 0)) < 0:
+        return []
+    if all(int(p["hp"]) >= int(p["hp_max"]) for p in engine.db.list_players(campaign_id)):
+        return []
+    engine.rest_party(campaign_id, "long")
+    return [f"💚 {npc['name']} soigne tout le groupe : chacun retrouve tous ses PV et toutes ses capacités."]
+
+
 def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, Any] | None:
     """Où le joueur emmène le groupe, quand il le dit clairement et que le chemin est connu."""
     camp, here = snapshot["campaign"], snapshot.get("current_location") or {}

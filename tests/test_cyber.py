@@ -4,12 +4,13 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from test_consequences import FightScene as _Fight, Scene as _Scene  # noqa: E402
 from test_revision_v35 import AccessTests as _Access  # noqa: E402
 
-from backend import blows, cyber, ending, hero_art, ready_heroes, spellcraft, srd  # noqa: E402
+from backend import attempts, blows, consequences, cyber, ending, hero_art, party, ready_heroes, spellcraft, srd  # noqa: E402
 
 NEON = {"genre": "Cyberpunk"}
 FANTASY_WORDS = r"pi[èe]ces? d.or|sort\b|magi|elfe|\bnain|potion|clerc|dieu"
@@ -129,6 +130,80 @@ class StoryTests(_Scene):
         self.meta(endings=[{"if": [], "text": "Fin."}], final_calm=0)
         turns = [bool(ending.settle(self.engine, self.cid)) for _ in range(ending.LINGER)]
         self.assertEqual(turns, [False] * (ending.LINGER - 1) + [True])
+
+    def test_saying_it_is_over_ends_the_last_scene(self) -> None:
+        for n in self.db.list_story_nodes(self.cid):
+            self.db.update_story_node(n["id"], {"node_type": "clue"})
+        self.db.upsert_story_node(self.cid, {"node_key": "n_fin", "title": "Et maintenant ?", "location_id": self.here, "node_type": "climax", "status": "active"})
+        self.meta(endings=[{"if": [], "text": "Fin."}], final_calm=0)
+        said = "On quitte la tour, c'est fini."
+        self.assertEqual([bool(ending.settle(self.engine, self.cid, said)) for _ in range(3)], [False, False, True])
+
+    def test_the_foe_named_in_full_is_the_one_hit(self) -> None:
+        from backend import understand
+        drone, boss = {"id": "a", "name": "Drone de garde"}, {"id": "b", "name": "Irma"}
+        self.assertEqual(understand._exactly([drone, boss], boss, "Je lance une surtension sur Drone de garde.", True), drone)
+        self.assertEqual(understand._exactly([drone, boss], boss, "Je pousse Irma sur Drone de garde.", True), boss)
+
+
+class ByHandTests(_Scene):
+    """Un passage qui se joue aux dés n'est jamais offert par le MJ."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        camp = self.db.get_campaign(self.cid)
+        self.db.update_campaign(self.cid, {"director_meta": {**camp["director_meta"], "gated": True}})
+        node = self.db.list_story_nodes(self.cid)[0]
+        self.db.update_story_node(node["id"], {"location_id": camp["current_location_id"], "status": "active", "node_type": "scene", "clues": [
+            {"id": "clue_herse", "text": "La herse remonte grâce au boîtier rouillé", "flag": "herse_levee", "skill": "Technologie", "dc": 12},
+            {"id": "clue_foule", "text": "Un homme attend dans la foule", "flag": "homme_vu", "skill": "Perception", "dc": 12}]})
+
+    def test_the_gesture_is_recognised_and_a_question_is_not(self) -> None:
+        tried = attempts.by_hand(self.engine, self.cid, "Je pirate le boîtier de la herse.")
+        self.assertEqual((tried.skill, tried.dc, tried.extra["clue"]), ("Technologie", 12, "clue_herse"))
+        for other in ("Est-ce qu'on peut pirater le boîtier ?", "Je pirate le téléphone.", "Je regarde la herse."):
+            self.assertIsNone(attempts.by_hand(self.engine, self.cid, other), other)
+
+    def test_the_way_opens_only_on_a_success(self) -> None:
+        hero = self.db.list_players(self.cid)[0]
+        for won in (False, True):
+            tried = attempts.by_hand(self.engine, self.cid, "Je pirate le boîtier de la herse.")
+            with patch.object(self.engine, "execute_skill_check", return_value=({"success": won, "skill": "Technologie", "total": 1}, "jet")):
+                attempts.resolve(self.engine, self.cid, hero, tried, "", self.engine.get_snapshot(self.cid))
+            self.assertEqual("herse_levee" in {f["flag_key"] for f in self.db.list_story_flags(self.cid)}, won)
+
+    def test_a_healer_really_heals(self) -> None:
+        hero, npc = self.db.list_players(self.cid)[0], self.db.list_npcs(self.cid)[0]
+        self.db.update_player(hero["id"], {"hp": 1})
+        ask = lambda knows: party.cared_for(self.engine, self.cid, {**npc, "relation": 10, "knows": knows}, "Tu peux nous soigner ?")  # noqa: E731
+        self.assertEqual(ask("Il vend des clous."), [])
+        self.assertEqual(self.db.get_player(hero["id"])["hp"], 1)
+        self.assertTrue(ask("Il soigne les blessés."))
+        self.assertEqual(self.db.get_player(hero["id"])["hp"], hero["hp_max"])
+
+    def test_shooting_first_at_a_sworn_foe_shocks_nobody(self) -> None:
+        camp, npc = self.db.get_campaign(self.cid), self.db.list_npcs(self.cid)[0]
+        self.db.update_story_node(self.db.list_story_nodes(self.cid)[0]["id"], {"encounter": {"enemies": [npc["name"]]}})
+        foe = lambda **more: consequences._sworn_foe(self.engine, self.cid, camp, {**npc, **more})  # noqa: E731
+        self.assertTrue(foe(relation=-25))
+        self.assertFalse(foe(relation=10))
+        self.assertFalse(foe(relation=-25, held=True))
+        self.assertFalse(foe(relation=-25, name="Un passant"))
+        # Le coup qui le tue gagne aussi le combat : c'était quand même un combat, pas un meurtre.
+        key = self.db.list_story_nodes(self.cid)[0]["node_key"]
+        camp = {**camp, "director_meta": {**camp["director_meta"], "encounters_won": [key]}}
+        self.assertFalse(foe(relation=-25))
+        self.assertTrue(consequences._sworn_foe(self.engine, self.cid, camp, {**npc, "relation": -25}, key))
+
+    def test_a_heal_said_plainly_is_understood(self) -> None:
+        from backend import spellcraft, srd
+        medic = srd.raise_to(ready_heroes.sheet(next(h for h in cyber.READY_HEROES if "cy_trauma" in srd.known(srd.build_of(ready_heroes.sheet(h))))), 5)
+        self.assertEqual(spellcraft.wanted("J'injecte un trauma à Nova.", medic)[0], "cy_trauma")
+
+    def test_the_gm_cannot_give_it_away(self) -> None:
+        claimed = ["clue_herse", "clue_foule"]
+        self.assertEqual(attempts.unearned(self.engine, self.cid, claimed, []), ["clue_foule"])
+        self.assertEqual(attempts.unearned(self.engine, self.cid, claimed, [{"skill": "Technologie", "success": True}]), claimed)
 
 
 class PhoneTests(_Access):

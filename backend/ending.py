@@ -17,6 +17,7 @@ HEADLINES = {
 }
 WAIT = 3  # Tours laissés à une conversation avant l'épilogue.
 LINGER = 8  # Tours passés dans un dénouement sans combat, où les héros n'ont plus qu'à choisir, avant de conclure.
+_DONE = re.compile(r"\bc['’]est\s+(?:fini|termin[ée])\b|\b(?:on|nous)\s+(?:rentr\w*\s+(?:chez\s+nous|à\s+la\s+maison)|s['’]en\s+va)\b|\b(?:fin|bout)\s+de\s+l['’](?:histoire|aventure)\b", re.IGNORECASE)
 LOST_AFTER = 30  # Tours sans aucune découverte après une catastrophe : la quête est perdue pour de bon.
 
 _ABANDON = re.compile(
@@ -97,7 +98,7 @@ def judge(engine: Any, campaign_id: str, text: str = "") -> str:
     return kind
 
 
-def settle(engine: Any, campaign_id: str) -> list[str]:
+def settle(engine: Any, campaign_id: str, text: str = "") -> list[str]:
     """Dénouement gagné sur place mais jamais conclu par le MJ : le jeu s'en charge après trois tours de calme."""
     db = engine.db
     camp = db.get_campaign(campaign_id) or {}
@@ -115,7 +116,8 @@ def settle(engine: Any, campaign_id: str) -> list[str]:
         calm = int(meta.get("final_calm", 0)) + 1 if beaten else 0
         if calm != int(meta.get("final_calm", 0)):
             db.update_campaign(campaign_id, {"director_meta": {**copy.deepcopy(meta), "final_calm": calm}})
-        if calm >= (LINGER if choosing else 3):
+        done = choosing and calm >= 3 and any(_DONE.search(c) for c in affirmed_clauses(text))  # « On rentre, c'est fini » : la table a choisi.
+        if done or calm >= (LINGER if choosing else 3):
             facts = engine.director.resolve_node(campaign_id, node["id"])[1]
             return facts + engine.director._complete_main_quest(campaign_id)
     return []

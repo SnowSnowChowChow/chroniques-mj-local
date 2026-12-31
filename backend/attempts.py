@@ -372,6 +372,48 @@ def _clue(engine: Any, campaign_id: str, a: Attempt, text: str) -> dict[str, Any
     return max(found, key=lambda f: f[0])[1]
 
 
+# Ce que chaque compétence d'action sait faire. Avec un mot de l'indice, le geste est reconnu et joué aux dés.
+_FEATS = {
+    "technologie": ("INT", re.compile(r"\b(?:pirat|hack|trafiqu|bidouill|d[ée]sactiv|court-circuit|branch|connect|reprogramm|d[ée]verrouill|sabot|brouill|activ|bloqu|"
+                                      r"d[ée]tourn|ouvr|contr[ôo]l)\w*", re.I)),
+    "athlétisme": ("FOR", re.compile(r"\b(?:fonc|forc|d[ée]fonc|enfonc|pouss|soul[eè]v|charg|percut|[ée]cras|duel|bras\s+de\s+fer|affront|d[ée]fi)\w*", re.I)),
+    "acrobaties": ("DEX", re.compile(r"\b(?:saut|bondi|plong|gliss|[ée]lanc|slalom|acc[ée]l|braqu|vir|sem|esquiv|pilot|franchi)\w*", re.I)),
+    "escamotage": ("DEX", re.compile(r"\b(?:vol|d[ée]rob|subtilis|chip|piqu|fauch|chourav)\w*", re.I)),
+}
+
+
+def by_hand(engine: Any, campaign_id: str, text: str) -> Attempt | None:
+    """« Je pirate le boîtier de la rampe » : le passage prévu par l'auteur se joue aux dés, jamais offert. Scénarios en actes seulement."""
+    camp = engine.db.get_campaign(campaign_id) or {}
+    if not (camp.get("director_meta") or {}).get("gated") or "?" in (text or ""):
+        return None
+    clauses, found = affirmed_clauses(text), []
+    for node in engine.db.list_story_nodes(campaign_id):
+        if node["location_id"] != home(camp) or node["status"] == "locked":
+            continue
+        for c in node.get("clues") or []:
+            if not isinstance(c, dict) or c.get("found") or str(c.get("skill") or "").casefold() not in _FEATS:
+                continue
+            stat, verbs = _FEATS[str(c["skill"]).casefold()]
+            shared = max((len(_stems(said) & _stems(str(c["text"]))) for said in clauses if verbs.search(said)), default=0)
+            if shared:
+                found.append((shared, c, stat, node))
+    if not found:
+        return None
+    _, clue, stat, node = max(found, key=lambda f: f[0])
+    return Attempt("épreuve", stat, str(clue["skill"]), int(clue.get("dc") or 12), "Tenter le passage", extra={"clue": clue["id"], "node": node})
+
+
+def unearned(engine: Any, campaign_id: str, claimed: list[Any], rolls: list[dict[str, Any]]) -> list[Any]:
+    """Ce que le MJ note comme trouvé, sans les passages qui se jouent aux dés et que personne n'a réussis."""
+    if not ((engine.db.get_campaign(campaign_id) or {}).get("director_meta") or {}).get("gated"):
+        return claimed
+    skill = {str(c.get("id")): str(c.get("skill") or "").casefold() for n in engine.db.list_story_nodes(campaign_id)
+             for c in n.get("clues") or [] if isinstance(c, dict) and int(c.get("dc") or 0)}
+    won = {str(r.get("skill") or "").casefold() for r in rolls if r.get("success")}
+    return [c for c in claimed if (s := skill.get(str(c.get("id") if isinstance(c, dict) else c).strip("[] "), "")) not in _FEATS or s in won]
+
+
 def _stems(text: str) -> set[str]:
     return {w[:6] for w in re.findall(r"[^\W\d_]{4,}", (text or "").casefold())}
 
@@ -421,6 +463,19 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
         else:
             facts.append(f"👀 Pris sur le fait : {name} ne vole rien, et {(a.target or {}).get('name') or 'on'} l'a vu.")
         order = "Le vol a réussi, l'objet est déjà dans son sac et y reste." if won else "Le vol a raté et cela se voit."
+    elif a.kind == "épreuve":
+        node = a.extra["node"]
+        ahead = (node.get("encounter") or {}).get("enemies") or []
+        if won:
+            facts += engine.director.discover_clue(campaign_id, a.extra["clue"])[1]
+            order = "Le passage est GAGNÉ : montre ce geste réussir, en deux ou trois phrases vives, et ce qu'il ouvre."
+        elif ahead and node["node_key"] not in ((db.get_campaign(campaign_id) or {}).get("director_meta") or {}).get("encounters_won", []):
+            specs = [{"name": e} if isinstance(e, str) else dict(e) for e in ahead]
+            _, more, told = engine.start_combat(campaign_id, specs, reason=(node["encounter"].get("reason") or node["title"]), encounter_key=node["node_key"])
+            return [roll, *more], [*facts, *told], "Le geste RATE et les adversaires réagissent : montre les deux en deux phrases. Le combat commence."
+        else:
+            facts.append(f"✋ {name} n'y arrive pas. Il reste d'autres façons de faire.")
+            order = "Le geste RATE : montre pourquoi, en une phrase. Rien ne s'ouvre."
     elif a.kind == "eau":
         if won:
             facts.append(f"💧 {name} est à l'eau, tient bon et regagne le bord, trempé.")

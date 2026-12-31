@@ -820,6 +820,10 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                if combat_intent.moves(player_text) and not combat.get("active") else "")
             + (f"\n🔒 FERMÉ : {' ; '.join(sealed)}. Personne n'y entre et n'en voit l'intérieur ce tour-ci : si le joueur "
                "s'en approche, il bute sur un obstacle net et tu l'orientes vers un indice encore à découvrir ici." if sealed else "")
+            + (f"\n🔒 Le joueur veut aller ici : {barred}. C'est trop tôt : dis-le nettement, avec la vraie raison, ce qui manque au groupe : "
+               f"« {guide.goal(snapshot)} ». Ne parle pas de route ni de sortie." if (
+                   barred := next((n for n in sealed if not goal and guide.goal(snapshot) and combat_intent.moves(player_text)
+                                   and tv.plain(re.sub(r"^(?:L['’]|Le |La |Les )", "", n)) in tv.plain(player_text)), "")) else "")
             + ("\nDÉPLACEMENT : le trajet prend du temps et se voit. Les gens hostiles ou de garde réagissent avant l'arrivée "
                "(cri, poursuite, passage barré) ; passer devant eux demande un [ROLL] si aucun résultat n'est fourni."
                if combat_intent.moves(player_text) else "")
@@ -2306,6 +2310,8 @@ MÉCANIQUE : {facts_block}"""
             await _emit({"type": "gm_status", "status": "thinking", "detail": "Le MJ vous écoute…"})
             meaning = await understand.understand(snapshot, player, player_text)
             player_text = meaning.text or player_text
+            if srd.POWERS.get(spellcraft.wanted(spoken, player)[0], {}).get("kind") == "heal":
+                player_text = spoken  # « J'injecte un trauma à Nova » : le soin est dit en clair, la traduction ne peut que se tromper de cible.
             if interlocutor and meaning.text and any(a.kind not in understand.SPEECH for a in meaning.acts) and not spoken.lstrip().startswith("@"):
                 interlocutor = None  # « Karl, je t'attaque » : il parle, mais surtout il agit.
             elif not interlocutor and meaning.to and int(player["hp"]) > 0:
@@ -2346,6 +2352,8 @@ MÉCANIQUE : {facts_block}"""
 
         # Magie et capacités : lues sur la fiche, jamais inventées. Un refus ne coûte ni emplacement ni tour.
         spell, no_spell, thing, then = "", "", False, None
+        feat = attempts.by_hand(self.engine, campaign_id, spoken) if (
+            action_type == "narrative" and player and int(player["hp"]) > 0 and not (started_in_combat or interlocutor or friend_hit or missing)) else None
         if player and int(player["hp"]) > 0 and not interlocutor:
             if action_type == "cast":
                 spell = item_name or ""
@@ -2367,6 +2375,8 @@ MÉCANIQUE : {facts_block}"""
                         then = target
                     target = aimed
                     thing = power["who"] == "foe" and not aimed and bool(re.search(r"\b(?:sur|contre|vers|dans|pour)\b", player_text, re.I))
+            if feat and (no_spell or spell and (srd.POWERS[spell]["who"] == "scene" or srd.POWERS[spell]["who"] == "foe" and not target)):
+                spell = no_spell = ""  # Pirater la serrure prévue par l'auteur : c'est elle qui compte, pas le petit pouvoir.
             if spell or no_spell:
                 gesture, friend_hit = "cast" if spell else "", None
         elif action_type == "cast":
@@ -2507,11 +2517,15 @@ MÉCANIQUE : {facts_block}"""
             called = party.called(self.engine, snapshot, spoken)
             goal = None if entered else party.destination(self.engine, snapshot, player_text) or rooms.leaving(snapshot, player_text)
             choices = [] if goal or entered else party.crossroads(self.engine, snapshot, player_text)
+            if feat:
+                goal, choices = None, []
             facts.extend(party.light(snapshot["players"], spoken))
             if choices:
                 party.show_ways(self.db, campaign_id, loc_id)
         # Le jeu rend son verdict avant le récit : impossible, réussi, ou joué aux dés.
         attempt = attempts.Attempt("impossible", why_not=f"{missing['name']} n'est pas ici") if missing else None
+        if feat and not (gesture or friend_hit or looting or shared or interlocutor or quotes or facts):
+            attempt = feat
         if not attempt and action_type == "narrative" and player and int(player["hp"]) > 0 and not (
                 gesture or friend_hit or looting or shared or interlocutor or quotes or facts
                 or combat_intent.threatens(player_text) or _drunk_potion(player, player_text)):
@@ -2523,7 +2537,13 @@ MÉCANIQUE : {facts_block}"""
                 attempt = None
         # Marchander ou convaincre se joue aux dés, même en parlant directement à quelqu'un.
         outcome, traded = "", bool(attempt and attempt.kind == "achat")
-        if interlocutor and player and int(player["hp"]) > 0 and not started_in_combat and consequences.read_words(words)[1] not in ("insulte", "menace"):
+        if interlocutor and not started_in_combat and (healed := party.cared_for(self.engine, campaign_id, interlocutor, spoken)):
+            facts.extend(healed)
+            outcome = f"{interlocutor['name']} vient de soigner tout le groupe : il le dit en une phrase et ne refuse rien."
+            snapshot = self.engine.get_snapshot(campaign_id)
+            await _emit({"type": "mechanics", "rolls": rolls, "facts": facts})
+            await _emit({"type": "state_update", "state": snapshot})
+        elif interlocutor and player and int(player["hp"]) > 0 and not started_in_combat and consequences.read_words(words)[1] not in ("insulte", "menace"):
             tried = trade.read(snapshot, speech, interlocutor) or (None if trade.asks(speech) else attempts.read(words, snapshot, to=interlocutor))
             if tried and tried.kind in ("achat", "marchandage", "persuasion", *(("mensonge", "charme") if meaning.acts else ())) and (
                     (tried.target or {}).get("id") == interlocutor["id"] or meaning.acts and tried.extra.get("watch")):
@@ -3068,6 +3088,10 @@ MÉCANIQUE : {facts_block}"""
             if goal and goal["id"] in {c["id"] for c in choices}:
                 goal = None  # Le MJ a choisi un passage à la place du joueur.
                 state_patch.pop("move_to_location", None)
+            if goal and not wanted and goal["id"] != loc_id and not party._LEAVING.search(spoken) and (
+                    party._names_place(spoken, snapshot["locations"]) or {}).get("id") == loc_id:
+                goal = None  # « On va au bar » quand on y est déjà : le récit n'emmène pas le groupe ailleurs.
+                state_patch.pop("move_to_location", None)
             if wanted and not had_failed:
                 goal = wanted  # Le trajet demandé a bien lieu : le récit ne peut ni l'oublier ni l'annuler.
                 state_patch["move_to_location"] = wanted["id"]
@@ -3201,6 +3225,7 @@ MÉCANIQUE : {facts_block}"""
                          for c in n.get("clues") or [] if isinstance(c, dict)}
                 state_patch["clues_found"] = [c for c in state_patch["clues_found"] if topics.heard(
                     texts.get(str(c.get("id") if isinstance(c, dict) else c).strip("[] "), ""), aloud)]
+                state_patch["clues_found"] = attempts.unearned(self.engine, campaign_id, state_patch["clues_found"], [*rolls, *end_rolls])
             dir_facts, dir_events, dir_prog = self.engine.director.apply_director_intents(campaign_id, state_patch)
             end_facts.extend(dir_facts)
             end_director_events.extend(dir_events)
@@ -3268,7 +3293,7 @@ MÉCANIQUE : {facts_block}"""
         )
         end_facts.extend(stag_facts)
         if not quotes and not in_combat_now:
-            end_facts.extend(ending.settle(self.engine, campaign_id))
+            end_facts.extend(ending.settle(self.engine, campaign_id, spoken))
             ending.judge(self.engine, campaign_id, player_text)
         end_facts.extend(consequences.spread(self.engine, campaign_id))
         end_facts.extend(attempts.burn(self.engine, campaign_id, player_text))

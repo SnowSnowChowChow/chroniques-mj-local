@@ -206,7 +206,9 @@ def plan(engine: Any, snapshot: dict[str, Any], npc: dict[str, Any], facts: list
     end = ""
     if fighting or held or hears or secret and not last:
         pass
-    elif secret or give and (shut or len(give) == len(left) and bare and (souls.asking(text) or state["turns"] >= 1)):
+    elif secret and shut or give and shut and not (bare and len(give) == len(left)):
+        pass  # Il a déjà pris congé et répond encore : il ne répète pas son adieu à chaque réplique.
+    elif secret or give and len(give) == len(left) and bare and (souls.asking(text) or state["turns"] >= 1):
         end = "last"
     elif not give and not won:
         if shut:

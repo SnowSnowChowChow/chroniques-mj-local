@@ -900,7 +900,7 @@ def _resolve(it: _Cast, aimed: dict[str, Any] | None, npc: dict[str, Any] | None
 
 # ===================== CE QUE LE JOUEUR A DIT =====================
 
-_VERB = re.compile(r"\b(?:lanc|incant|jet|invoqu|projett|projet|utilis|envoi|activ|d[ée]clench|fai[st]|cré|conjur|tir)\w*", re.I)
+_VERB = re.compile(r"\b(?:lanc|incant|jet|invoqu|projett|projet|utilis|envoi|activ|d[ée]clench|fai[st]|cré|conjur|tir|inject|administr)\w*", re.I)
 _ELEMENT = re.compile(r"\b(?:boules?|rayons?|jets?|traits?|[ée]clairs?|lames?|fl[èe]ches?|vagues?|murs?|pluies?|t[ée]mp[êe]tes?|explosions?|sorts?)\s+"
                       r"(?:de|d['’]|du|sacr|magiqu)", re.I)
 _REMEDY = re.compile(r"\b(?:potions?|stims?|baumes?|bandages?|herbes?|fioles?|onguents?|trousse)\b", re.I)

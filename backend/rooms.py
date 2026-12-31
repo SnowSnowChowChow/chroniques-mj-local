@@ -41,6 +41,7 @@ _BACK = re.compile(
     r"\bsor(?:s|t|tons|tir)\b(?:\s+(?:de|d['’]|du|dehors|d['’]ici|retrouver|rejoindre)\b|\s*$)|"
     r"\b(?:quitt|laiss)\w*\s+(?:la|le|l['’]|cette|ce|sa|cet)\s*(?:pi[èe]ce|" + "|".join(_NOUNS) + r")\b|"
     r"\b(?:rejoin|regagn|retrouv)\w*\s+(?:les\s+autres|la\s+(?:grande\s+)?salle|tout\s+le\s+monde|le\s+comptoir)", re.I)
+_HOME = re.compile(r"\b(?:appartement|maison|logis|studio|planque|villa|cabane|loft)\b", re.I)
 _CALM = 2  # au-delà, un souterrain garde les pièces écrites par le scénario
 
 
@@ -86,6 +87,9 @@ def wanted(snapshot: dict[str, Any], text: str, facing: dict[str, Any] | None = 
             continue  # « On peut voir ta chambre ? » : une demande, pas encore un trajet.
         for clause in affirmed_clauses(sentence):
             noun, apart = _NOUN.search(clause), _APART.search(clause)
+            if noun and not apart and re.search(r"\bfouill\w*", clause, re.I) and (
+                    _HOME.search(here["name"]) or noun[1].casefold() in (here.get("description") or "").casefold()):
+                continue  # Fouiller le salon de l'appartement où l'on est déjà, ce n'est pas s'isoler.
             if (noun or apart) and _GO.search(clause):
                 if _BACK.search(clause) and inside(camp) and not (noun and noun[1].casefold() not in here["name"].casefold()):
                     return None
