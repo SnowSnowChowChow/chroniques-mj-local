@@ -301,6 +301,10 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
                 act.what = act.what if act.place else ""
             if act.who and act.who["id"] in heroes and act.kind in ("frapper", "maîtriser", "voler", "lancer un sort") and not _said(act.who, text):
                 act.who = None  # On ne frappe pas un compagnon par erreur de pronom : il faut l'avoir nommé.
+            if (act.kind == "autre" and not act.who and not _looks_like_a_deed(text) and re.search(r"\b(?:tu|toi|te|vous)\b|\bt['’]", text, re.I)
+                    and (mate := talking.partner(snapshot, hero.get("id", "")))
+                    and not any(_said(p, text) for p in people.values() if p["id"] != mate["id"])):
+                act = Act("parler", mate)  # « Tu peux nous faire confiance » : c'est à lui qu'on le dit, pas à la salle.
             if named and act.kind in ("parler", "jauger"):
                 act = Act("parler", named)  # On l'appelle par son nom : c'est bien à cette personne que l'on parle.
             elif act.kind in SPEECH:

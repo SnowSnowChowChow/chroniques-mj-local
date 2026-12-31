@@ -80,6 +80,11 @@ class TalkingTests(unittest.TestCase):
         self.hold(self.hero, self.marthe)
         self.assertIn("c'est Marthe", talking.prompt(self.snap, self.hero["id"], "Alba"))
 
+    def test_a_promise_goes_to_the_one_you_talk_to(self) -> None:
+        self.hold(self.hero, self.marthe)
+        self.assertEqual((self.meaning("Tu peux nous faire confiance, je te le jure.", act("autre", "personne")).to or {}).get("name"), "Marthe")
+        self.assertIsNone(self.meaning("Je ramasse la chaise.", act("autre", "personne")).to)
+        self.assertIsNone(self.meaning("Brac, tu peux me faire confiance.", act("autre", "personne")).to)
     def test_an_idea_is_not_cut_in_half(self) -> None:
         budget = brevity.Budget(2, 32, 1, 20)
         self.assertTrue(budget.allow("npc", "Compliments et vin."))

@@ -42,7 +42,7 @@ class Budget:
         if not most:
             return False
         # Un PNJ finit son idée : une phrase de plus si elle tient dans ses mots (« Compliments et vin. » seul ne veut rien dire).
-        most += who == "npc" and not self.fight
+        most += who == "npc" and not self.fight and words >= 20
         if used[0] and (used[0] >= most or used[1] + count > words):
             self._closed.add(who)
             return False

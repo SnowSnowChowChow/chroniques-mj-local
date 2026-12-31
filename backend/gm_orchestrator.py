@@ -2868,6 +2868,8 @@ MÉCANIQUE : {facts_block}"""
             acting = started_in_combat and bool(plan.get("skill_checks"))
             if goal:
                 plan.pop("start_combat", None)  # Un simple trajet connu n'est pas une embuscade.
+            if meaning.acts and not weight and all(a.kind in ("parler", "convaincre", "charmer", "mentir", "marchander", "acheter") for a in meaning.acts):
+                plan.pop("start_combat", None)  # Une promesse ou une question ne déclenche pas une bagarre.
             struck = self._violent_roll(snapshot, plan, player_text) if player and action_type == "narrative" else None
             if started_in_combat and action_type == "narrative" and (struck or plan.get("skill_checks") or plan.get("combat_action")) and (
                     waiting := self.engine.waits_for(campaign_id, actual_pid)):
@@ -3377,9 +3379,10 @@ MÉCANIQUE : {facts_block}"""
                 room="Vous êtes seuls avec les héros, personne d'autre n'entend." if rooms.inside(snapshot["campaign"]) else "",
                 **self._stage(snapshot, npc, text, facts, meaning.sense))
             think = max(0, int(settings.get("llm_think_tokens", 0) or 0)) // 3
-            answer = await llama_service.chat(system_prompt=system, user_prompt=user, max_tokens=60 + 2 * budget.npc_words,
+            answer = await llama_service.chat(system_prompt=system, user_prompt=user, max_tokens=100 + 3 * budget.npc_words,
                                               temperature=0.55, think=think)
-            line = npc_dialogue.spoken_line(blows.latin_only(answer), text, keep=budget.npc_sentences if asked else 2)
+            line = npc_dialogue.spoken_line(blows.latin_only(answer), text, keep=budget.npc_sentences if asked else 2,
+                                            words=budget.npc_words if asked and not budget.fight else 0)
             if npc_dialogue.broken(line):
                 line = ""
             if not line or npc_dialogue.overrides_player(line, snapshot["players"]):
