@@ -577,17 +577,18 @@
 
   // À qui parle ce héros : un portrait à toucher par personne présente. Toucher de nouveau : ne plus viser personne.
   function renderTalk() {
-    const { people = [], with: mates = {} } = state.snapshot?.talk_to || {};
-    const hero = getSelectedPlayer(), mate = hero && mates[hero.id];
-    const key = JSON.stringify([hero?.id, people, mate]);
+    const { people = [] } = state.snapshot?.talk_to || {};
+    const hero = getSelectedPlayer(), { mate, sure } = talkChoice(hero);
+    const key = JSON.stringify([hero?.id, people, mate, sure]);
     if (key === state.talkShown) return;
     state.talkShown = key;
+    markTalkNames();
     const bar = $("talkBar");
     bar.replaceChildren();
     if (!hero || !people.length) return;
     const label = document.createElement("span");
     label.className = "talk-label";
-    label.textContent = "Parler à";
+    label.textContent = mate && sure ? "Vous parlez à" : "Parler à";
     bar.append(label, ...people.map((npc) => {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -606,23 +607,49 @@
         face.append(img);
       }
       btn.append(face, npc.name);
-      btn.onclick = async () => {
-        // Le choix se voit tout de suite, même si le MJ est en train de parler.
-        bar.querySelectorAll(".talk-chip").forEach((b) => b.setAttribute("aria-pressed", String(b === btn && npc.id !== mate)));
-        state.talkShown = "";
-        try {
-          await api(`/api/campaigns/${state.campaignId}/talk`, {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ player_id: hero.id, npc_id: npc.id === mate ? "" : npc.id }),
-          });
-        } catch (err) {
-          toast(err.message);
-          renderTalk();
-        }
-      };
+      btn.onclick = () => chooseTalk(npc.id === mate && sure ? "" : npc.id);
       return btn;
     }));
     bar.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  // Le choix du joueur se voit tout de suite et reste affiché tant que le serveur, occupé par le MJ, ne l'a pas enregistré.
+  function talkChoice(hero) {
+    if (!hero) return {};
+    const { with: mates = {}, chosen = [] } = state.snapshot?.talk_to || {};
+    const wish = state.talkWish;
+    if (wish && wish.hero === hero.id && wish.campaign === state.campaignId) return { mate: wish.npc, sure: Boolean(wish.npc) };
+    return { mate: mates[hero.id], sure: chosen.includes(hero.id) };
+  }
+
+  async function chooseTalk(npcId) {
+    const hero = getSelectedPlayer();
+    if (!hero) return toast("Choisissez d'abord votre héros.");
+    const wish = (state.talkWish = { hero: hero.id, npc: npcId, campaign: state.campaignId });
+    renderTalk();
+    const name = (state.snapshot.talk_to?.people || []).find((p) => p.id === npcId)?.name;
+    toast(name ? `💬 Vous parlez à ${name}. Maintenez « action » et parlez.` : "Vous ne parlez plus à quelqu'un en particulier.");
+    try {
+      await api(`/api/campaigns/${wish.campaign}/talk`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ player_id: hero.id, npc_id: npcId }),
+      });
+      const talk = state.campaignId === wish.campaign && state.snapshot?.talk_to;
+      if (talk) {
+        talk.with = { ...talk.with, [hero.id]: npcId || undefined };
+        talk.chosen = [...(talk.chosen || []).filter((id) => id !== hero.id), ...(npcId ? [hero.id] : [])];
+      }
+    } catch (err) {
+      toast(err.message);
+    }
+    if (state.talkWish === wish) state.talkWish = null;
+    renderTalk();
+  }
+
+  // Dans l'histoire, le nom d'une personne présente se touche aussi pour lui parler.
+  function markTalkNames() {
+    const here = new Set((state.snapshot?.talk_to?.people || []).map((p) => p.id));
+    document.querySelectorAll("#storyFeed .talk-name").forEach((b) => { b.disabled = !here.has(b.dataset.talkId); });
   }
 
   function renderAll() {
@@ -994,7 +1021,9 @@
     card.innerHTML = `
       <div class="msg-head">
         <div class="msg-speaker">
-          <span>${icon} ${escapeHtml(m.speaker_name || m.role)}</span>
+          ${m.role === "npc" && m.speaker_id
+            ? `<button type="button" class="talk-name" data-talk-id="${escapeHtml(m.speaker_id)}" title="Lui parler">${icon} ${escapeHtml(m.speaker_name || m.role)}</button>`
+            : `<span>${icon} ${escapeHtml(m.speaker_name || m.role)}</span>`}
           ${m.emotion ? `<span class="msg-emotion">(${escapeHtml(m.emotion)})</span>` : ""}
         </div>
         ${speakBtn}
@@ -1002,6 +1031,12 @@
       <div class="msg-text">${escapeHtml(m.text)}</div>
       ${rollsHtml}
     `;
+
+    const who = card.querySelector(".talk-name");
+    if (who) {
+      who.disabled = !(state.snapshot?.talk_to?.people || []).some((p) => p.id === m.speaker_id);
+      who.onclick = () => chooseTalk(m.speaker_id);
+    }
 
     const sb = card.querySelector("[data-speak-id]");
     if (sb) {

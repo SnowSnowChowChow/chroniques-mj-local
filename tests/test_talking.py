@@ -57,7 +57,13 @@ class TalkingTests(unittest.TestCase):
         self.db.update_npc(self.marthe["id"], {"location_id": "loc_mill"})
         self.snap = self.engine.get_snapshot(self.cid)
         self.assertIsNone(talking.partner(self.snap, self.hero["id"]))
-        self.assertEqual(self.snap["talk_to"]["people"], [])  # Une seule personne ici : rien à choisir.
+        self.assertEqual([p["name"] for p in self.snap["talk_to"]["people"]], ["Paul"])  # Seul dans la pièce, on peut encore le toucher.
+
+    def test_touched_or_only_guessed(self) -> None:
+        self.hold(self.hero, self.marthe)
+        self.assertEqual(self.snap["talk_to"]["chosen"], [])  # Le jeu a deviné : un premier contact confirme, il n'annule pas.
+        self.hold(self.hero, self.marthe, chosen=True)
+        self.assertEqual(self.snap["talk_to"]["chosen"], [self.hero["id"]])
 
     def test_portraits_hide_what_the_table_ignores(self) -> None:
         self.db.upsert_npc(self.cid, {"name": "Vosk", "role": "Assassin caché", "public_role": "Colporteur", "location_id": "loc_inn"})

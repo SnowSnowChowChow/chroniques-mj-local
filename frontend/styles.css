@@ -695,6 +695,8 @@ body:not(.player-mode) .ways-bar { display: none; } /* Le PC a déjà ses sortie
   border-radius: 99px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.04); color: var(--text); font-size: 13px; cursor: pointer;
 }
 .talk-chip[aria-pressed="true"] { border-color: var(--gold-bright); background: rgba(217, 170, 82, 0.22); color: var(--gold-bright); }
+.talk-name { min-height: 40px; margin: -10px 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; }
+.talk-name:disabled { color: inherit; opacity: 1; cursor: default; text-decoration: none; }
 .talk-face { position: relative; width: 32px; height: 32px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; background: var(--tint); color: #14110a; font-weight: 700; }
 .talk-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 

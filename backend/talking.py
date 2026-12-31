@@ -65,17 +65,17 @@ def listener(snapshot: dict[str, Any], hero_id: str, picked: dict[str, Any] | No
 
 
 def public(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Les portraits à toucher, et à qui parle chaque héros. Vide s'il n'y a pas à choisir."""
+    """Les personnes à toucher, à qui parle chaque héros, et ceux dont le joueur a choisi lui-même. Vide en plein combat."""
     camp = snapshot["campaign"]
     if (snapshot.get("combat") or {}).get("active") or (camp.get("director_meta") or {}).get("ending"):
-        return {"people": [], "with": {}}
+        return {"people": [], "with": {}, "chosen": []}
     genre = f"{camp.get('genre', '')} {camp.get('title', '')}"
     people = [{"id": n["id"], "name": n["name"] if n.get("met_by_party") else n.get("title") or visible.title(n), "title": n.get("title") or visible.title(n),
                "image": tv.face_url("portraits", n["name"], genre), "color": n.get("avatar_color") or "#d4a853"}
               for n in snapshot.get("present_npcs") or [] if not visible.unnoticed(n)]
-    if len(people) < 2:
-        return {"people": [], "with": {}}
-    return {"people": people, "with": {p["id"]: mate["id"] for p in snapshot["players"] if (mate := partner(snapshot, p["id"]))}}
+    # Une seule personne : on la montre aussi, sinon la table ne sait pas qu'elle peut lui parler.
+    return {"people": people, "with": {p["id"]: mate["id"] for p in snapshot["players"] if (mate := partner(snapshot, p["id"]))},
+            "chosen": [p["id"] for p in snapshot["players"] if chosen(snapshot, p["id"])]}
 
 
 def prompt(snapshot: dict[str, Any], hero_id: str, hero: str) -> str:
