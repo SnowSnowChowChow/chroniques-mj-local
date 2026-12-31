@@ -1,10 +1,33 @@
-"""Les blancs que le modèle de voix laisse dans une réplique, retirés au fil du son. Les mots ne sont jamais touchés."""
+"""Une réplique dite en entier, sans blancs parasites. Les mots ne sont jamais touchés."""
 from __future__ import annotations
+
+import re
 
 import numpy as np
 
 LONGEST = 80  # centièmes de seconde : au-delà, ce n'est plus une pause mais un raté du modèle (jusqu'à 7 s entendues)
 LEAD = 8  # gardés avant le premier mot : le modèle en laisse parfois 160
+
+LONGEST_PART = 220  # caractères dits d'un seul souffle : au-delà, le modèle de voix se fatigue et sa limite de durée approche
+BREATH = 0.25  # secondes entre deux morceaux
+
+
+def room_for(part: str) -> int:
+    """Durée permise au modèle, en jetons de 0,08 s. Jamais plafonnée : une voix lente (7 caractères par seconde) finit sa phrase."""
+    return max(84, int(len(part) * 1.8) + 64)
+
+
+def spoken_parts(text: str, longest: int = LONGEST_PART) -> list[str]:
+    """La réplique entière en morceaux, coupée aux fins de phrase, sinon aux virgules, sinon entre deux mots."""
+    parts: list[str] = []
+    rest = text.strip()
+    while len(rest) > longest:
+        head = rest[:longest + 1]
+        ends = next((e for e in ([m.end() for m in re.finditer(mark, head) if m.end() >= longest // 4]
+                                 for mark in (r"[.!?…]+[»\"]?\s", r"[,;:]\s", r"\s")) if e), [longest])
+        parts.append(rest[:ends[-1]].strip())
+        rest = rest[ends[-1]:].strip()
+    return [*parts, rest] if rest else parts
 
 
 class Silences:

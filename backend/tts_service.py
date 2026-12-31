@@ -27,7 +27,7 @@ import numpy as np
 import soundfile as sf
 
 from .config import AUDIO_CACHE_DIR, VOICE_FX_PRESETS, VOICE_SPEAKERS, VOICES_DIR, settings
-from .silences import Silences
+from .silences import BREATH, Silences, room_for, spoken_parts
 from .voice_bank import voice_bank
 
 logger = logging.getLogger("chroniques.tts")
@@ -251,7 +251,7 @@ class TTSService:
             sp = speaker if speaker in VALID_SPEAKERS else "Ryan"
 
         cache_sig = hashlib.sha1(
-            f"v5|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
+            f"v6|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
         ).hexdigest()[:16]
         final_wav = AUDIO_CACHE_DIR / f"tts_{cache_sig}.wav"
         if final_wav.exists() and final_wav.stat().st_size > 1000:
@@ -270,18 +270,47 @@ class TTSService:
             import torch
 
             model = self._ensure_model(actual_mode)
-            est_max_tokens = max(84, min(360, int(len(clean) * 1.45) + 64))
             dtype = torch.bfloat16 if (torch.cuda.is_available() and torch.cuda.is_bf16_supported()) else torch.float32
 
             with torch.inference_mode():
-                if actual_mode == "qwen3_bank":
-                    vcp, bank_ref_text = voice_bank.load_voice_clone_prompt(bank_vid, device="cuda", dtype=dtype)
-                    if vcp is not None:
+                sounds: list[np.ndarray] = []
+                for part in spoken_parts(clean):
+                    est_max_tokens = room_for(part)
+                    if actual_mode == "qwen3_bank":
+                        vcp, bank_ref_text = voice_bank.load_voice_clone_prompt(bank_vid, device="cuda", dtype=dtype)
+                        if vcp is not None:
+                            wavs, sr = model.generate_voice_clone(
+                                text=part,
+                                language="French",
+                                ref_text=bank_ref_text,
+                                voice_clone_prompt=vcp,
+                                non_streaming_mode=True,
+                                max_new_tokens=est_max_tokens,
+                                temperature=0.45,
+                                top_k=20,
+                                top_p=0.82,
+                                repetition_penalty=1.08,
+                            )
+                        else:
+                            entry = voice_bank.get(bank_vid) or {}
+                            wavs, sr = model.generate_voice_clone(
+                                text=part,
+                                language="French",
+                                ref_audio=str(entry.get("wav_path", "")),
+                                ref_text=entry.get("ref_text") or "Bonjour, ceci est ma voix de référence.",
+                                non_streaming_mode=True,
+                                max_new_tokens=est_max_tokens,
+                                temperature=0.45,
+                                top_k=20,
+                                top_p=0.82,
+                                repetition_penalty=1.08,
+                            )
+                    elif actual_mode == "qwen3_clone":
                         wavs, sr = model.generate_voice_clone(
-                            text=clean,
+                            text=part,
                             language="French",
-                            ref_text=bank_ref_text,
-                            voice_clone_prompt=vcp,
+                            ref_audio=str(ref_audio),
+                            ref_text=ref_text or "Bonjour, ceci est ma voix de référence.",
                             non_streaming_mode=True,
                             max_new_tokens=est_max_tokens,
                             temperature=0.45,
@@ -290,49 +319,25 @@ class TTSService:
                             repetition_penalty=1.08,
                         )
                     else:
-                        entry = voice_bank.get(bank_vid) or {}
-                        wavs, sr = model.generate_voice_clone(
-                            text=clean,
-                            language="French",
-                            ref_audio=str(entry.get("wav_path", "")),
-                            ref_text=entry.get("ref_text") or "Bonjour, ceci est ma voix de référence.",
-                            non_streaming_mode=True,
-                            max_new_tokens=est_max_tokens,
-                            temperature=0.45,
-                            top_k=20,
-                            top_p=0.82,
-                            repetition_penalty=1.08,
-                        )
-                elif actual_mode == "qwen3_clone":
-                    wavs, sr = model.generate_voice_clone(
-                        text=clean,
-                        language="French",
-                        ref_audio=str(ref_audio),
-                        ref_text=ref_text or "Bonjour, ceci est ma voix de référence.",
-                        non_streaming_mode=True,
-                        max_new_tokens=est_max_tokens,
-                        temperature=0.45,
-                        top_k=20,
-                        top_p=0.82,
-                        repetition_penalty=1.08,
-                    )
-                else:
-                    kwargs: dict[str, Any] = {
-                        "text": clean,
-                        "language": "French",
-                        "speaker": sp,
-                        "max_new_tokens": est_max_tokens,
-                        "temperature": 0.45,
-                        "top_k": 20,
-                        "top_p": 0.82,
-                        "repetition_penalty": 1.08,
-                    }
-                    if instruct and instruct.strip():
-                        kwargs["instruct"] = instruct.strip()
-                    wavs, sr = model.generate_custom_voice(**kwargs)
+                        kwargs: dict[str, Any] = {
+                            "text": part,
+                            "language": "French",
+                            "speaker": sp,
+                            "max_new_tokens": est_max_tokens,
+                            "temperature": 0.45,
+                            "top_k": 20,
+                            "top_p": 0.82,
+                            "repetition_penalty": 1.08,
+                        }
+                        if instruct and instruct.strip():
+                            kwargs["instruct"] = instruct.strip()
+                        wavs, sr = model.generate_custom_voice(**kwargs)
+                    if sounds:
+                        sounds.append(np.zeros(int(sr * BREATH), dtype=np.float32))
+                    sounds.append(Silences(int(sr))(np.asarray(wavs[0], dtype=np.float32), last=True))
 
             sample_rate = int(sr)
-            audio = Silences(sample_rate)(np.asarray(wavs[0], dtype=np.float32), last=True)
+            audio = np.concatenate(sounds)
             peak = float(np.max(np.abs(audio))) if audio.size else 0.0
             if peak > 0.98:
                 audio = audio * (0.95 / peak)
@@ -433,7 +438,7 @@ class TTSService:
         utterance_id = uuid.uuid4().hex[:10]
 
         cache_sig = hashlib.sha1(
-            f"v5s|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
+            f"v6s|{actual_mode}|{sp}|{instruct}|{fx}|{ref_audio}{_voice_revision(bank_vid)}|{clean}".encode("utf-8")
         ).hexdigest()[:16]
         final_wav = AUDIO_CACHE_DIR / f"tts_{cache_sig}.wav"
 
@@ -483,7 +488,7 @@ class TTSService:
                 import torch
 
                 model = self._ensure_model(actual_mode)
-                est_max_tokens = max(84, min(420, int(len(clean) * 1.45) + 64))
+                parts = spoken_parts(clean)
                 dtype = torch.bfloat16 if (torch.cuda.is_available() and torch.cuda.is_bf16_supported()) else torch.float32
 
                 use_true_stream = (
@@ -496,14 +501,46 @@ class TTSService:
 
                 if use_true_stream:
                     with torch.inference_mode():
-                        if actual_mode == "qwen3_bank":
-                            vcp, bank_ref_text = voice_bank.load_voice_clone_prompt(bank_vid, device="cuda", dtype=dtype)
-                            if vcp is not None:
+                        c_idx = 0
+                        for part_no, part in enumerate(parts, 1):
+                            est_max_tokens = room_for(part)
+                            if actual_mode == "qwen3_bank":
+                                vcp, bank_ref_text = voice_bank.load_voice_clone_prompt(bank_vid, device="cuda", dtype=dtype)
+                                if vcp is not None:
+                                    gen = model.generate_voice_clone_streaming(
+                                        text=part,
+                                        language="French",
+                                        ref_text=bank_ref_text,
+                                        voice_clone_prompt=vcp,
+                                        non_streaming_mode=True,
+                                        max_new_tokens=est_max_tokens,
+                                        temperature=0.45,
+                                        top_k=20,
+                                        top_p=0.82,
+                                        repetition_penalty=1.08,
+                                        chunk_size=chunk_tokens,
+                                    )
+                                else:
+                                    entry = voice_bank.get(bank_vid) or {}
+                                    gen = model.generate_voice_clone_streaming(
+                                        text=part,
+                                        language="French",
+                                        ref_audio=str(entry.get("wav_path", "")),
+                                        ref_text=entry.get("ref_text") or "Bonjour, ceci est ma voix de référence.",
+                                        non_streaming_mode=True,
+                                        max_new_tokens=est_max_tokens,
+                                        temperature=0.45,
+                                        top_k=20,
+                                        top_p=0.82,
+                                        repetition_penalty=1.08,
+                                        chunk_size=chunk_tokens,
+                                    )
+                            elif actual_mode == "qwen3_clone":
                                 gen = model.generate_voice_clone_streaming(
-                                    text=clean,
+                                    text=part,
                                     language="French",
-                                    ref_text=bank_ref_text,
-                                    voice_clone_prompt=vcp,
+                                    ref_audio=str(ref_audio),
+                                    ref_text=ref_text or "Bonjour, ceci est ma voix de référence.",
                                     non_streaming_mode=True,
                                     max_new_tokens=est_max_tokens,
                                     temperature=0.45,
@@ -513,82 +550,54 @@ class TTSService:
                                     chunk_size=chunk_tokens,
                                 )
                             else:
-                                entry = voice_bank.get(bank_vid) or {}
-                                gen = model.generate_voice_clone_streaming(
-                                    text=clean,
-                                    language="French",
-                                    ref_audio=str(entry.get("wav_path", "")),
-                                    ref_text=entry.get("ref_text") or "Bonjour, ceci est ma voix de référence.",
-                                    non_streaming_mode=True,
-                                    max_new_tokens=est_max_tokens,
-                                    temperature=0.45,
-                                    top_k=20,
-                                    top_p=0.82,
-                                    repetition_penalty=1.08,
-                                    chunk_size=chunk_tokens,
-                                )
-                        elif actual_mode == "qwen3_clone":
-                            gen = model.generate_voice_clone_streaming(
-                                text=clean,
-                                language="French",
-                                ref_audio=str(ref_audio),
-                                ref_text=ref_text or "Bonjour, ceci est ma voix de référence.",
-                                non_streaming_mode=True,
-                                max_new_tokens=est_max_tokens,
-                                temperature=0.45,
-                                top_k=20,
-                                top_p=0.82,
-                                repetition_penalty=1.08,
-                                chunk_size=chunk_tokens,
-                            )
-                        else:
-                            kwargs: dict[str, Any] = {
-                                "text": clean,
-                                "language": "French",
-                                "speaker": sp,
-                                "max_new_tokens": est_max_tokens,
-                                "temperature": 0.45,
-                                "top_k": 20,
-                                "top_p": 0.82,
-                                "repetition_penalty": 1.08,
-                                "chunk_size": chunk_tokens,
-                            }
-                            if instruct and instruct.strip():
-                                kwargs["instruct"] = instruct.strip()
-                            gen = model.generate_custom_voice_streaming(**kwargs)
+                                kwargs: dict[str, Any] = {
+                                    "text": part,
+                                    "language": "French",
+                                    "speaker": sp,
+                                    "max_new_tokens": est_max_tokens,
+                                    "temperature": 0.45,
+                                    "top_k": 20,
+                                    "top_p": 0.82,
+                                    "repetition_penalty": 1.08,
+                                    "chunk_size": chunk_tokens,
+                                }
+                                if instruct and instruct.strip():
+                                    kwargs["instruct"] = instruct.strip()
+                                gen = model.generate_custom_voice_streaming(**kwargs)
 
-                        c_idx = 0
-                        cut = Silences()
-                        for chunk_np, sr, meta in gen:
-                            arr = cut(chunk_np, last=bool((meta or {}).get("is_final", False)))
-                            if arr.size == 0:
-                                continue
-                            sample_rate = int(sr)
-                            arr = np.clip(arr, -0.98, 0.98)
-                            # Micro fondu d'entrée 5ms sur le 1er paquet pour éviter tout clic
-                            if c_idx == 0 and arr.size > 120:
-                                fade = np.linspace(0.0, 1.0, 120, dtype=np.float32)
-                                arr = arr.copy()
-                                arr[:120] *= fade
-                            all_chunks.append(arr)
-                            pcm16 = (arr * 32767.0).astype("<i2").tobytes()
-                            dt = round(time.perf_counter() - t0, 3)
-                            if c_idx == 0:
-                                first_chunk_sec = dt
-                            is_final = bool((meta or {}).get("is_final", False))
-                            loop.call_soon_threadsafe(
-                                pcm_queue.put_nowait,
-                                {
-                                    "utterance_id": utterance_id,
-                                    "chunk_index": c_idx,
-                                    "sr": sample_rate,
-                                    "pcm_b64": base64.b64encode(pcm16).decode("ascii"),
-                                    "fx": fx,
-                                    "is_final": is_final,
-                                    "elapsed_sec": dt,
-                                },
-                            )
-                            c_idx += 1
+                            cut, breath = Silences(), part_no > 1
+                            for chunk_np, sr, meta in gen:
+                                arr = cut(chunk_np, last=bool((meta or {}).get("is_final", False)))
+                                if arr.size == 0:
+                                    continue
+                                sample_rate = int(sr)
+                                if breath:
+                                    arr, breath = np.concatenate([np.zeros(int(sr * BREATH), dtype=np.float32), arr]), False
+                                arr = np.clip(arr, -0.98, 0.98)
+                                # Micro fondu d'entrée 5ms sur le 1er paquet pour éviter tout clic
+                                if c_idx == 0 and arr.size > 120:
+                                    fade = np.linspace(0.0, 1.0, 120, dtype=np.float32)
+                                    arr = arr.copy()
+                                    arr[:120] *= fade
+                                all_chunks.append(arr)
+                                pcm16 = (arr * 32767.0).astype("<i2").tobytes()
+                                dt = round(time.perf_counter() - t0, 3)
+                                if c_idx == 0:
+                                    first_chunk_sec = dt
+                                is_final = part_no == len(parts) and bool((meta or {}).get("is_final", False))
+                                loop.call_soon_threadsafe(
+                                    pcm_queue.put_nowait,
+                                    {
+                                        "utterance_id": utterance_id,
+                                        "chunk_index": c_idx,
+                                        "sr": sample_rate,
+                                        "pcm_b64": base64.b64encode(pcm16).decode("ascii"),
+                                        "fx": fx,
+                                        "is_final": is_final,
+                                        "elapsed_sec": dt,
+                                    },
+                                )
+                                c_idx += 1
 
                     # Sauvegarder le WAV complet en cache pour le bouton Réécouter
                     audio_url = ""

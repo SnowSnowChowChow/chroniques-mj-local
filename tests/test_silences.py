@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from backend.silences import Silences
+from backend.silences import LONGEST_PART, Silences, room_for, spoken_parts
 
 SR = 24000
 
@@ -34,6 +34,33 @@ class SilenceTests(unittest.TestCase):
 
     def test_the_first_word_does_not_wait(self) -> None:
         self.assertAlmostEqual(len(self.run_through(silence(1.6), sound(0.5))) / SR, 0.58, delta=0.02)
+
+
+
+class WholeLineTests(unittest.TestCase):
+    LINE = ("Le pont est fermé depuis lundi, et personne ne sait quand il rouvrira. J'ai vu deux hommes passer par la rivière hier soir. "
+            "Ils portaient un coffre, une lanterne et des cordes. Le plus grand boitait. Demandez au passeur, il travaille près du moulin. "
+            "Il parle peu, mais il voit tout. Ne lui dites pas que je vous envoie.")
+
+    def test_a_long_line_keeps_every_word_and_stops_between_sentences(self) -> None:
+        parts = spoken_parts(self.LINE)
+        self.assertGreater(len(parts), 1)
+        self.assertEqual(" ".join(parts), self.LINE)
+        self.assertTrue(all(len(p) <= LONGEST_PART and p[-1] == "." for p in parts))
+
+    def test_a_short_line_stays_in_one_piece(self) -> None:
+        self.assertEqual(spoken_parts("Le pont est fermé."), ["Le pont est fermé."])
+        self.assertEqual(spoken_parts(" "), [])
+
+    def test_a_line_without_any_stop_still_loses_nothing(self) -> None:
+        for line in ("mot " * 200, "un deux, " * 90, "a" * 700):
+            parts = spoken_parts(line)
+            self.assertTrue(all(len(p) <= LONGEST_PART + 1 for p in parts))
+            self.assertEqual("".join("".join(parts).split()), "".join(line.split()))
+
+    def test_a_slow_voice_has_time_to_finish(self) -> None:
+        for part in spoken_parts(self.LINE):
+            self.assertGreater(room_for(part) * 0.08, len(part) / 7)
 
 
 if __name__ == "__main__":
