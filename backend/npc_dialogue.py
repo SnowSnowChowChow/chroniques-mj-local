@@ -37,7 +37,8 @@ def straight(line, previous=""):
     return " ".join(kept) or line
 
 
-def spoken_line(answer, question="", keep=3):
+def spoken_line(answer, question="", keep=3, words=0):
+    # `words` : place totale. Une phrase de plus que `keep` est gardée si elle y tient, pour ne pas couper une idée.
     line = re.sub(r"^\[PNJ:[^]]+\]\s*", "", answer.strip(), flags=re.I)
     line = line.split("[", 1)[0].strip()
     if not line:
@@ -53,6 +54,8 @@ def spoken_line(answer, question="", keep=3):
     else:
         line = re.sub(r"«\s*|\s*»|\"", "", line)
     sentences = re.findall(r"[^.!?…]+[.!?…]+", line)
+    if words and len(re.findall(r"\w+(?:['’-]\w+)*", "".join(sentences[:keep + 1]))) <= words:
+        keep += 1
     result = "".join(sentences[:keep]).strip() if sentences else line
     if question and echoes(result, question):
         return "Je ne sais pas quoi vous répondre."
@@ -118,6 +121,9 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
                for i in sorted(selected, reverse=True)]
     profile = {k: npc[k] for k in ("name", "role", "personality", "motivations", "knows", "mood", "relation")}
     profile["knows"] = " ".join([*told, *bared, *left])
+    if npc.get("public_role") and not npc["secret_revealed"]:  # Un braconnier ne se présente pas comme braconnier.
+        profile["role"] = npc["public_role"]
+        profile["ce que tu caches, ne le dis jamais et mens si on te le demande"] = f"{npc['role']}. {profile.pop('motivations')}"
     profile["parle"] = manner.of(npc)
     if examples:
         profile["exemples de ton, à ne jamais reprendre tels quels"] = list(manner.lines(npc))

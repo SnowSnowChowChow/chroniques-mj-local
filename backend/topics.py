@@ -247,6 +247,18 @@ def delivered(p: dict[str, Any], line: str, some: bool = False) -> bool:
     return (any if some else all)(len((_ideas(k) - mine) & said) >= max(1, 0.35 * len(_ideas(k) - mine)) for k in p["give"])
 
 
+_TOLD = re.compile(r"^(.{2,40}?)\s+(?:avoue|révèle|raconte|explique|confie|reconnaît|dit|apprend)\s+qu(?:e\s|['’])(.+)$", re.I | re.S)
+
+
+def heard(clue: str, said: str) -> bool:
+    """« Odeline avoue que… » : l'indice ne compte que si la table l'a entendu. Le MJ le note parfois sans que personne ne l'ait dit."""
+    m = _TOLD.match(clue or "")
+    if not m:
+        return True
+    told = _ideas(m[2]) - _ideas(m[1])
+    return len(told & _ideas(said)) >= max(1, 0.35 * len(told))
+
+
 def farewell(npc: dict[str, Any]) -> str:
     """« Prend congé : … » à la fin de `personality` : la façon de partir voulue par l'auteur du scénario."""
     m = re.search(r"prend\s+congé\s*:\s*(.+)$", npc.get("personality") or "", re.I | re.S)

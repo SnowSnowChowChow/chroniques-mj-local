@@ -8,7 +8,7 @@ from pathlib import Path
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 import test_understand  # noqa: E402
 
-from backend import attempts, recall, souls, talking, topics  # noqa: E402
+from backend import attempts, brevity, npc_dialogue, recall, souls, talking, topics  # noqa: E402
 
 
 act = test_understand.act
@@ -80,6 +80,30 @@ class TalkingTests(unittest.TestCase):
         self.hold(self.hero, self.marthe)
         self.assertIn("c'est Marthe", talking.prompt(self.snap, self.hero["id"], "Alba"))
 
+    def test_an_idea_is_not_cut_in_half(self) -> None:
+        budget = brevity.Budget(2, 32, 1, 20)
+        self.assertTrue(budget.allow("npc", "Compliments et vin."))
+        self.assertTrue(budget.allow("npc", "Ça ne sauvera pas le petit."))
+        self.assertFalse(budget.allow("npc", "Posez-lui des questions."))
+        four = "Je le connais mal. Il passe ici. J'ai arrêté un messager. Un acheteur vient à l'aube."
+        self.assertEqual(npc_dialogue.spoken_line(four, keep=3, words=40), four)
+        self.assertNotIn("aube", npc_dialogue.spoken_line(four, keep=3, words=12))
+        self.assertNotIn("aube", npc_dialogue.spoken_line(four, keep=3))
+
+    def test_a_disguised_npc_does_not_introduce_himself_as_a_crook(self) -> None:
+        import json
+        villain = {**self.marthe, "role": "Chef des braconniers", "public_role": "Chasseur de passage", "motivations": "Vendre sa prise."}
+        _, prompt = npc_dialogue.dialogue_context(self.db, villain, "Thorin", "Qui es-tu ?")
+        card = json.loads(prompt)["fiche"]
+        self.assertEqual(card["role"], "Chasseur de passage")
+        self.assertNotIn("motivations", card)
+        self.assertIn("Chef des braconniers", card["ce que tu caches, ne le dis jamais et mens si on te le demande"])
+
+    def test_a_clue_nobody_said_is_not_written_down(self) -> None:
+        clue = "Odeline avoue que Melric se disait peintre et qu'elle lui a montré la clairière des licornes"
+        self.assertFalse(topics.heard(clue, "Melric descend à la cave avec du lait."))
+        self.assertTrue(topics.heard(clue, "Il se disait peintre. Je lui ai montré la clairière des licornes."))
+        self.assertTrue(topics.heard("Une clé de fer ouvre la grille", ""))
 
 if __name__ == "__main__":
     unittest.main()

@@ -1776,9 +1776,9 @@ MÉCANIQUE : {facts_block}"""
                 before = ((asked.get("échanges") or [{}])[-1].get("réponse") or "")
                 for thinking in (think, 0):
                     answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
-                                                      max_tokens=60 + 2 * budget.npc_words, temperature=0.55, think=thinking)
+                                                      max_tokens=100 + 3 * budget.npc_words, temperature=0.55, think=thinking)
                     line = npc_dialogue.straight(npc_dialogue.spoken_line(blows.latin_only(answer), asked["paroles"],
-                                                                          keep=budget.npc_sentences), before)
+                                                                          keep=budget.npc_sentences, words=0 if budget.fight else budget.npc_words), before)
                     if not npc_dialogue.broken(line) and (not admits or topics.delivered(admits, line, some=True)):
                         break  # Un aveu à demi-mot, ou une réponse à côté, est redemandé une fois.
                 line = npc_dialogue.allowed(line, snapshot["players"], asked["paroles"])
@@ -3186,6 +3186,12 @@ MÉCANIQUE : {facts_block}"""
                         and any(_RE_REST.search(c) for c in affirmed_clauses(player_text))):
                     end_facts.extend(self.engine.rest_party(campaign_id, "long" if mins_to_apply >= 360 else "short"))
 
+            if state_patch.get("clues_found"):
+                aloud = narrated_turn_text + " " + " ".join(m["text"] for m in self.db.list_messages(campaign_id, limit=8))
+                texts = {str(c.get("id")): c.get("text", "") for n in self.db.list_story_nodes(campaign_id)
+                         for c in n.get("clues") or [] if isinstance(c, dict)}
+                state_patch["clues_found"] = [c for c in state_patch["clues_found"] if topics.heard(
+                    texts.get(str(c.get("id") if isinstance(c, dict) else c).strip("[] "), ""), aloud)]
             dir_facts, dir_events, dir_prog = self.engine.director.apply_director_intents(campaign_id, state_patch)
             end_facts.extend(dir_facts)
             end_director_events.extend(dir_events)
