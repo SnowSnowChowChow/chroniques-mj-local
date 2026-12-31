@@ -258,7 +258,9 @@ class StoryDirector:
         """
         nodes = self.db.list_story_nodes(campaign_id)
         here = [n for n in nodes if n["location_id"] == location["id"]]
-        if location["discovered"] or not any(n["node_type"] == "climax" for n in here):
+        # Un scénario découpé en actes (« gated ») ferme aussi les lieux dont aucune scène n'est encore ouverte.
+        gated = ((self.db.get_campaign(campaign_id) or {}).get("director_meta") or {}).get("gated")
+        if location["discovered"] or not here or not gated and not any(n["node_type"] == "climax" for n in here):
             return False
         if any(n["status"] != "locked" for n in here):
             return False
@@ -267,6 +269,8 @@ class StoryDirector:
         elsewhere = {f for n in nodes if n["location_id"] != location["id"]
                      for f in [*(n.get("unlock_flags") or []),
                                *(c.get("flag") for c in n.get("clues") or [] if isinstance(c, dict))]}
+        if gated:  # Ce qui se gagne sur place ne compte pas : la première scène du lieu, elle, s'ouvre du dehors.
+            missing -= {f for n in here for f in [*(n.get("unlock_flags") or []), *(c.get("flag") for c in n.get("clues") or [] if isinstance(c, dict))]}
         return bool(missing) and missing <= elsewhere
 
     # ---------- Une piste reste toujours trouvable ----------

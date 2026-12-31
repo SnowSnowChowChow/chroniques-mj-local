@@ -4,7 +4,16 @@ window.Heroes = (() => {
   const COLORS = ["#d48a53", "#6da38c", "#7b9acc", "#e0c36a", "#a3563f", "#7fa650", "#c77bb0", "#9b8ad6"];
   const $ = (id) => document.getElementById(id);
   let app; // { api, state, toast, esc, playerMode, selected, joined, pick, send }
+  let books = {}; // les règles de chaque monde : fantasy et cyberpunk
   let rules;
+  const WORDS = {
+    species: "Votre espèce", class: "Votre classe", small: "Tours de magie, à volonté", spells: "Sorts", magic: "Magie et capacités",
+    slots: "Emplacements de sorts : ils reviennent après une nuit", coin: "or", money: "pièces d'or", potion: "🧪 Potion soin", item: "potion",
+    remedy: "Potion ou sort d'aide pour", drink: "Je bois une potion de soin !", give: "Je fais boire une potion de soin à", name_hint: "Ex : Goubix",
+    look_hint: "Ex : petit et maigre, cheveux roux en bataille, cicatrice sur la joue, long manteau rouge, un corbeau sur l'épaule, sourire moqueur",
+  };
+  const neon = () => /cyber\s?-?punk/i.test(app.state.snapshot?.campaign?.genre || "");
+  const words = () => ({ ...WORDS, ...(neon() ? books.cyber?.words : {}) });
   let draft;
 
   const sign = (n) => (n >= 0 ? `+${n}` : `${n}`);
@@ -92,6 +101,7 @@ window.Heroes = (() => {
 
   // ---------- Création guidée ----------
   function openCreate() {
+    rules = neon() ? books.cyber : books.fantasy;
     if (!rules) return app.toast("Les règles se chargent encore. Réessayez dans un instant.");
     draft = { step: 1, species_id: "", class_id: "", kit: "", name: "", gender: "", look: "", backstory: "",
               avatar_color: COLORS[everyone().length % COLORS.length] };
@@ -127,7 +137,7 @@ window.Heroes = (() => {
 
   function render() {
     const box = $("heroSteps");
-    const titles = ["", "Votre espèce", "Votre classe", "Votre héros"];
+    const titles = ["", words().species, words().class, "Votre héros"];
     $("heroTitle").textContent = `${draft.step}/3 · ${titles[draft.step]}`;
     $("heroBack").textContent = draft.step === 1 ? "Annuler" : "Retour";
     $("heroGo").hidden = draft.step !== 3;
@@ -149,8 +159,8 @@ window.Heroes = (() => {
     const magic = c.small_count || c.spell_count;
     return `
       <p class="hero-sum">${species().icon} ${app.esc(species().name)} · ${c.icon} ${app.esc(c.name)}</p>
-      <label>Son nom<input type="text" data-text="name" maxlength="60" autocomplete="off" value="${app.esc(draft.name)}" placeholder="Ex : Goubix" /></label>
-      <label>À quoi il ressemble (facultatif)<textarea data-text="look" rows="3" maxlength="500" placeholder="Ex : petit et maigre, cheveux roux en bataille, cicatrice sur la joue, long manteau rouge, un corbeau sur l'épaule, sourire moqueur">${app.esc(draft.look)}</textarea>
+      <label>Son nom<input type="text" data-text="name" maxlength="60" autocomplete="off" value="${app.esc(draft.name)}" placeholder="${words().name_hint}" /></label>
+      <label>À quoi il ressemble (facultatif)<textarea data-text="look" rows="3" maxlength="500" placeholder="${words().look_hint}">${app.esc(draft.look)}</textarea>
         <small class="muted">Son portrait est peint d'après ces mots. Séparez les détails par des virgules : corps, visage, tenue, objet en main, humeur.</small></label>
       ${c.kits.length > 1 ? `<div><div class="section-mini-title">Son équipement</div><div class="preset-chips">${c.kits
         .map((k) => `<button type="button" class="chip ${k.id === draft.kit ? "active" : ""}" data-kit="${k.id}" aria-pressed="${k.id === draft.kit}">${app.esc(k.name)}</button>`).join("")}</div></div>` : ""}
@@ -166,8 +176,8 @@ window.Heroes = (() => {
         <div class="form-row-2">${bonus("two", "Bonus de +2")}${bonus("one", "Bonus de +1")}</div>
         <div class="section-mini-title">Compétences (${draft.skills.length}/${skillMax()}, dont ${c.pick} parmi celles marquées ★)</div>
         ${chips("skills", rules.skills.map((s) => ({ id: s, name: (c.skills.includes(s) ? "★ " : "") + s })), draft.skills)}
-        ${c.small_count ? `<div class="section-mini-title">Tours de magie, à volonté (${draft.cantrips.length}/${c.small_count})</div>${chips("cantrips", c.small, draft.cantrips)}` : ""}
-        ${c.spell_count ? `<div class="section-mini-title">Sorts (${draft.spells.length}/${c.spell_count})</div>${chips("spells", c.spells, draft.spells)}` : ""}
+        ${c.small_count ? `<div class="section-mini-title">${words().small} (${draft.cantrips.length}/${c.small_count})</div>${chips("cantrips", c.small, draft.cantrips)}` : ""}
+        ${c.spell_count ? `<div class="section-mini-title">${words().spells} (${draft.spells.length}/${c.spell_count})</div>${chips("spells", c.spells, draft.spells)}` : ""}
         <label>Son histoire<textarea data-text="backstory" rows="2" maxlength="2000">${app.esc(draft.backstory)}</textarea></label>
         <label>Sa couleur<input type="color" data-text="avatar_color" value="${draft.avatar_color}" /></label>
       </details>`;
@@ -261,8 +271,8 @@ window.Heroes = (() => {
     const row = (x) => `<div class="power ${x.ready ? "" : "spent"}"><div><strong>${app.esc(x.name)}</strong> <small>${app.esc(x.cost)}</small>
       <div class="pj-sub">${app.esc(x.text)}</div></div>
       ${mine && !fighting && x.ready && !x.auto && ["friend", "self"].includes(x.who) ? `<button type="button" class="btn btn-sm btn-outline" data-sheet-cast="${x.id}">Utiliser</button>` : ""}</div>`;
-    return `<div class="section-mini-title">${m.caster ? "Magie et capacités" : "Capacités"}</div>
-      ${m.slots.length ? `<div class="slots" title="Emplacements de sorts : ils reviennent après une nuit">${m.slots.map(dots).join(" · ")}</div>` : ""}
+    return `<div class="section-mini-title">${m.caster ? words().magic : "Capacités"}</div>
+      ${m.slots.length ? `<div class="slots" title="${words().slots}">${m.slots.map(dots).join(" · ")}</div>` : ""}
       ${m.focus ? `<div class="muted">Concentré sur ${app.esc(m.focus)}</div>` : ""}
       ${m.powers.map(row).join("")}
       ${m.traits.length ? `<ul class="hero-powers">${m.traits.map((t) => `<li>${app.esc(t)}</li>`).join("")}</ul>` : ""}`;
@@ -287,7 +297,7 @@ window.Heroes = (() => {
     const powers = (app.selected()?.magic?.powers || []).filter((x) => !x.auto && x.who !== "scene");
     if (!powers.length) return "";
     const slots = app.selected().magic.slots;
-    return `<div class="section-mini-title" style="margin-top:10px;">Magie et capacités ${slots.length ? `<small class="slots">${slots.map(dots).join(" · ")}</small>` : ""}</div>
+    return `<div class="section-mini-title" style="margin-top:10px;">${words().magic} ${slots.length ? `<small class="slots">${slots.map(dots).join(" · ")}</small>` : ""}</div>
       <div class="combat-actions-box">${powers
         .map((x) => `<button type="button" class="btn btn-outline btn-sm" data-cast="${x.id}" title="${app.esc(x.text)}" ${locked || !x.ready ? "disabled" : ""}>${x.who === "foe" ? "🎯" : "✨"} ${app.esc(x.name)}${x.bonus ? " (en plus)" : ""}</button>`)
         .join("")}</div>`;
@@ -314,6 +324,6 @@ window.Heroes = (() => {
     };
   }
 
-  return { init, setRules: (r) => (rules = r), openJoin, openCreate, renderJoin, renderStart, renderIdle, remove, portrait,
+  return { init, words, setRules: (fantasy, cyber) => (books = { fantasy, cyber }), openJoin, openCreate, renderJoin, renderStart, renderIdle, remove, portrait,
            sheet, castFromSheet, combatButtons, bindCombat };
 })();

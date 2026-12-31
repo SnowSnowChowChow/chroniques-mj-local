@@ -20,7 +20,7 @@ _ALL_GOLD = re.compile(r"\btou(?:te?s?)\b[^.!?]*\b(?:argent|or|pi[èe]ces?|bours
 _ALL_GEAR = re.compile(r"\btou(?:t|s|tes?)\s+(?:mon|mes|son|ses|le|les|l['’])\s*(?:stuff|[ée]quipement|mat[ée]riel|affaires|inventaire)\b", re.I)
 _NUMBERS = {**combat_intent._NUMBERS, "une": 1, "onze": 11, "douze": 12, "quinze": 15, "vingt": 20, "trente": 30,
             "quarante": 40, "cinquante": 50, "cent": 100}
-_COINS = re.compile(r"\b(\d+|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + r")\s*(?:pi[èe]ces?|po\b|d['’]or|or\b|sous)", re.I)
+_COINS = re.compile(r"\b(\d+|" + "|".join(sorted(_NUMBERS, key=len, reverse=True)) + r")\s*(?:pi[èe]ces?|eurodollars?|eddies\b|€\$?|balles\b|po\b|d['’]or|or\b|sous)", re.I)
 _BOOK = re.compile(r"\b(?:livres?|bouquins?|grimoires?|carnets?|journal|registres?|parchemins?|lettres?)\b", re.I)
 _BURN = re.compile(r"\b(?:br[ûu]l|cram|incin[èe]r|d[ée]chir|d[ée]tru|jett?)\w*\b(?P<what>[^.!?,]*)", re.I)
 _LOOT = re.compile(r"\b(?:l(?:oo|ou|o)t\w*|fouill\w*|d[ée]pouill\w*|d[ée]trouss\w*|pren\w*\s+(?:tout|les?\s+(?:affaires|stuff)))\b", re.I)

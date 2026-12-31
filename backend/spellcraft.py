@@ -185,10 +185,10 @@ def hero_d20(engine: Any, hero: dict[str, Any], mod: int, dc: int, mode: str, la
         return roll_expression(f"1d20{mod:+d}", mode=mode, label=label, dc=dc, rng=engine.rng)  # type: ignore[arg-type]
 
     res = throw()
-    if res.kept[0] == 1 and build["species"] == "halfelin":
+    if res.kept[0] == 1 and srd.kin(build) == "halfelin":
         res = throw()
-        notes.append(f"🍀 {hero['name']} relance son 1 : la chance des halfelins.")
-    if not res.success and build["species"] == "humain" and not build["used"].get("heroique"):
+        notes.append(f"🍀 {hero['name']} relance son 1 : {'une chance insolente' if srd.world(build) else 'la chance des halfelins'}.")
+    if not res.success and srd.kin(build) == "humain" and not build["used"].get("heroique"):
         build["used"]["heroique"] = 1
         _save(engine, hero["id"], build)
         res = throw()
@@ -251,13 +251,17 @@ def weapon_extra(engine: Any, combat: dict[str, Any], hero: dict[str, Any], me: 
 
     if stat == "FOR" and srd.has_effect(build, "rage"):
         total += 2
-    if build["class"] == "roublard" and stat == "DEX":
+    kind = srd.CLASSES.get(build["class"], {})
+    if kind.get("burst") and int(hero.get("level", 1)) >= 5:
+        count, sides = kind["burst"][0].split("d")
+        dice(int(count), int(sides), kind["burst"][1])
+    if (build["class"] == "roublard" or kind.get("sneak")) and stat == "DEX":
         ally = any(c["kind"] == "player" and c["id"] != hero["id"] and "x" in c and "x" in target
                    and battle_map.distance(battle_map.pos(c), battle_map.pos(target)) <= 1 for c in battle_map.standing(combat))
         if mode == "advantage" or (ally and mode != "disadvantage"):
             dice((int(hero.get("level", 1)) + 1) // 2, 6, "Attaque sournoise")
     if any(e["key"] == "marque" and e["by"] == hero["id"] for e in target.get("effects") or []):
-        dice(1, 6, "Marque du chasseur")
+        dice(1, 6, "Cible verrouillée" if srd.world(build) else "Marque du chasseur")
     return total, rolls, notes
 
 
@@ -278,14 +282,14 @@ def soak(engine: Any, cid: str, hero: dict[str, Any], damage: int) -> tuple[int,
         damage = max(1, damage // 2)
         notes.append(f"🔹 Rage de {hero['name']} : dégâts divisés par deux, déjà comptés.")
     prof = proficiency_bonus(int(hero.get("level", 1)))
-    if build["species"] == "goliath" and damage >= 5 and int(build["used"].get("pierre", 0)) < prof:
+    if srd.kin(build) == "goliath" and damage >= 5 and int(build["used"].get("pierre", 0)) < prof:
         less = min(damage, engine.rng.randint(1, 12) + max(0, srd.modifier(hero, "CON")))
         damage -= less
         build["used"]["pierre"] = int(build["used"].get("pierre", 0)) + 1
         _save(engine, hero["id"], build)
         notes.append(f"⛰️ {hero['name']} encaisse : {less} dégâts en moins, déjà comptés.")
     left = max(0, hp - damage)
-    if left == 0 and damage and build["species"] == "orc" and not build["used"].get("tenace"):
+    if left == 0 and damage and srd.kin(build) == "orc" and not build["used"].get("tenace"):
         left = 1
         build["used"]["tenace"] = 1
         _save(engine, hero["id"], build)
@@ -316,9 +320,10 @@ def shaken(engine: Any, cid: str, hero_id: str, damage: int, combat: dict[str, A
 def shield(engine: Any, hero: dict[str, Any], me: dict[str, Any], total: int, ac: int, crit: bool) -> bool:
     """Bouclier part tout seul quand il change un coup reçu en coup manqué."""
     build = srd.build_of(hero)
-    if crit or total >= ac + 5 or "bouclier" not in build["spells"] or me.get("shielded") or srd.has_effect(build, "rage"):
+    pid = next((p for p in build["spells"] if POWERS.get(p, {}).get("kind") == "reaction"), "")
+    if crit or total >= ac + 5 or not pid or me.get("shielded") or srd.has_effect(build, "rage"):
         return False
-    slot = _slot(hero, build, POWERS["bouclier"])
+    slot = _slot(hero, build, POWERS[pid])
     if not slot:
         return False
     build["used"][str(slot)] = int(build["used"].get(str(slot), 0)) + 1
@@ -432,7 +437,7 @@ def blocked(engine: Any, cid: str, hero: dict[str, Any], pid: str, aimed: dict[s
         return f"✋ {power['name']} part tout seul, juste au moment où un coup va toucher {name}. Il n'y a rien à faire avant."
     if srd.has_effect(build, "rage") and power["level"] is not None:
         return f"✋ {name} est en rage : impossible de lancer un sort."
-    if pid == "rage" and srd.has_effect(build, "rage"):
+    if power["kind"] == "rage" and srd.has_effect(build, "rage"):
         return f"✋ {name} est déjà en rage."
     if power["kind"] == "wind" and int(hero["hp"]) >= int(hero["hp_max"]):
         return f"✋ {name} a déjà tous ses PV : son second souffle est gardé pour plus tard."
@@ -898,7 +903,7 @@ def _resolve(it: _Cast, aimed: dict[str, Any] | None, npc: dict[str, Any] | None
 _VERB = re.compile(r"\b(?:lanc|incant|jet|invoqu|projett|projet|utilis|envoi|activ|d[ée]clench|fai[st]|cré|conjur|tir)\w*", re.I)
 _ELEMENT = re.compile(r"\b(?:boules?|rayons?|jets?|traits?|[ée]clairs?|lames?|fl[èe]ches?|vagues?|murs?|pluies?|t[ée]mp[êe]tes?|explosions?|sorts?)\s+"
                       r"(?:de|d['’]|du|sacr|magiqu)", re.I)
-_REMEDY = re.compile(r"\b(?:potions?|baumes?|bandages?|herbes?|fioles?|onguents?|trousse)\b", re.I)
+_REMEDY = re.compile(r"\b(?:potions?|stims?|baumes?|bandages?|herbes?|fioles?|onguents?|trousse)\b", re.I)
 
 
 def _said(clause: str, power: dict[str, Any]) -> bool:
@@ -925,7 +930,7 @@ def wanted(text: str, hero: dict[str, Any]) -> tuple[str, str]:
     mine = srd.known(build)
     clauses = combat_intent.affirmed_clauses(text)
     # Le nom le plus long d'abord : « bouclier de la foi » n'est pas « bouclier ».
-    order = sorted(POWERS, key=lambda p: (p not in mine, -len(POWERS[p]["name"])))
+    order = sorted((p for p in POWERS if POWERS[p].get("world", "") == srd.world(build)), key=lambda p: (p not in mine, -len(POWERS[p]["name"])))
     for clause in clauses:
         for pid in order:
             power = POWERS[pid]
@@ -969,6 +974,12 @@ def slot_said(text: str) -> int:
     return {"un": 1, "deux": 2, "trois": 3}.get(found[1].lower(), 0) or int(found[1]) if found else 0
 
 
+def _sound(word: str) -> str:
+    """Un prénom à peu près comme il s'entend : « Milau » et « Milot » valent « Milo »."""
+    word = re.sub(r"e?aux?", "o", word.casefold()).replace("ph", "f").replace("y", "i")
+    return re.sub(r"(\w)\1", r"\1", re.sub(r"(?<=\w{3})[tsdx]$", "", word))
+
+
 def aim(engine: Any, snapshot: dict[str, Any], hero: dict[str, Any], pid: str, text: str) -> str:
     """Identifiant de celui que vise la phrase, ou '' : le sort choisit alors seul, ou demande qui."""
     power, heroes = POWERS[pid], snapshot["players"]
@@ -979,7 +990,14 @@ def aim(engine: Any, snapshot: dict[str, Any], hero: dict[str, Any], pid: str, t
         npc = consequences.aimed(snapshot["present_npcs"], text) if power["kind"] == "heal" else None
         if npc:
             return npc["id"]
-        if re.search(r"\b(?:moi|me|mes|mon|ma)\b|\bm['’]", text, re.I) or power["kind"] != "heal":
+        if power["kind"] != "heal":
+            return hero["id"]
+        # « Je lance mon soin sur Milau » : « mon » parle du sort, et la dictée écorche les prénoms.
+        heard = [w for w in re.findall(r"[^\W\d_]{3,}", text) if w[0].isupper()] + [m[1] for m in re.finditer(r"\b(?:sur|[àa])\s+([^\W\d_]{3,})", text)]
+        close = max(((SequenceMatcher(None, _sound(w), _sound(h["name"].split()[0])).ratio(), h["id"]) for w in heard for h in heroes), default=(0, ""))
+        if close[0] >= 0.72:
+            return close[1]
+        if re.search(r"\b(?:moi|me)\b|\bm['’]|\bmes\s+(?:blessures?|plaies?)\b", text, re.I):
             return hero["id"]
         # Le plus mal en point, soi compris.
         return min(heroes, key=lambda h: (int(h["hp"]) / max(1, int(h["hp_max"])), h["id"] != hero["id"]))["id"]

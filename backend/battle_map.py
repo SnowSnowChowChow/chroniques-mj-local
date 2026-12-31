@@ -24,7 +24,7 @@ _THEMES = (
     ("ville", r"ville|rue|ruelle|march[ée]|place\b|port\b|quai|village|faubourg|cour\b"),
     ("route", r"route|chemin|piste|carrefour"),
 )
-_RANGED_WEAPON = re.compile(r"\b(?:arc|arbal[èe]te|fronde|pistolets?|fusils?|carabine|r[ée]volver|blaster|lance-pierres?|"
+_RANGED_WEAPON = re.compile(r"\b(?:arc|mitraill\w+|canon|arbal[èe]te|fronde|pistolets?|fusils?|carabine|r[ée]volver|blaster|lance-pierres?|"
                             r"javelots?)\b", re.I)
 _RANGED_FOE = re.compile(r"\b(?:archer|arbal[ée]trier|tireur|sniper|frondeur|cracheuse?)", re.I)
 
@@ -56,7 +56,7 @@ def weapon_range(weapon: dict[str, Any]) -> int:
 
 
 def foe_range(foe: dict[str, Any]) -> int:
-    return RANGED if _RANGED_FOE.search(str(foe.get("name", ""))) else 1
+    return RANGED if foe.get("ranged") or _RANGED_FOE.search(str(foe.get("name", ""))) else 1
 
 
 def _walls(combat: dict[str, Any]) -> set[Cell]:

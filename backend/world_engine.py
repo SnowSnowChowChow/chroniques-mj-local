@@ -427,6 +427,21 @@ class WorldEngine:
             rolls += e_rolls
         return rolls, notes
 
+    def _planned_fight(self, campaign_id: str, loc_id: str, enemies: list[dict[str, Any]]) -> tuple[str, list[dict[str, Any]]]:
+        """Le MJ ouvre lui-même la rencontre prévue ici : les adversaires du scénario, avec leurs vraies forces, remplacent les siens."""
+        meta = (self.db.get_campaign(campaign_id) or {}).get("director_meta") or {}
+        if not meta.get("win_flags"):
+            return "", enemies
+        said = {w for e in enemies or [] if isinstance(e, dict) for w in re.findall(r"[^\W\d_]{4,}", str(e.get("name") or "").casefold())}
+        for node in self.db.list_story_nodes(campaign_id):
+            planned = (node.get("encounter") or {}).get("enemies") or []
+            if node["location_id"] != loc_id or node["status"] not in ("active", "available") or node["node_key"] in (meta.get("encounters_won") or []):
+                continue
+            specs = [{"name": e} if isinstance(e, str) else dict(e) for e in planned]
+            if said & {w for e in specs for w in re.findall(r"[^\W\d_]{4,}", str(e.get("name") or "").casefold())}:
+                return node["node_key"], specs
+        return "", enemies
+
     def start_combat(
         self,
         campaign_id: str,
@@ -446,6 +461,8 @@ class WorldEngine:
         players = self.db.list_players(campaign_id)
         loc_id = camp.get("current_location_id", "")
 
+        if not encounter_key:
+            encounter_key, enemies = self._planned_fight(campaign_id, loc_id, enemies)
         known = self.db.list_npcs(campaign_id)
         valid = []
         captives = self.captives(campaign_id)
@@ -544,6 +561,7 @@ class WorldEngine:
                     "gold_reward": max(0, min(100, _to_int(e.get("gold_reward"), 10))),
                     "innocent": bool(e.get("innocent")),
                     "loot": e.get("loot", []),
+                    **({"ranged": True} if e.get("ranged") else {}),
                     "voice_speaker": voice_speaker,
                     "voice_fx": voice_fx,
                     "defending": False,
@@ -1533,6 +1551,8 @@ class WorldEngine:
                 if combat["encounter_key"] not in done:
                     done.append(combat["encounter_key"])
                     self.db.update_campaign(campaign_id, {"director_meta": meta})
+                    if flag := (meta.get("win_flags") or {}).get(combat["encounter_key"]):
+                        self.director.set_flag(campaign_id, flag, source="combat")  # Le passage est ouvert par les armes.
             worthy = [c for c in combatants if c["kind"] == "enemy" and not c.get("innocent")]
             total_xp = sum(int(c.get("xp_reward", 35)) for c in worthy)
             total_gold = sum(int(c.get("gold_reward", 8)) for c in worthy if not c.get("fled"))

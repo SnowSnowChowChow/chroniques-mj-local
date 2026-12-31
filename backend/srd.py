@@ -13,6 +13,7 @@ import copy
 import re
 from typing import Any
 
+from . import cyber
 from .database import new_id
 from .dice import SKILL_TO_STAT, STAT_NAMES, proficiency_bonus, stat_modifier
 
@@ -259,6 +260,25 @@ SPECIES: dict[str, dict[str, Any]] = {
     "tieffelin": {"name": "Tieffelin", "icon": "😈", "pitch": "Sang infernal : connaît Trait de feu, voit dans le noir.", "powers": ["trait_feu"]},
 }
 
+# Un monde sans magie a ses propres listes, sur les mêmes mécaniques (voir cyber.py).
+_powers, _classes, _species, _CYBER_PACK = cyber.tables(_p, _item, _weapon, _stats, _FULL, _HALF)
+for _id, _power in _powers.items():
+    _power["id"] = _id
+POWERS.update(_powers)
+CLASSES.update(_classes)
+SPECIES.update(_species)
+
+
+def world(build: dict[str, Any]) -> str:
+    """Le monde de ce héros : 'cyber', ou '' pour la fantasy."""
+    return CLASSES.get(build.get("class") or "", {}).get("world", "")
+
+
+def kin(build: dict[str, Any]) -> str:
+    """L'espèce dont le héros a la capacité : une origine cyberpunk reprend celle d'une espèce du SRD."""
+    return SPECIES.get(build["species"], {}).get("like", build["species"])
+
+
 # Fiches écrites avant ces règles, prétirés de scénario et créations libres : la classe se lit dans l'archétype.
 _CLASS_WORDS = (
     ("clerc", r"clerc|pr[êe]tre|cur[ée]\b|gu[ée]risseu"), ("druide", r"druid|cham[ae]n"), ("barde", r"\bbarde|m[ée]nestrel"),
@@ -371,7 +391,7 @@ def pace(player: dict[str, Any]) -> int:
 
 
 def expert_in(player: dict[str, Any], build: dict[str, Any]) -> list[str]:
-    if build["class"] != "roublard":
+    if build["class"] != "roublard" and not CLASSES.get(build["class"], {}).get("sneak"):
         return []
     owned = list(player.get("proficient_skills") or [])
     first = [s for s in ("Discrétion", "Crochetage") if s in owned]
@@ -463,7 +483,7 @@ def make_hero(choice: dict[str, Any]) -> dict[str, Any]:
     """Fiche complète à partir de choix simples. Tout ce qui n'est pas choisi prend la valeur conseillée."""
     cls, species = str(choice.get("class_id") or ""), str(choice.get("species_id") or "")
     _need(cls in CLASSES, "Choisissez une classe de la liste.")
-    _need(species in SPECIES, "Choisissez une espèce de la liste.")
+    _need(species in SPECIES and SPECIES[species].get("world") == CLASSES[cls].get("world"), "Choisissez une espèce de la liste.")
     c, s = CLASSES[cls], SPECIES[species]
     kit_id = choice.get("kit") or next(iter(c["kits"]))
     _need(kit_id in c["kits"], "Choisissez un équipement proposé pour cette classe.")
@@ -494,7 +514,7 @@ def make_hero(choice: dict[str, Any]) -> dict[str, Any]:
             _need(len(picked) == min(count, len(pool)), f"Choisissez exactement {min(count, len(pool))} {what}.")
             magic[key] = picked
 
-    bag = [{**copy.deepcopy(i), "id": new_id("item")} for i in [*kit["items"], *_PACK]]
+    bag = [{**copy.deepcopy(i), "id": new_id("item")} for i in [*kit["items"], *(_CYBER_PACK if c.get("world") else _PACK)]]
     bag[0]["equipped"] = True
     for item in bag:
         if item["kind"] == "armor":
@@ -502,7 +522,7 @@ def make_hero(choice: dict[str, Any]) -> dict[str, Any]:
     hp = start_hp(cls, species, stats["CON"])
     return {
         "archetype": c["name"], "race": s["name"], "stats": stats, "proficient_skills": skills, "hp_max": hp, "hp": hp,
-        "ac": _defense(kit, stats), "gold": START_GOLD, "inventory": bag,
+        "ac": _defense(kit, stats), "gold": cyber.START_GOLD if c.get("world") else START_GOLD, "inventory": bag,
         "build": {"v": 1, "class": cls, "species": species, "stat": c["stat"], **magic, "used": {}, "effects": [], "focus": None},
     }
 
@@ -539,15 +559,28 @@ def level_up(player: dict[str, Any], level: int) -> tuple[dict[str, Any], list[s
     return patch, notes
 
 
-def catalog() -> dict[str, Any]:
-    """Tout ce qu'il faut au téléphone pour créer un héros."""
+def raise_to(player: dict[str, Any], level: int) -> dict[str, Any]:
+    """La fiche neuve d'un héros qui commence plus haut que le niveau 1, avec tout ce qu'il a appris en chemin."""
+    out = copy.deepcopy(player)
+    for step in range(int(out.get("level", 1)) + 1, min(MAX_LEVEL, level) + 1):
+        patch, _ = level_up(out, step)
+        out["hp_max"] = out["hp"] = int(out["hp_max"]) + patch.pop("hp_gain")
+        out.update(patch, level=step)
+    return out
+
+
+def catalog(world: str = "") -> dict[str, Any]:
+    """Tout ce qu'il faut au téléphone pour créer un héros de ce monde."""
+    classes = {k: c for k, c in CLASSES.items() if c.get("world", "") == world}
+    kinds = {k: s for k, s in SPECIES.items() if s.get("world", "") == world}
+
     def power(pid: str) -> dict[str, Any]:
         p = POWERS[pid]
         return {"id": pid, "name": p["name"], "text": p["text"], "level": p["level"]}
 
     return {
         "stats": STAT_NAMES, "cost": COST, "points": POINTS,
-        "skills": sorted({s for c in CLASSES.values() for s in [*c["skills"], *c["advice"], *c.get("gift", [])]} | {"Technologie"}),
+        "skills": sorted({s for c in classes.values() for s in [*c["skills"], *c["advice"], *c.get("gift", [])]} | {"Technologie"}),
         "classes": [{
             "id": cid, "name": c["name"], "icon": c["icon"], "pitch": c["pitch"], "die": c["die"], "main": c["main"], "pick": c["pick"],
             "skills": c["skills"], "advice": c["advice"], "gift": c.get("gift", []), "traits": c["traits"],
@@ -556,8 +589,8 @@ def catalog() -> dict[str, Any]:
             "spells": [power(p) for p in c.get("learn", []) if POWERS[p]["level"] == 1], "spell_count": (c.get("prepared") or [0])[0],
             "kits": [{"id": k, "name": v["name"], "ac": v["ac"], "stats": v["stats"], "bonus": v["bonus"],
                       "items": [i["name"] + (f" ({i['damage']})" if i.get("damage") else "") for i in v["items"]]} for k, v in c["kits"].items()],
-        } for cid, c in CLASSES.items()],
+        } for cid, c in classes.items()],
         "species": [{"id": sid, "name": s["name"], "icon": s["icon"], "pitch": s["pitch"], "skills": s.get("skills", 0), "gift": s.get("gift", []),
-                     "hp": s.get("hp", 0)} for sid, s in SPECIES.items()],
-        "free_skills": FREE_SKILLS, "start_levels": START_LEVELS,
+                     "hp": s.get("hp", 0)} for sid, s in kinds.items()],
+        "free_skills": FREE_SKILLS, "start_levels": START_LEVELS, "words": cyber.WORDS if world else {},
     }
