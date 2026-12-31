@@ -62,12 +62,22 @@ def goal(snapshot: dict[str, Any]) -> str:
     return str(main.get("description") or "").strip() or main["title"]
 
 
+def goals_seen(snapshot: dict[str, Any]) -> list[str]:
+    """Les buts déjà affichés aux joueurs, celui du moment compris."""
+    steps = [str(s.get("text") or "") for s in (snapshot["campaign"].get("director_meta") or {}).get("goals") or []]
+    now = goal(snapshot)
+    return steps[:steps.index(now) + 1] if now in steps else [*steps, now]
+
+
 def public(engine: Any, snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Ce que montrent la télé et les téléphones."""
+    """Ce que montrent la télé et les téléphones. `more` : il existe d'autres sorties, que personne n'a encore nommées."""
     if snapshot.get("ending"):
-        return {"goal": "", "ways": []}
+        return {"goal": "", "ways": [], "more": False}
     fighting = bool((snapshot.get("combat") or {}).get("active"))
-    return {"goal": goal(snapshot), "ways": [] if fighting else [{"id": l["id"], "name": l["name"]} for l in ways(engine, snapshot)]}
+    known = {p["id"] for p in snapshot["atlas"]["places"]}
+    exits = [] if fighting else ways(engine, snapshot)
+    named = [{"id": l["id"], "name": l["name"]} for l in exits if l["id"] in known]
+    return {"goal": goal(snapshot), "ways": named, "more": len(named) < len(exits)}
 
 
 # ===================== LA SUITE =====================

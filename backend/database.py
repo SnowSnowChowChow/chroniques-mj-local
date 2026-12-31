@@ -934,11 +934,11 @@ class Database:
             ).fetchall()
             return [self._row_message(r) for r in rows]
 
-    def told(self, campaign_id: str) -> tuple[set[str], list[str]]:
-        """Les lieux où le journal se déroule, et tout ce que le MJ et les personnages y ont dit."""
+    def told(self, campaign_id: str) -> tuple[set[str], list[tuple[str, str]]]:
+        """Les lieux où le journal se déroule, et tout ce que le MJ et les personnages y ont dit, dans l'ordre."""
         with self.transaction() as conn:
-            rows = conn.execute("SELECT location_id, role, text FROM messages WHERE campaign_id = ?", (campaign_id,)).fetchall()
-        return {r["location_id"] for r in rows if r["location_id"]}, [r["text"] for r in rows if r["role"] != "player"]
+            rows = conn.execute("SELECT location_id, role, text FROM messages WHERE campaign_id = ? ORDER BY created_at, rowid", (campaign_id,)).fetchall()
+        return {r["location_id"] for r in rows if r["location_id"]}, [(r["location_id"] or "", r["text"]) for r in rows if r["role"] != "player"]
 
     def voices_heard(self, campaign_id: str) -> list[dict[str, Any]]:
         """Le journal sans les paroles des joueurs, dans l'ordre : qui parle, où, et ce qui est dit."""

@@ -201,11 +201,14 @@ class WorldEngine:
             for c in (owner.get("combat") or {}).get("combatants") or []:
                 if c["kind"] == "enemy":
                     c["role"] = titles.get(c["id"], visible.title({"role": c.get("role", "")}))
-        # Un lieu jamais vu n'existe pas encore pour le joueur, sauf s'il s'agit d'une sortie visible.
+        # Un lieu dont personne n'a parlé n'existe pas encore pour le joueur, et il ne sait rien de celui où il n'est jamais allé.
+        seen = {p["id"]: p["state"] for p in (out.get("atlas") or {}).get("places") or []}
         out["locations"] = [
-            l for l in (out.get("locations") or [])
-            if l.get("discovered") or l.get("id") == here.get("id") or l.get("id") in (here.get("connections") or [])
+            l if seen.get(l["id"]) != "known" else {**l, "description": "", "atmosphere": "", "connections": []}
+            for l in (out.get("locations") or []) if l["id"] in seen or l["id"] == here.get("id")
         ]
+        for l in [*out["locations"], *([here] if here else [])]:
+            l["connections"] = [i for i in l.get("connections") or [] if i in seen]
         out["npcs"] = [
             n for n in (out.get("npcs") or [])
             if n.get("met_by_party") or (n.get("location_id") == here.get("id") and not visible.unnoticed(n))

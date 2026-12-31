@@ -275,6 +275,7 @@ def view_of(snap: dict[str, Any]) -> dict[str, Any]:
         "atlas": snap.get("atlas"),
         "goal": (snap.get("guide") or {}).get("goal", ""),
         "ways": [w["name"] for w in (snap.get("guide") or {}).get("ways") or []],
+        "more": bool((snap.get("guide") or {}).get("more")),
     }
     if combat.get("active") and combat.get("map"):
         grid = combat["map"]

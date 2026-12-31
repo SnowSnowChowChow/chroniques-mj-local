@@ -581,8 +581,9 @@
     $("clock").textContent = view.clock;
     $("goal").textContent = view.goal ? `But : ${view.goal}` : "";
     show("goal", Boolean(view.goal));
-    $("ways").textContent = view.ways?.length ? `On peut aller : ${view.ways.join(" · ")}` : "";
-    show("ways", Boolean(view.ways?.length));
+    $("ways").textContent = view.ways?.length ? `On peut aller : ${[...view.ways, ...(view.more ? ["et ailleurs, demandez au MJ"] : [])].join(" · ")}`
+      : view.more ? "Pour partir, demandez au MJ où l'on peut aller." : "";
+    show("ways", Boolean(view.ways?.length || view.more));
     drawScene(view);
     setWeather(view);
     drawBattle(view);

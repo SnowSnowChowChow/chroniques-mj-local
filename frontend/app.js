@@ -652,6 +652,9 @@
     document.querySelectorAll("#storyFeed .talk-name").forEach((b) => { b.disabled = !here.has(b.dataset.talkId); });
   }
 
+  // Des sorties existent, mais personne ne les a encore nommées : on demande au MJ, sans les dévoiler ici.
+  const askWays = () => sendTextAction("On veut changer de lieu.");
+
   function renderAll() {
     if (!state.snapshot) return;
     followCombatTurn();
@@ -675,10 +678,12 @@
       const locMap = Object.fromEntries(state.snapshot.locations.map((l) => [l.id, l]));
       // Un scénario en actes garde des lieux fermés : le PC, visible de la table, ne les montre pas non plus.
       const open = camp.director_meta?.gated && !state.snapshot.combat?.active ? new Set((state.snapshot.guide?.ways || []).map((w) => w.id)) : null;
-      const exits = (loc.connections || []).filter((id) => !open || open.has(id)).map((id) => locMap[id]).filter(Boolean);
+      const known = new Set((state.snapshot.atlas?.places || []).map((p) => p.id));
+      const exits = (loc.connections || []).filter((id) => known.has(id) && (!open || open.has(id))).map((id) => locMap[id]).filter(Boolean);
       $("sceneExits").innerHTML = exits
         .map((ex) => `<button class="exit-btn" data-move="${ex.id}">🧭 Aller : ${escapeHtml(ex.name)}</button>`)
-        .join("");
+        .join("") + (state.snapshot.guide?.more ? '<button class="exit-btn" data-more>🧭 Où peut-on aller ?</button>' : "");
+      $("sceneExits").querySelector("[data-more]")?.addEventListener("click", askWays);
       $("sceneExits").querySelectorAll("[data-move]").forEach((btn) => {
         btn.onclick = () => moveLocation(btn.dataset.move);
       });
@@ -688,7 +693,8 @@
     $("sceneGoal").textContent = guide.goal ? `🎯 ${guide.goal}` : "";
     $("waysBar").innerHTML = (guide.ways || [])
       .map((w) => `<button class="suggestion-chip way-chip" data-way="${escapeHtml(w.name)}">🧭 ${escapeHtml(w.name)}</button>`)
-      .join("");
+      .join("") + (guide.more ? '<button class="suggestion-chip way-chip" data-more>🧭 Où peut-on aller ?</button>' : "");
+    $("waysBar").querySelector("[data-more]")?.addEventListener("click", askWays);
     $("waysBar").querySelectorAll("[data-way]").forEach((btn) => {
       btn.onclick = () => sendTextAction(`On va ici : ${btn.dataset.way}.`);
     });
@@ -1694,8 +1700,9 @@
         .join("") || '<div class="muted">Aucune quête enregistrée.</div>';
 
     const curLocId = state.snapshot?.campaign?.current_location_id;
+    const onMap = new Set((state.snapshot?.atlas?.places || []).map((p) => p.id));
     $("locationsListContent").innerHTML = (state.snapshot?.locations || [])
-      .filter((l) => l.discovered)
+      .filter((l) => l.discovered && onMap.has(l.id))
       .map(
         (l) => `
       <div class="loc-card" style="${l.id === curLocId ? "border-color:var(--gold);" : ""}">

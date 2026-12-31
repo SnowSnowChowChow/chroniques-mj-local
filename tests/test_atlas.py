@@ -1,4 +1,4 @@
-"""La carte se découvre : visites, sorties, lieux cités, et rien de ce que les joueurs ignorent."""
+"""La carte se découvre : visites, lieux cités, et rien de ce que les joueurs ignorent."""
 from __future__ import annotations
 
 import json
@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend import access, atlas, main, rooms, tv
+from backend import access, atlas, main, party, rooms, tv
 from backend.config import DATA_DIR
 from backend.database import Database
 from backend.default_campaign import seed_default_fantasy_campaign
@@ -48,25 +48,67 @@ class AtlasTests(unittest.TestCase):
         return {p["name"]: p["state"] for p in snap["atlas"]["places"]}
 
     def test_it_opens_as_the_party_moves(self) -> None:
+        self.assertEqual(self.map(), {"L'Auberge du Cerf": "here"})
+        self.say("Allez donc au marché.", "npc")
         self.assertEqual(self.map(), {"L'Auberge du Cerf": "here", "Le Marché": "known"})
         self.say("Vous arrivez.", at=1)
         self.go(1)
-        self.assertEqual(self.map(), {"L'Auberge du Cerf": "known", "Le Marché": "here", "La Vieille Tour": "known"})
+        self.assertEqual(self.map(), {"L'Auberge du Cerf": "visited", "Le Marché": "here"})
+        self.say("Au bout de la rue se dresse la vieille tour.", at=1)
+        self.assertEqual(self.map()["La Vieille Tour"], "known")
+
+    def test_an_exit_nobody_named_stays_unknown_everywhere(self) -> None:
+        snap = self.engine.get_snapshot(self.cid)
+        phone = {k: v for k, v in WorldEngine.redact_snapshot_for_player(snap).items() if k in ("locations", "current_location", "atlas", "guide")}
+        for screen in (phone, tv.view_of(snap)):
+            self.assertNotIn("Marché", json.dumps(screen, ensure_ascii=False))
+            self.assertNotIn(self.ids[1], json.dumps(screen))
+        self.assertEqual((snap["guide"]["ways"], snap["guide"]["more"]), ([], True))
+        # Le groupe demande où aller : le MJ montre les passages, la carte peut les nommer.
+        exits = party.crossroads(self.engine, snap, "On veut changer de lieu.")
+        self.assertEqual([l["name"] for l in exits], ["Le Marché"])
+        party.show_ways(self.db, self.cid, self.ids[0], exits)
+        snap = self.engine.get_snapshot(self.cid)
+        self.assertEqual(([w["name"] for w in snap["guide"]["ways"]], snap["guide"]["more"]), (["Le Marché"], False))
+        self.assertEqual(self.map()["Le Marché"], "known")
+
+    def test_the_goal_on_screen_names_its_place(self) -> None:
+        self.db.update_campaign(self.cid, {"director_meta": {"goals": [{"flag": "a", "text": "Fouiller la vieille tour"}, {"flag": "b", "text": "Quitter L'Autel"}]}})
+        self.assertEqual(set(self.map()), {"L'Auberge du Cerf", "La Vieille Tour"})
+        self.engine.director.set_flag(self.cid, "a")
+        self.assertEqual(set(self.map()), {"L'Auberge du Cerf", "La Vieille Tour", "L'Autel"})
 
     def test_a_place_someone_names_appears_without_a_road(self) -> None:
         self.say("Méfiez-vous du bois des corbeaux.", "npc")
         self.assertEqual(self.map()["Le Bois des Corbeaux"], "known")
-        self.assertEqual(len(self.engine.get_snapshot(self.cid)["atlas"]["links"]), 1)
+        self.assertEqual(self.engine.get_snapshot(self.cid)["atlas"]["links"], [])
 
     def test_a_hidden_place_is_not_guessed(self) -> None:
         self.say("Un autel brisé, une tour au loin, des corbeaux dans le bois.")
         self.say("On cherche le bois des corbeaux et l'autel ?", "player")
-        self.assertEqual(set(self.map()), {"L'Auberge du Cerf", "Le Marché"})
-        self.say("Personne n'approche de l'autel.", "npc")
+        self.assertEqual(set(self.map()), {"L'Auberge du Cerf"})
+        self.say("Personne n'approche de l'autel.", "npc")  # Un autel quelconque, vu d'ici.
+        self.assertNotIn("L'Autel", self.map())
+        self.say("Un gémissement monte de l'autel.", at=2)  # La pièce d'à côté : c'est bien celui-là.
         self.assertIn("L'Autel", self.map())
+
+    def test_a_hyphen_does_not_make_a_name_rare(self) -> None:
+        self.db.upsert_location(self.cid, {"id": "lieu_x", "name": "Le Sous-sol", "discovered": False, "connections": []})
+        self.say("Le pick-up sort du sous-sol de la tour.")
+        self.assertNotIn("Le Sous-sol", self.map())
+
+    def test_a_proper_name_is_known_from_afar(self) -> None:
+        self.say("Portez ceci à L'Autel.", "npc")
+        self.assertIn("L'Autel", self.map())
+
+    def test_a_common_word_followed_by_another_owner_is_someone_elses(self) -> None:
+        self.db.upsert_location(self.cid, {"id": "lieu_x", "name": "L'Appartement de Naora", "discovered": True, "connections": []})
+        self.say("L'appartement de Yuki est petit.")
+        self.assertNotIn("L'Appartement de Naora", self.map())
 
     def test_a_sealed_way_leaves_no_trace(self) -> None:
         self.go(1)
+        self.say("Derrière la grille, la vieille tour.", at=1)
         with patch.object(self.engine.director, "is_sealed", lambda _cid, l: l["id"] == self.ids[2]):
             shown = json.dumps(self.engine.get_snapshot(self.cid)["atlas"])
         self.assertNotIn("Tour", shown)
@@ -78,7 +120,7 @@ class AtlasTests(unittest.TestCase):
         atlas.note(self.db, self.cid, self.ids[1])
         self.say("Allez au bois des corbeaux.", "npc", at=1)
         self.go(1)
-        self.assertEqual(len(self.map()), 4)
+        self.assertEqual(set(self.map()), {"Le Marché", "Le Bois des Corbeaux"})
         self.db.pop_undo(self.cid)
         self.assertEqual(self.map(), before)
 
@@ -119,6 +161,7 @@ class AtlasTests(unittest.TestCase):
         self.enterContext(patch.object(tv, "MEDIA_DIR", media))
         self.enterContext(patch.object(tv.screens, "campaign_id", self.cid))
         self.enterContext(patch.object(access, "table_key", lambda: "cle-de-test-suffisante"))
+        self.say("Allez au marché.", "npc")
         places = {p["name"]: p for p in tv.view_of(self.engine.get_snapshot(self.cid))["atlas"]["places"]}
         self.assertEqual(places["Le Marché"]["image"], "")  # Pas encore de visage : personne n'y est allé.
         pc = TestClient(main.app, base_url="http://localhost", client=("127.0.0.1", 5000))

@@ -42,7 +42,7 @@ def play(*answers, reader=None):
     engine = Engine(*answers)
 
     async def run() -> str:
-        with patch.object(relecture, "score", mark), patch.dict(relecture.settings._data, {"gm_reread": True}):
+        with patch.object(relecture, "score", mark), patch.object(relecture, "note"), patch.dict(relecture.settings._data, {"gm_reread": True}):
             source = (reader or relecture.Reread("")).stream(engine.ask)
             return "".join([t async for t in source])
     return asyncio.run(asyncio.wait_for(run(), 5)), engine.asked
@@ -95,7 +95,7 @@ class WholeTurnTests(unittest.IsolatedAsyncioTestCase):
             asked.append(k["temperature"])
             yield left.pop(0)
 
-        with patch.object(llama_service, "stream_chat", stream), patch.object(relecture, "score", mark), \
+        with patch.object(llama_service, "stream_chat", stream), patch.object(relecture, "score", mark), patch.object(relecture, "note"), \
                 patch.dict(relecture.settings._data, {"gm_reread": True}):
             result = await self.gm.handle_player_turn(self.cid, self.hero["id"], self.hero["name"], text)
         self.assertEqual(left, [])

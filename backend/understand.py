@@ -295,7 +295,8 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
                 raw["somme"] = 0  # Une somme que le joueur n'a pas dite.
             act = Act(raw["action"], people.get(raw.get("personne")), str(raw.get("objet") or ""), "" if place == NOWHERE else place, int(raw.get("somme") or 0))
             act.who = _exactly(list(people.values()), act.who, text, act.kind in ("frapper", "maîtriser", "menacer", "voler", "lancer un sort"))
-            if act.kind == "aller" and (spot := _spelled([l["name"] for l in snapshot["locations"]], text)):
+            spot = _spelled([l["name"] for l in snapshot["locations"]], text)
+            if act.kind == "aller" and spot:
                 # Un lieu dit en toutes lettres l'emporte sur celui que le modèle a choisi ; celui où l'on est déjà n'est pas un départ.
                 act.place = "" if spot == (snapshot.get("current_location") or {}).get("name") else spot
                 act.what = act.what if act.place else ""
@@ -318,7 +319,7 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
                 act.place = _described(snapshot, act.what)
             if act.kind == "aller" and act.place:
                 away = next((n for n in snapshot.get("npcs") or [] if n["id"] not in here and n.get("met_by_party") and _said(n, act.what)), None)
-                if away and not re.search(r"\b(?:chambre|maison|chez|cave|bureau)\b", act.what, re.I):
+                if away and act.place != spot and not re.search(r"\b(?:chambre|maison|chez|cave|bureau)\b", act.what, re.I):
                     act.who, act.place = away, ""  # « On va chercher Rodrik » : là où il est, pas là où il dort.
                 elif re.search(r"\b(?:droite|gauche|tout\s+droit|plus\s+(?:loin|bas|haut)|au\s+fond)\b", text, re.I):
                     act.place = ""  # Une direction n'est pas un lieu : les règles et le récit montreront les passages.
@@ -407,6 +408,8 @@ def _looks_like_a_deed(text: str) -> bool:
 async def understand(snapshot: dict[str, Any], hero: dict[str, Any], text: str) -> Meaning:
     """Une courte demande au modèle, sans réflexion. En cas de panne, les règles lisent la phrase comme avant."""
     start = time.perf_counter()
+    if (way := re.fullmatch(r"On va ici : (.+)\.", text.strip())) and way[1] in {l["name"] for l in snapshot["locations"]}:
+        return Meaning()  # Un lieu touché à l'écran : rien à deviner, et « L'Appartement de Naora » n'est pas Naora.
     try:
         raw = await llama_service.chat(
             system_prompt=SYSTEM, user_prompt=scene(snapshot, hero, text), temperature=0.0, max_tokens=190,
