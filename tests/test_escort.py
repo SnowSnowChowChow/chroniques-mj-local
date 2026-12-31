@@ -52,7 +52,11 @@ class EscortTests(_Scene):
 
     async def test_the_guide_opens_the_way_and_arrives_with_the_group(self) -> None:
         self.assertTrue(self.engine.director.is_sealed(self.cid, self.db.get_location(self.bar["id"])))
-        await self.says("Ok, emmène-nous au Corbeau, on te suit.", target_id=self.guide["id"])
+        bar = next(n for n in self.db.list_story_nodes(self.cid) if n["node_key"] == "n_bar")
+        self.db.update_story_node(bar["id"], {"clues": [{"id": "c_cave", "text": "Une trappe mène à la cave", "flag": "cave"}]})
+        await self.says("Ok, emmène-nous au Corbeau, on te suit.", '[NARRATEUR] Vous arrivez. [STATE]{"clues_found": ["c_cave"]}[/STATE]',
+                        target_id=self.guide["id"])
+        self.assertNotIn("cave", {f["flag_key"] for f in self.db.list_story_flags(self.cid)})
         self.assertEqual(self.where(), (self.bar["id"], self.bar["id"]))
         self.assertIn("ENCORE LÀ", self.prompts[0])
         self.db.update_campaign(self.cid, {"current_location_id": self.here})

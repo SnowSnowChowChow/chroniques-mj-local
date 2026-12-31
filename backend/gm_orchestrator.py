@@ -3278,6 +3278,8 @@ MÉCANIQUE : {facts_block}"""
                         and any(_RE_REST.search(c) for c in affirmed_clauses(player_text))):
                     end_facts.extend(self.engine.rest_party(campaign_id, "long" if mins_to_apply >= 360 else "short"))
 
+            if escorted and not (escorted.refusal or escorted.offer):
+                state_patch["clues_found"] = []  # On arrive à peine : le guide a donné ce qu'il savait, rien d'autre n'est trouvé.
             if state_patch.get("clues_found"):
                 aloud = narrated_turn_text + " " + " ".join(m["text"] for m in self.db.list_messages(campaign_id, limit=8))
                 texts = {str(c.get("id")): c.get("text", "") for n in self.db.list_story_nodes(campaign_id)
