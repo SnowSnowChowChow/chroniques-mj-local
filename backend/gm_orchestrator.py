@@ -2535,7 +2535,7 @@ MÉCANIQUE : {facts_block}"""
                 goal, choices = None, []
             facts.extend(party.light(snapshot["players"], spoken))
             if choices:
-                party.show_ways(self.db, campaign_id, loc_id)
+                party.show_ways(self.db, campaign_id, loc_id, choices)
         # Le jeu rend son verdict avant le récit : impossible, réussi, ou joué aux dés.
         attempt = attempts.Attempt("impossible", why_not=f"{missing['name']} n'est pas ici") if missing else None
         if feat and not (gesture or friend_hit or looting or shared or interlocutor or quotes or facts):

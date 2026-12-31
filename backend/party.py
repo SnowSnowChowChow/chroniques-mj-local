@@ -331,8 +331,8 @@ def crossroads(engine: Any, snapshot: dict[str, Any], text: str) -> list[dict[st
     here = snapshot.get("current_location") or {}
     if any(re.search(r"\bchang\w*\s+de\s+(?:salle|pièce|endroit|lieu)\b", c, re.I) for c in affirmed_clauses(text)):
         # Il veut partir sans dire où : toutes les sorties ouvertes, connues ou non.
-        return [l for l in snapshot["locations"] if l["id"] in (here.get("connections") or [])
-                and not engine.director.is_sealed(snapshot["campaign"]["id"], l)]
+        return [l for l in snapshot["locations"] if l["id"] != here.get("id")
+                and (l["id"] in (here.get("connections") or []) or here.get("id") in (l.get("connections") or [])) and not engine.director.is_sealed(snapshot["campaign"]["id"], l)]
     if not (combat_intent.moves(text) or re.search(r"\b(?:explor|avanc|continu|poursuiv|suiv)\w*", text or "", re.I)):
         return []
     if here.get("id") in ((snapshot["campaign"].get("director_meta") or {}).get("ways_shown") or []):
@@ -354,9 +354,11 @@ def perilous(here: dict[str, Any], place: dict[str, Any]) -> bool:
     return not place.get("discovered") and danger >= 4 and danger >= int(here.get("danger_level") or 1) + 1
 
 
-def show_ways(db: Any, campaign_id: str, location_id: str) -> None:
+def show_ways(db: Any, campaign_id: str, location_id: str, shown: list[dict[str, Any]]) -> None:
+    """Le MJ montre ces passages : on ne les remontrera pas, et la carte peut les nommer."""
     meta = copy.deepcopy((db.get_campaign(campaign_id) or {}).get("director_meta") or {})
     meta["ways_shown"] = [*(meta.get("ways_shown") or []), location_id]
+    meta["told_of"] = sorted({*(meta.get("told_of") or []), *(l["id"] for l in shown)})
     db.update_campaign(campaign_id, {"director_meta": meta})
 
 

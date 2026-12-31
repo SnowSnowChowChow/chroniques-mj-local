@@ -1,4 +1,4 @@
-"""La carte qui se découvre : les lieux visités, leurs sorties, et ceux dont quelqu'un a parlé.
+"""La carte qui se découvre : les lieux visités et ceux dont quelqu'un a parlé.
 
 Tout se déduit du journal de la partie : annuler un tour referme la carte comme elle était. Un lieu inconnu, ou un passage que
 l'histoire tient encore fermé, n'y figure pas du tout : ni son nom, ni une case vide.
@@ -14,7 +14,7 @@ from functools import lru_cache
 from itertools import combinations
 from typing import Any
 
-from . import tv
+from . import guide, tv
 
 _plain = lru_cache(maxsize=4096)(tv.plain)
 _ARTICLE = r"(?:le|la|les|l|au|aux|du)"
@@ -28,25 +28,33 @@ def note(db: Any, campaign_id: str, place_id: str) -> None:
         db.update_campaign(campaign_id, {"director_meta": meta})
 
 
-def heard(places: list[dict[str, Any]], told: list[str]) -> set[str]:
-    """Les lieux nommés par le MJ ou un personnage.
+def heard(places: list[dict[str, Any]], told: list[tuple[str, str]], near: dict[str, set[str]]) -> set[str]:
+    """Les lieux nommés par le MJ ou un personnage. `told` : (lieu où c'est dit, paroles), dans l'ordre du journal.
 
     Un lieu que tout le monde connaît se reconnaît à un seul mot (« va voir au marché »). Un lieu encore caché doit être dit en
-    entier : le récit peut citer un autel sans parler de L'Autel.
+    entier. S'il porte un nom ordinaire (Le Toit), ce doit être avec sa majuscule, ou depuis la pièce d'à côté : sinon « le toit
+    d'une voiture » le dévoilerait.
     """
     count = Counter(w for l in places for w in set(_plain(l["name"]).split()))
     rules: dict[str, re.Pattern[str]] = {}
+    proper: dict[str, re.Pattern[str]] = {}
     for l in places:
         bare = re.sub(r"^(?:les?|la|l)\s+", "", _plain(l["name"]))
         if not bare:
             continue
         says = [bare if " " in bare else rf"{_ARTICLE}\s+{bare}"]
         if l.get("discovered"):
-            says += [rf"{_ARTICLE}\s+{w}" for w in bare.split() if len(w) >= 5 and count[w] == 1]
+            says += [rf"{_ARTICLE}\s+{w}(?!\s+(?:de|du|des|d)\b)" for w in bare.split() if len(w) >= 5 and count[w] == 1]
+        elif " " not in (own := re.sub(r"^(?:Les?\s+|La\s+|L['’]\s*)", "", l["name"].strip())):
+            proper[l["id"]] = re.compile(rf"\b(?:(?i:les?|la|aux?|du)\s+|(?i:l)['’]){re.escape(own)}\b")
         rules[l["id"]] = re.compile(rf"\b(?:{'|'.join(says)})\b")
     found: set[str] = set()
-    for text in map(_plain, told):
-        found |= {pid for pid, rule in rules.items() if pid not in found and rule.search(text)}
+    been: set[str] = set()
+    for where, raw in told:
+        been.add(where)
+        text = _plain(raw)
+        found |= {pid for pid, rule in rules.items() if pid not in found and rule.search(text)
+                  and (pid not in proper or near.get(pid, set()) & been or proper[pid].search(raw))}
     return found
 
 
@@ -162,8 +170,14 @@ def public(engine: Any, snapshot: dict[str, Any]) -> dict[str, Any]:
     visited = ({here} | seen_in | set(meta.get("been") or []) | {r.get("parent") for r in rooms.values()}) & by_id.keys()
     sealed = {l["id"] for l in places if not l["discovered"] and l["id"] not in visited
               and engine.director.is_sealed(camp["id"], l)}
-    links = [p for p in sorted(pairs) if visited & set(p) and not sealed & set(p)]
-    known = visited | {i for p in links for i in p} | heard(places, told)
+    near: dict[str, set[str]] = {i: set() for i in by_id}
+    for a, b in pairs:
+        near[a].add(b)
+        near[b].add(a)
+    # Une sortie que personne n'a nommée n'est pas connue : arriver quelque part ne dit pas où mènent les portes.
+    said = [*told, *((here, text) for text in guide.goals_seen(snapshot))]
+    known = visited | ((heard(places, said, near) | set(meta.get("told_of") or [])) & by_id.keys()) - sealed
+    links = [p for p in sorted(pairs) if visited & set(p) and known >= set(p)]
     spots = layout(tuple(by_id), pairs, frozenset(rooms).intersection(by_id))
     genre = f"{camp.get('genre', '')} {camp.get('title', '')}"
 

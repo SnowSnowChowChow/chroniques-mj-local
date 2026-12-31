@@ -78,7 +78,10 @@ class ScreenTests(GuideScene):
         self.meta(goals=[{"flag": "a_su", "text": "Trouver qui a volé la cloche"}, {"flag": "b_su", "text": "Rendre la cloche"}])
         view = tv.view_of(self.snap())
         self.assertEqual(view["goal"], "Trouver qui a volé la cloche")
-        self.assertEqual(set(view["ways"]), {"Les Quais Brumeux", "La Salle Commune"})
+        self.assertEqual((view["ways"], view["more"]), ([], True))  # Personne ne les a encore nommées.
+        self.db.add_message(self.cid, {"role": "narrator", "text": "D'ici : Les Quais Brumeux, La Salle Commune.", "location_id": self.here})
+        view = tv.view_of(self.snap())
+        self.assertEqual((set(view["ways"]), view["more"]), ({"Les Quais Brumeux", "La Salle Commune"}, False))
         self.engine.director.set_flag(self.cid, "a_su")
         self.assertEqual(tv.view_of(self.snap())["goal"], "Rendre la cloche")
 

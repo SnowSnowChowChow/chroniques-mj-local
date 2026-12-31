@@ -256,6 +256,7 @@ class PlaceTests(Scene):
         await self.says("On suit les traces.")
         self.assertIn("La Crypte Bleue (de loin le plus dangereux)", self.prompts[-1])
         self.assertNotIn("La Galerie Basse (de loin", self.prompts[-1])
+        self.assertLessEqual({"La Crypte Bleue", "La Galerie Basse"}, {p["name"] for p in self.engine.get_snapshot(self.cid)["atlas"]["places"]})
         await self.says("On prend le passage d'où vient la lueur.", '[NARRATEUR] Le froid monte.\n[STATE] {"move_to_location": "La Crypte Bleue"}')
         self.assertEqual(self.place(), made["id"])
 
