@@ -315,6 +315,9 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
                 act = Act("parler", there)  # « Je vais voir Élise », et elle est là.
             if act.kind == "aller" and act.place and not _pointed(act.place, f"{act.what} {text}") and not _LEAVES.search(text):
                 act.place = ""  # Le modèle doit choisir dans une liste : si rien ne désigne ce lieu, ce n'est pas celui du joueur.
+            if act.kind == "aller" and act.place and not _pointed(act.place, f"{act.what} {text}") and not _BACK.search(text) and act.place not in {
+                    l["name"] for l in snapshot["locations"] if l["id"] in ((snapshot.get("current_location") or {}).get("connections") or [])}:
+                act.place = ""  # « Sortir voir le fourgon » ne traverse pas la ville : un lieu lointain doit être nommé.
             if act.kind == "aller" and not act.place:
                 act.place = _described(snapshot, act.what)
             if act.kind == "aller" and act.place:
@@ -357,6 +360,8 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
 _SUM = re.compile(r"\d|\b(?:une?|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|onze|douze|treize|quatorze|quinze|seize|vingt|trente|quarante|cinquante|"
                   r"soixante|cent|mille|\w+aines?)\b", re.I)
 _LEAVES = re.compile(r"\b(?:sor[st]\w*|quitt\w*|re(?:tourn|part|sort|vien|vena|descend|mont)\w*|rentr\w*|barr\w*|cass\w*|d[ée]croch\w*|fui\w*|ville|village|bourg)\b", re.I)
+
+_BACK = re.compile(r"\b(?:re(?:tourn|part|vien|vena|descend|mont)\w*|rentr\w*|fui\w*|ville|village|bourg)\b", re.I)
 
 
 def _pointed(place: str, text: str) -> bool:

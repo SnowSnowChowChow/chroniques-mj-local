@@ -24,7 +24,8 @@ SNAP = {"campaign": {"id": "c", "current_location_id": "market"}, "current_locat
 class SpokenTests(unittest.TestCase):
     def test_labels_are_never_read_aloud(self) -> None:
         self.assertEqual(backstage.clean("NARRATEUR Karl enfonce l'aiguille."), "Karl enfonce l'aiguille.")
-        self.assertEqual(backstage.clean("DÉPLACEMENT"), "")
+        for title in ("DÉPLACEMENT", "DÉPART", "ARRIVÉE AU MARCHÉ :"):
+            self.assertEqual(backstage.clean(title), "")
         self.assertEqual(backstage.clean("🧭 TRAJET : le pont grince."), "Le pont grince.")
         for kept in ("STOP !", "Le combat reprend.", "MJ Lina rit."[3:], "FUYEZ !"):
             self.assertEqual(backstage.clean(kept), kept)
@@ -73,6 +74,11 @@ class TravelTests(unittest.TestCase):
         record = {"sens": "", "actions": [{"action": "aller", "personne": "personne", "objet": "Lina", "lieu": FLAT["name"]}]}
         act = understand.read(record, SNAP, HERO, "On va chercher Lina.").acts[0]
         self.assertEqual((act.who["name"], act.place), ("Lina", ""))
+
+    def test_stepping_out_does_not_cross_the_town(self) -> None:
+        record = {"sens": "", "actions": [{"action": "aller", "personne": "personne", "objet": "couloir", "lieu": ROOF["name"]}]}
+        self.assertEqual(understand.read(record, SNAP, HERO, "Sortir par le couloir et voir le fourgon").acts[0].place, "")
+        self.assertEqual(understand.read(record, SNAP, HERO, "On monte sur le toit").acts[0].place, ROOF["name"])
 
     def test_the_gm_only_leads_next_door_or_where_asked(self) -> None:
         names = lambda text: {l["id"] for l in party.nearby(SNAP, text)}  # noqa: E731

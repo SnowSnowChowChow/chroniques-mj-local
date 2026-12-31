@@ -8,6 +8,7 @@ from .voice_bank import voice_bank
 
 _LABEL = r"(?:NARRATEUR|MJ|TRAJET|D[ÉE]PLACEMENT|PASSAGES?|CADRE|CONSIGNE|LIEU|FERM[ÉE]|FAITS?|MAGIE|COMBAT|R[ÉE]USSITE|[ÉE]CHEC|STATE|MEMORY|SUGGESTIONS?)"
 _HEAD = re.compile(rf"^\W*(?:{_LABEL}\b(?:\s*[:.|—-]+)?\s*)+")
+_CAPITALS = re.compile(r"\W*[A-ZÀ-ÖØ-Þ]{5,}(?:[\s'’]+[A-ZÀ-ÖØ-Þ]+)*\s*[:.]?\s*")  # « DÉPART » : un titre, personne ne parle ainsi.
 _TALK = re.compile(
     r"\bce\s+tour(?:-ci)?\b(?!\s+(?:de|du|d['’]))|\bjets?\s+d['’]initiative\b|\bpas\s+(?:encore\s+)?une\s+option\b|"
     r"\bla\s+vraie\s+raison\s+tient\b|\bmove_to\w*|\b(?:PNJ|PJ)\b", re.I)
@@ -21,6 +22,8 @@ _HE = re.compile(r"\b(?:homme|gar[çc]on|gamin|vieux|vieillard|colosse|costaud|b
 
 def clean(sentence: str) -> str:
     """« NARRATEUR Toupie enfonce l'aiguille » : l'étiquette s'en va, la phrase reste. Une étiquette seule disparaît."""
+    if _CAPITALS.fullmatch(sentence):
+        return ""
     rest = _HEAD.sub("", sentence)
     return sentence if rest == sentence else rest[:1].upper() + rest[1:]
 
