@@ -18,13 +18,14 @@ _MISS = re.compile(
     r"\bdans\s+le\s+vide\b|\bmanqu\w*\s+(?:sa\s+cible|son\s+coup|de\s+peu|complètement|le\s+gobelin)|\brat(?:e|ent)\s+(?:sa|son|de|le|la)\b|"
     r"\besquiv\w*|\beffleur\w*|\bsans\s+(?:le\s+|la\s+|les\s+|l['’])?(?:toucher|blesser|atteindre|entamer)\b|"
     r"\bévit\w*\s+(?:le\s+coup|la\s+lame|l['’]attaque|de\s+justesse)|\bpass\w*\s+(?:à\s+côté|au-dessus)|\bparv?e?n?\w*\s+à\s+(?:parer|esquiver)|"
+    r"\bricoch\w*|\b(?:balles?|rafales?|tirs?|projectiles?)\b[^.;]{0,30}?\bse\s+perd\w*|"
     r"\bsans\s+laisser\s+la\s+moindre\b|\bn['’]entame\s+(?:pas|rien)|\bne\s+(?:touche|rencontre)\w*\s+(?:rien|que)\b", re.I)
 _WOUND = re.compile(
     r"\b(?:s['’]enfonc\w*|enfonc\w*\s+(?:la|le|sa|son|ses|l['’])|entaill\w*|transperc\w*|bless(?:e|ent|é|ée|ure|ures)\b|ouvr\w*\s+(?:la|le|son|sa|une)|sang\b|saign\w*|chair\b|"
     r"éventr\w*|s['’]effondr\w*|s['’]écroul\w*|gicl\w*|mord\s+(?:la|dans)|att(?:eint|eignent))", re.I)
 _IMPACT = re.compile(
     r"\b(?:percut\w*|frapp(?:e|ent|ant)|heurt\w*|cogn\w*|fracass\w*|entaill\w*|transperc\w*|bless(?:e|ent)|lacèr\w*|mord(?:ent)?|"
-    r"s['’]abat\w*\s+(?:sur|contre)|retomb\w*\s+.{0,30}?(?:sur|contre)|touch(?:e|ent)|attei\w+|s['’]enfonc\w*|encaiss\w*|ouvr(?:e|ent)\s+(?:la|le))\b", re.I)
+    r"cribl(?:e|ent)|perfor(?:e|ent)|fauch(?:e|ent)|s['’]abat\w*\s+(?:sur|contre)|retomb\w*\s+.{0,30}?(?:sur|contre)|touch(?:e|ent)|attei\w+|s['’]enfonc\w*|encaiss\w*|ouvr(?:e|ent)\s+(?:la|le))\b", re.I)
 _SHORT = re.compile(r"^📏 (.+?) est encore à .+? de (.+?) : trop loin")
 _DEATH = re.compile(r"\b(?:meur(?:t|s|ent)|sans\s+vie|est\s+morte?|cadavre|rend\s+(?:son|le)\s+dernier\s+souffle|expire)\b", re.I)
 _NOT_DONE = re.compile(r"\b(?:ne|n['’]\w+|sans|prête?s?\s+à|va|vont|veut|menac\w*|avant\s+de|pour|comme\s+si|manqu\w*|vide|esquiv\w*|évit\w*|faillit|"
@@ -39,6 +40,8 @@ def _plain(text: str) -> str:
 def _spoken(name: str, sentence: str) -> bool:
     """Le nom entier, ou son dernier mot : « le roux » suffit pour « Gobelin roux », « Thorin » pour « Thorin le Brave »."""
     said, words = set(re.findall(r"\w+", _plain(sentence))), re.findall(r"\w+", _plain(name))
+    if len(words) == 2 and name.split()[-1][:1].isupper() and words[0] in said:
+        return True  # « Tireur Corbeau » : son métier le désigne mieux que le nom de sa bande.
     return bool(words) and (words[-1] in said if len(words) == 2 else words[0] in said)
 
 
@@ -114,7 +117,7 @@ def _truth(blow: dict[str, Any]) -> str:
     return f"Le coup {_of(blow['by'])} porte et blesse {blow['on']}."
 
 
-_CLASH = re.compile(r"\b(?:attaqu|ripost|r[ée]pliqu|contre-attaqu|frapp|brandi|abat|plong|lanc|pointe|estoc|coup)\w*", re.I)
+_CLASH = re.compile(r"\b(?:attaqu|ripost|r[ée]pliqu|contre-attaqu|frapp|brandi|abat|plong|lanc|pointe|estoc|coup|fusill|mitraill|rafale|cribl|fauch|perfor|balles?\b|tir(?:e|ent)\b)\w*", re.I)
 
 
 def _short_name(name: str) -> str:

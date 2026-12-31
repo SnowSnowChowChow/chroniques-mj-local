@@ -9,7 +9,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 from test_consequences import FightScene as _Fight, Scene as _Scene  # noqa: E402
 from test_revision_v35 import AccessTests as _Access  # noqa: E402
 
-from backend import cyber, ending, hero_art, ready_heroes, spellcraft, srd  # noqa: E402
+from backend import blows, cyber, ending, hero_art, ready_heroes, spellcraft, srd  # noqa: E402
 
 NEON = {"genre": "Cyberpunk"}
 FANTASY_WORDS = r"pi[èe]ces? d.or|sort\b|magi|elfe|\bnain|potion|clerc|dieu"
@@ -50,6 +50,28 @@ class RuleTests(unittest.TestCase):
             asked = hero_art.order({**ready_heroes.sheet(spec), "name": spec["name"]}, "Cyberpunk")["prompt"].lower()
             self.assertIn("cyberpunk", asked)
             self.assertNotRegex(asked, r"fantasy|chainmail|sword and shield|wizard|priest")
+
+
+class GunTests(unittest.TestCase):
+    HIT = "🩸 Tireur Corbeau frappe Nova (jet 18 vs CA 14) et inflige 9 dégâts (20/40 PV)."
+    MISS = "💨 Tireur Corbeau attaque Nova (jet 8 vs CA 14) mais manque son coup !"
+
+    def test_a_told_shot_is_not_told_twice(self) -> None:
+        for told in ("Le tireur crible Nova de balles.", "Une rafale du tireur fauche Nova.", "Le tireur tire et blesse Nova."):
+            self.assertEqual(blows.untold([self.HIT], told), "", told)
+        self.assertIn("Tireur Corbeau riposte", blows.untold([self.HIT], "La pluie redouble."))
+
+    def test_a_bullet_that_landed_does_not_ricochet(self) -> None:
+        watch = lambda fact: blows.Watch([fact], ["Nova"], ["Tireur Corbeau", "Brute Corbeau"], True)  # noqa: E731
+        said = "La balle du tireur ricoche près de Nova."
+        self.assertEqual(watch(self.HIT).fix(said), "Le coup de Tireur Corbeau porte et blesse Nova.")
+        self.assertEqual(watch(self.MISS).fix(said), said)
+        self.assertEqual(watch(self.MISS).fix("Le tireur crible Nova."), "")
+
+    def test_two_of_the_same_gang_are_told_apart(self) -> None:
+        self.assertTrue(blows._spoken("Tireur Corbeau", "Le tireur lève son arme."))
+        self.assertFalse(blows._spoken("Brute Corbeau", "Le tireur lève son arme."))
+        self.assertFalse(blows._spoken("Gobelin roux", "Le gobelin gris grogne."))
 
 
 class FightTests(_Fight):
