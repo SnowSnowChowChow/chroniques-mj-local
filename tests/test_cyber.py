@@ -136,8 +136,40 @@ class StoryTests(_Scene):
             self.db.update_story_node(n["id"], {"node_type": "clue"})
         self.db.upsert_story_node(self.cid, {"node_key": "n_fin", "title": "Et maintenant ?", "location_id": self.here, "node_type": "climax", "status": "active"})
         self.meta(endings=[{"if": [], "text": "Fin."}], final_calm=0)
-        said = "On quitte la tour, c'est fini."
-        self.assertEqual([bool(ending.settle(self.engine, self.cid, said)) for _ in range(3)], [False, False, True])
+        self.assertEqual(ending.call(self.engine, self.cid), ending.CALL)
+        self.assertEqual(ending.finish(self.engine, self.cid, ending.LAST_WORD), [])  # Pas au tour même où la scène s'ouvre.
+        ending.settle(self.engine, self.cid)
+        self.assertEqual(ending.finish(self.engine, self.cid, "C'est fini ?"), [])
+        self.assertEqual(ending.finish(self.engine, self.cid, "Je prends la valise."), [])
+        self.assertTrue(ending.finish(self.engine, self.cid, ending.LAST_WORD))
+        self.assertTrue(ending.due(self.engine, self.cid, False))
+        self.assertEqual(ending.call(self.engine, self.cid), "")
+
+    def test_a_planned_sale_is_paid_once_and_closes_the_story(self) -> None:
+        nodes = self.db.list_story_nodes(self.cid)
+        for n in nodes:
+            self.db.update_story_node(n["id"], {"node_type": "clue"})
+        self.db.update_story_node(nodes[0]["id"], {"status": "active", "location_id": self.here})
+        self.db.upsert_story_node(self.cid, {"node_key": "n_fin", "title": "Fin", "location_id": self.here, "node_type": "climax", "status": "locked",
+                                             "required_flags": ["jamais"]})
+        buyer = self.db.list_npcs(self.cid)[0]
+        self.db.update_npc(buyer["id"], {"location_id": self.here, "is_alive": True})
+        self.meta(endings=[{"if": ["vendu"], "text": "Riches."}], final_calm=0, closing_deals=[
+            {"node": nodes[0]["node_key"], "with": buyer["name"], "item": "Disque", "words": "disque|argent", "gold": 1000, "flag": "vendu"}])
+        hero = self.db.list_players(self.cid)[0]
+        self.db.update_player(hero["id"], {"gold": 5, "inventory": [{"name": "Disque"}, {"name": "Lampe"}]})
+        sell = lambda text: ending.bargain(self.engine, self.cid, self.engine.get_snapshot(self.cid), text)[0]  # noqa: E731
+        for no in ("Je garde le disque.", "Tu donnes l'argent contre le disque ?", "Je refuse de vendre le disque.", "Bonjour."):
+            self.assertEqual(sell(no), [], no)
+        self.assertTrue(sell("Tiens, prends le disque et donne-moi l'argent."))
+        self.assertEqual(sell("Tiens, prends le disque et donne-moi l'argent."), [])
+        after = self.db.get_player(hero["id"])
+        self.assertEqual((after["gold"], [i["name"] for i in after["inventory"]]), (5 + 1000 // len(self.db.list_players(self.cid)), ["Lampe"]))
+        self.assertIn("ont vendu", ending.prompt(self.engine, self.cid))
+        self.assertEqual(ending.call(self.engine, self.cid), ending.CALL)
+        ending.settle(self.engine, self.cid)
+        self.assertEqual(ending.finish(self.engine, self.cid, "Je fouille les dossiers avant de partir."), [])
+        self.assertTrue(ending.finish(self.engine, self.cid, "Merci, au revoir, le scénario est fini."))
 
     def test_the_foe_named_in_full_is_the_one_hit(self) -> None:
         from backend import understand

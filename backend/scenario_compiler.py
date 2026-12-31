@@ -1276,6 +1276,7 @@ def instantiate_scenario_pack(
                 "start_level": max(1, min(5, _to_int(norm.get("start_level"), 1))),
                 "gated": bool(norm.get("gated")),
                 "endings": [e for e in norm.get("endings") or [] if isinstance(e, dict) and e.get("text")],
+                "closing_deals": [d for d in norm.get("closing_deals") or [] if isinstance(d, dict) and d.get("with") and d.get("node") and d.get("flag")],
                 "win_flags": {str(n.get("node_key")): str(n["win_flag"]) for n in pack.get("story_nodes") or [] if isinstance(n, dict) and n.get("win_flag")},
             },
             "narrator_voice": {

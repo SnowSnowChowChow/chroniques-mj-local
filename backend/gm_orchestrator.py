@@ -1950,6 +1950,10 @@ MÉCANIQUE : {facts_block}"""
                     await _activate_voice("narrator", "narrator", "Maître du Jeu", "vif")
                     await _publish_delta(f"À {following} de jouer. ")
                     await _finish_current_speaker()
+                elif saved_messages and (asked := ending.call(self.engine, campaign_id)):
+                    await _activate_voice("narrator", "narrator", "Maître du Jeu", "grave")
+                    await _publish_delta(asked + " ")
+                    await _finish_current_speaker()
         except Exception as exc:
             logger.exception("Erreur pendant le stream LLM: %s", exc)
             if not saved_messages and intercept_plan is None:
@@ -2547,7 +2551,17 @@ MÉCANIQUE : {facts_block}"""
                 attempt = None
         # Marchander ou convaincre se joue aux dés, même en parlant directement à quelqu'un.
         outcome, traded = "", bool(attempt and attempt.kind == "achat")
-        if interlocutor and not started_in_combat and (healed := party.cared_for(self.engine, campaign_id, interlocutor, spoken)):
+        sold, closing = ending.bargain(self.engine, campaign_id, snapshot, spoken) if (
+            action_type == "narrative" and player and int(player["hp"]) > 0 and not (started_in_combat or gesture or quotes)) else ([], "")
+        if sold:
+            facts.extend(sold)
+            outcome, attempt = closing, None
+            # C'est l'acheteur qui répond, même si le héros parlait à un autre juste avant.
+            interlocutor = next(n for n in snapshot["present_npcs"] if sold[0].startswith(f"🤝 Marché conclu avec {n['name']} :"))
+            snapshot = self.engine.get_snapshot(campaign_id)
+            await _emit({"type": "mechanics", "rolls": rolls, "facts": sold})
+            await _emit({"type": "state_update", "state": snapshot})
+        elif interlocutor and not started_in_combat and (healed := party.cared_for(self.engine, campaign_id, interlocutor, spoken)):
             facts.extend(healed)
             outcome = f"{interlocutor['name']} vient de soigner tout le groupe : il le dit en une phrase et ne refuse rien."
             snapshot = self.engine.get_snapshot(campaign_id)
@@ -2776,7 +2790,9 @@ MÉCANIQUE : {facts_block}"""
         # Qui a encore quelque chose à apprendre au joueur, et qui doit conclure ?
         talks = {} if quotes else {n["id"]: topics.plan(self.engine, snapshot, n, facts, spoken) for n in snapshot["present_npcs"]}
 
-        final = not quotes and ending.due(self.engine, campaign_id, bool(interlocutor))
+        over = [] if quotes or started_in_combat else ending.finish(self.engine, campaign_id, spoken)
+        facts.extend(over)
+        final = not quotes and ending.due(self.engine, campaign_id, bool(interlocutor) and not over)
         if final:
             interlocutor, allow_roll = None, False
             turn_director_events = [ending.prompt(self.engine, campaign_id)]
@@ -3303,7 +3319,7 @@ MÉCANIQUE : {facts_block}"""
         )
         end_facts.extend(stag_facts)
         if not quotes and not in_combat_now:
-            end_facts.extend(ending.settle(self.engine, campaign_id, spoken))
+            end_facts.extend(ending.settle(self.engine, campaign_id))
             ending.judge(self.engine, campaign_id, player_text)
         end_facts.extend(consequences.spread(self.engine, campaign_id))
         end_facts.extend(attempts.burn(self.engine, campaign_id, player_text))
@@ -3329,6 +3345,8 @@ MÉCANIQUE : {facts_block}"""
             topics.settle(self.engine, scene_before, [k for k, line in said.items() if line])
             pass_res["suggested_actions"] = topics.suggestions(
                 pass_res.get("suggested_actions") or [], [talks[k]["npc"] for k in parted], [talks[k]["step"] for k in parted])
+            if ending.last_choice(self.engine, campaign_id):
+                pass_res["suggested_actions"] = [ending.LAST_WORD, *pass_res["suggested_actions"]][:4]
 
         if end_rolls or end_facts:
             rolls.extend(end_rolls)
