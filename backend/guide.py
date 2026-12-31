@@ -9,9 +9,10 @@ import re
 from typing import Any
 
 from . import visible
-from .story_director import home
+from .story_director import _RE_LOST, home
 
-STUCK = 5  # tours de suite sans rien découvrir avant qu'on aide le groupe
+STUCK = 6  # tours de suite sans rien découvrir avant qu'on aide le groupe
+LOST = 2  # s'il dit lui-même qu'il est perdu, on n'attend pas
 _TALK = re.compile(r"persuasion|intuition|intimidation|tromperie|repr[ée]sentation", re.I)
 _TU = re.compile(r"\b(?:tu|te|toi|ton|ta|tes)\b|\bt['’]", re.I)
 
@@ -157,6 +158,25 @@ def advice(step: dict[str, Any], *, tu: bool = False, speaker: str = "") -> str:
     return f"Tout se règle ici, maintenant : {'décide' if tu else 'décidez'} ce que {'tu fais' if tu else 'vous faites'}."
 
 
+def hint(step: dict[str, Any], *, tu: bool = False, speaker: str = "") -> str:
+    """Le même pas, seulement suggéré : au groupe de faire le lien."""
+    if not step:
+        return ""
+    if step.get("place"):
+        name = step["place"]["name"]
+        name = re.sub(r"^(?:Les?|La)\s", lambda m: m[0].lower(), name)
+        name = re.sub(r"^L(?=['’])", "l", name)
+        return f"Et {name}, {'tu y as' if tu else 'vous y avez'} pensé ?"
+    if step.get("who"):
+        name = step["who"]["name"]
+        if name == speaker:
+            return f"{'Tu ne m’as' if tu else 'Vous ne m’avez'} peut-être pas tout demandé."
+        return f"{name} n'a pas l'air tranquille."
+    if step.get("search"):
+        return "Cet endroit n'a pas encore montré tout ce qu'il cache."
+    return "Il va bien falloir que ça se termine, d'une façon ou d'une autre."
+
+
 # ===================== GROUPE BLOQUÉ =====================
 
 
@@ -198,12 +218,16 @@ def _helper(engine: Any, snapshot: dict[str, Any], prefer: str = "") -> dict[str
     return next((n for n in folk if n["id"] == prefer), folk[0] if folk else None)
 
 
-def nudge(engine: Any, snapshot: dict[str, Any], speaker: str = "") -> dict[str, Any] | None:
-    """Le groupe tourne en rond : {'npc', 'text'}. Sans personne pour parler, `npc` est vide et le MJ le dit hors de l'histoire."""
+def nudge(engine: Any, snapshot: dict[str, Any], speaker: str = "", text: str = "") -> dict[str, Any] | None:
+    """Le groupe tourne en rond : {'npc', 'text'}. Sans personne pour parler, `npc` est vide et le MJ le dit hors de l'histoire.
+
+    D'abord une allusion ; le conseil clair ne vient que si elle n'a pas suffi, ou si les joueurs disent eux-mêmes qu'ils sont perdus.
+    """
     camp = snapshot["campaign"]
     book = (camp.get("director_meta") or {}).get("stuck") or {}
     times = int(book.get("helped", 0))
-    if (int(book.get("turns", 0)) < STUCK * (times + 1) or (snapshot.get("combat") or {}).get("active") or snapshot.get("ending")
+    lost = bool(_RE_LOST.search(text or ""))
+    if (int(book.get("turns", 0)) < (LOST if lost else STUCK * (times + 1)) or (snapshot.get("combat") or {}).get("active") or snapshot.get("ending")
             or any("Prisonnier" in (p.get("conditions") or []) for p in snapshot["players"])):
         return None
     step = lead(engine, snapshot)
@@ -212,10 +236,12 @@ def nudge(engine: Any, snapshot: dict[str, Any], speaker: str = "") -> dict[str,
     npc = _helper(engine, snapshot, speaker)
     if npc:
         tu = familiar(npc)
-        opening = (("Écoute-moi bien, tu perds du temps." if tu else "Écoutez-moi bien, vous perdez du temps.") if not times
-                   else ("Ça suffit, le temps presse !" if times == 1 else "Je le répète, et c'est sérieux."))
+        if not times and not lost:
+            return {"npc": npc, "text": hint(step, tu=tu, speaker=npc["name"])}
+        opening = (("Écoute-moi bien, tu perds du temps." if tu else "Écoutez-moi bien, vous perdez du temps.") if times <= 1
+                   else ("Ça suffit, le temps presse !" if times == 2 else "Je le répète, et c'est sérieux."))
         return {"npc": npc, "text": f"{opening} {advice(step, tu=tu, speaker=npc['name'])}"}
-    return {"npc": None, "text": f"Petit coup de pouce, hors de l'histoire. {advice(step)}"}
+    return {"npc": None, "text": f"Petit coup de pouce, hors de l'histoire. {advice(step) if times or lost else hint(step)}"}
 
 
 def note_help(engine: Any, cid: str) -> None:

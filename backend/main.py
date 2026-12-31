@@ -20,7 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import atlas, cyber, ending, feedback, guide, hero_sheet, llm_health, names, ready_heroes, rooms, srd, tv, visible
+from . import atlas, cyber, ending, feedback, guide, hero_sheet, llm_health, names, ready_heroes, rooms, srd, talking, tv, visible
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
@@ -56,6 +56,7 @@ from .models import (
     ManualRollRequest,
     MoveLocationRequest,
     PlayerActionRequest,
+    TalkRequest,
     RestRequest,
     SetStoryFlagRequest,
     SettingsPatchRequest,
@@ -1437,6 +1438,21 @@ async def player_voice_action(
             await hub.broadcast(campaign_id, {"type": "gm_status", "status": "idle", "detail": "Prêt"})
             raise
     return _visible(request, {"transcript": transcript, "stt": stt_res, **turn_res})
+
+
+@app.post("/api/campaigns/{campaign_id}/talk")
+async def talk_to(request: Request, campaign_id: str, req: TalkRequest) -> dict[str, Any]:
+    """Choisit à qui parle ce héros. Rien n'est joué : la prochaine parole ira à cette personne."""
+    _need_campaign(campaign_id)
+    hero_id, _ = _speaker(request, campaign_id, req.player_id, "")
+    if not hero_id or not any(p["id"] == hero_id for p in db.list_players(campaign_id)):
+        raise HTTPException(status_code=404, detail="Choisissez d'abord votre héros.")
+    async with hub.get_turn_lock(campaign_id):
+        if req.npc_id and req.npc_id not in {p["id"] for p in engine.get_snapshot(campaign_id)["talk_to"]["people"]}:
+            raise HTTPException(status_code=404, detail="Cette personne n'est plus là.")
+        talking.hold(db, campaign_id, hero_id, req.npc_id, chosen=bool(req.npc_id))
+    await _share_state(campaign_id)
+    return {"npc_id": req.npc_id}
 
 
 @app.post("/api/campaigns/{campaign_id}/roll")

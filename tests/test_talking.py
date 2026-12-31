@@ -1,0 +1,85 @@
+"""Plusieurs personnes dans la pièce : chaque héros parle à une seule, et l'échange reste avec elle."""
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
+import test_understand  # noqa: E402
+
+from backend import attempts, recall, souls, talking, topics  # noqa: E402
+
+
+act = test_understand.act
+
+
+class TalkingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        test_understand.Table.setUp(self)
+        self.other = self.db.create_player(self.cid, {"name": "Brac", "race": "Nain", "archetype": "Clerc"})
+        self.snap = self.engine.get_snapshot(self.cid)
+
+    tearDown, meaning = test_understand.Table.tearDown, test_understand.Table.meaning
+
+    def hold(self, hero, npc, chosen=False) -> None:
+        talking.hold(self.db, self.cid, hero["id"], npc["id"] if npc else "", chosen)
+        self.snap = self.engine.get_snapshot(self.cid)
+
+    def to(self, text, who):
+        return (self.meaning(text, act("parler", who)).to or {}).get("name")
+
+    def test_the_talk_stays_with_the_same_person(self) -> None:
+        self.hold(self.hero, self.marthe)
+        self.assertEqual(self.to("Et toi, tu dormais où ?", "Paul"), "Marthe")  # Le modèle s'est trompé de personne.
+        self.assertEqual(self.to("Tu dormais où ?", "personne"), "Marthe")
+        self.assertIsNone(self.to("Bon, on fait quoi ?", "personne"))  # Une question à la table reste à la table.
+        self.assertEqual(self.to("Je demande au sergent ce qu'il a vu.", "Paul"), "Paul")
+        self.assertEqual(self.to("Je vais voir Paul.", "Paul"), "Paul")
+        self.assertEqual(self.to("Brac, tu en penses quoi ?", "Brac"), None)
+
+    def test_a_touched_portrait_receives_every_word(self) -> None:
+        self.hold(self.hero, self.paul, chosen=True)
+        self.assertEqual(self.to("Bonsoir.", "personne"), "Paul")
+        self.assertEqual(self.to("Bon, on fait quoi ?", "Marthe"), "Paul")
+        self.hold(self.hero, None)
+        self.assertEqual(self.to("Bon, on fait quoi ?", "Marthe"), "Marthe")
+
+    def test_two_heroes_two_talks(self) -> None:
+        self.hold(self.hero, self.marthe)
+        self.hold(self.other, self.paul)
+        self.assertEqual(attempts.facing(self.snap, self.hero["id"])["name"], "Marthe")
+        self.assertEqual(attempts.facing(self.snap, self.other["id"])["name"], "Paul")
+        self.assertEqual(self.snap["talk_to"]["with"], {self.hero["id"]: self.marthe["id"], self.other["id"]: self.paul["id"]})
+
+    def test_it_ends_when_the_person_is_gone(self) -> None:
+        self.hold(self.hero, self.marthe)
+        self.db.update_npc(self.marthe["id"], {"location_id": "loc_mill"})
+        self.snap = self.engine.get_snapshot(self.cid)
+        self.assertIsNone(talking.partner(self.snap, self.hero["id"]))
+        self.assertEqual(self.snap["talk_to"]["people"], [])  # Une seule personne ici : rien à choisir.
+
+    def test_portraits_hide_what_the_table_ignores(self) -> None:
+        self.db.upsert_npc(self.cid, {"name": "Vosk", "role": "Assassin caché", "public_role": "Colporteur", "location_id": "loc_inn"})
+        people = self.engine.get_snapshot(self.cid)["talk_to"]["people"]
+        self.assertEqual([p["name"] for p in people], ["Marthe", "Paul"])
+        self.assertNotIn("secret", str(people).casefold())
+
+    def test_news_is_not_a_question(self) -> None:
+        told = "Informé Marthe qu'il s'agit de Paul qui a brûlé le moulin."
+        self.assertTrue(souls.informs(told))
+        self.assertTrue(recall._TELLS.search(told))
+        for text in ("Dis-moi qui a brûlé le vieux moulin.", "Je voudrais savoir où dort le sergent.", "Qui a brûlé le vieux moulin hier ?", "Bonsoir Marthe."):
+            self.assertFalse(souls.informs(text), text)
+        plan = topics.plan(self.engine, self.snap, self.db.get_npc(self.marthe["id"]), [], told)
+        self.assertEqual((plan["give"], plan["end"]), ([], ""))
+        self.assertEqual(topics.plan(self.engine, self.snap, self.db.get_npc(self.marthe["id"]), [], "Non, on s'en fout, merci.")["give"], [])
+
+    def test_the_story_does_not_turn_into_a_choir(self) -> None:
+        self.assertIn("Un seul PNJ prend la parole", talking.prompt(self.snap, self.hero["id"], "Alba"))
+        self.hold(self.hero, self.marthe)
+        self.assertIn("c'est Marthe", talking.prompt(self.snap, self.hero["id"], "Alba"))
+
+
+if __name__ == "__main__":
+    unittest.main()

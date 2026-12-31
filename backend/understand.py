@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import attempts, combat_intent, srd
+from . import attempts, combat_intent, srd, talking
 from .llama_service import llama_service
 
 logger = logging.getLogger("chroniques.understand")
@@ -151,8 +151,11 @@ def scene(snapshot: dict[str, Any], hero: dict[str, Any], text: str) -> str:
         lines.append(f"Ses sorts : {', '.join(spells)}.")
     last = [f"{m.get('speaker_name') or 'MJ'} : {m['text'][-260:]}" for m in (snapshot.get("messages") or [])[-5:]]
     lines.append("DERNIERS ÉCHANGES\n" + ("\n".join(last) or "(début)"))
-    facing = attempts.facing(snapshot)
-    if facing:
+    facing, mate = attempts.facing(snapshot), talking.partner(snapshot, hero.get("id", ""))
+    if mate:
+        lines.append(f"{hero['name']} EST EN CONVERSATION AVEC {mate['name']} : « tu », « toi », « vous », « lui » désignent {mate['name']}, "
+                     "sauf si la phrase nomme quelqu'un d'autre")
+    elif facing:
         lines.append(f"Dernier PNJ à avoir parlé : {facing['name']}")
     return "\n".join(lines) + f"\nPHRASE DE {hero['name']} : « {text} »"
 
@@ -300,6 +303,8 @@ def read(record: dict[str, Any], snapshot: dict[str, Any], hero: dict[str, Any],
                 act.who = None  # On ne frappe pas un compagnon par erreur de pronom : il faut l'avoir nommé.
             if named and act.kind in ("parler", "jauger"):
                 act = Act("parler", named)  # On l'appelle par son nom : c'est bien à cette personne que l'on parle.
+            elif act.kind in SPEECH:
+                act.who = talking.listener(snapshot, hero.get("id", ""), act.who, text)
             if act.kind == "aller" and (there := next((n for n in snapshot.get("present_npcs") or [] if _said(n, act.what)), None)) and not re.search(
                     r"\b(?:chambre|maison|chez|cave|bureau)\b", act.what, re.I):
                 act = Act("parler", there)  # « Je vais voir Élise », et elle est là.

@@ -87,6 +87,11 @@ class PlayerActionRequest(BaseModel):
     item_name: str | None = None
 
 
+class TalkRequest(BaseModel):
+    player_id: str | None = None
+    npc_id: str = ""  # Vide : ne parler à personne en particulier.
+
+
 class ManualRollRequest(BaseModel):
     player_id: str | None = None
     player_name: str = "Joueur"

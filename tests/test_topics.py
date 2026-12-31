@@ -43,13 +43,13 @@ class TalkTests(Scene):
         result = await self.finish()
         # Sa dernière information et sa phrase de congé viennent dans le même tour.
         self.assertIn(f"avec les noms exacts : {SECOND}", self.prompts[-1])
-        self.assertTrue(result["messages"][-1]["text"].endswith("J'ai dit tout ce que je savais. Parlez plutôt à Mira."))
-        self.assertEqual(result["suggested_actions"], ["Parler à Mira", "Regarder la mer"])
+        self.assertTrue(result["messages"][-1]["text"].endswith("J'ai dit tout ce que je savais. Mira en sait peut-être plus que moi."))
+        self.assertEqual(result["suggested_actions"], ["Regarder la mer", "Parler à Mira"])
         await self.asks("Allez, dis-moi tout.", "Je ne sais rien de plus.")
         self.assertIn("Odo a déjà pris congé", self.prompts[-1])
 
     async def test_going_in_circles_ends_too(self) -> None:
-        for _ in range(topics.SPIN):
+        for _ in range(topics.SPIN + 3):  # Une information jamais dite est redemandée une fois chacune.
             await self.asks("Alors ?", "Bof.")
         await self.asks("Alors ?", "Bof bof.")
         self.assertRegex(self.prompts[-1], "met LUI-MÊME fin|a déjà pris congé")

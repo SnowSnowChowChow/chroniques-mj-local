@@ -342,7 +342,7 @@ class StoryDirector:
             lines.append(f"INDICE DÉPLACÉ ({moved[2]}) : « {moved[1].get('text')} » ne peut plus venir comme prévu. Il existe toujours ailleurs : "
                          "une note sur le corps, un registre, ou quelqu'un d'autre qui savait. Livre-le si les joueurs cherchent ou questionnent")
         lost = bool(_RE_LOST.search(text or ""))
-        if lost or int(meta.get("turns_without_progress", 0)) >= 2:
+        if lost or int(meta.get("turns_without_progress", 0)) >= 4:
             near = next((c for n, c, why in clues if n["location_id"] == here and not why), None)
             where = list(dict.fromkeys(places[n["location_id"]] for n, _, why in clues if n["location_id"] in places and n["location_id"] != here
                                        and (self.db.get_location(n["location_id"]) or {}).get("discovered")))[:3]

@@ -560,6 +560,7 @@
     state.selectedPlayerId = pid;
     state.viewedPlayerId = "";
     localStorage.setItem("chroniques_player_id", pid);
+    renderTalk();
     renderPartyAndSheet();
     renderCombatPanel();
     sendWsIdentity();
@@ -572,6 +573,56 @@
     const key = actor?.kind === "player" ? `${combat.round}:${actor.id}` : "";
     if (key && key !== state.lastFighter && !IS_PLAYER_MODE) state.selectedPlayerId = actor.id;
     state.lastFighter = key;
+  }
+
+  // À qui parle ce héros : un portrait à toucher par personne présente. Toucher de nouveau : ne plus viser personne.
+  function renderTalk() {
+    const { people = [], with: mates = {} } = state.snapshot?.talk_to || {};
+    const hero = getSelectedPlayer(), mate = hero && mates[hero.id];
+    const key = JSON.stringify([hero?.id, people, mate]);
+    if (key === state.talkShown) return;
+    state.talkShown = key;
+    const bar = $("talkBar");
+    bar.replaceChildren();
+    if (!hero || !people.length) return;
+    const label = document.createElement("span");
+    label.className = "talk-label";
+    label.textContent = "Parler à";
+    bar.append(label, ...people.map((npc) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "talk-chip";
+      btn.title = npc.title;
+      btn.setAttribute("aria-pressed", String(npc.id === mate));
+      btn.style.setProperty("--tint", npc.color);
+      const face = document.createElement("span");
+      face.className = "talk-face";
+      face.textContent = npc.name.slice(0, 1).toUpperCase();
+      if (npc.image) {
+        const img = document.createElement("img");
+        img.alt = "";
+        img.src = npc.image;
+        img.onerror = () => img.remove();
+        face.append(img);
+      }
+      btn.append(face, npc.name);
+      btn.onclick = async () => {
+        // Le choix se voit tout de suite, même si le MJ est en train de parler.
+        bar.querySelectorAll(".talk-chip").forEach((b) => b.setAttribute("aria-pressed", String(b === btn && npc.id !== mate)));
+        state.talkShown = "";
+        try {
+          await api(`/api/campaigns/${state.campaignId}/talk`, {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ player_id: hero.id, npc_id: npc.id === mate ? "" : npc.id }),
+          });
+        } catch (err) {
+          toast(err.message);
+          renderTalk();
+        }
+      };
+      return btn;
+    }));
+    bar.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   function renderAll() {
@@ -615,6 +666,7 @@
       btn.onclick = () => sendTextAction(`On va ici : ${btn.dataset.way}.`);
     });
 
+    renderTalk();
     renderPartyAndSheet();
     renderCombatPanel();
     renderDirectorPanel();

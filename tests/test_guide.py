@@ -98,14 +98,25 @@ class StuckTests(GuideScene):
         res = await self.says("Je regarde le plafond.", "[NARRATEUR] Le plafond est noir de suie.")
         last = res["messages"][-1]
         self.assertEqual(last["speaker_name"], "Odo")
-        self.assertIn("aux Quais Brumeux", last["text"])
+        self.assertIn("les Quais Brumeux", last["text"])
         self.assertEqual(guide.helped(self.meta()), 1)
+
+    def test_first_a_hint_then_a_clear_word(self) -> None:
+        self.npc("Odo")
+        self.stuck()
+        first = guide.nudge(self.engine, self.snap())["text"]
+        self.assertEqual(first, "Et les Quais Brumeux, vous y avez pensé ?")
+        self.stuck(guide.STUCK * 2, helped=1)
+        self.assertIn("Allez aux Quais Brumeux", guide.nudge(self.engine, self.snap())["text"])
+        self.stuck(guide.LOST)
+        self.assertIsNone(guide.nudge(self.engine, self.snap()))
+        self.assertIn("Allez aux Quais Brumeux", guide.nudge(self.engine, self.snap(), "", "On est perdus, on ne sait pas où aller.")["text"])
 
     async def test_alone_the_gm_says_it_out_of_character(self) -> None:
         self.stuck()
         hint = guide.nudge(self.engine, self.snap())
         self.assertIsNone(hint["npc"])
-        self.assertIn("aux Quais Brumeux", hint["text"])
+        self.assertIn("les Quais Brumeux", hint["text"])
         await self.says("Je regarde le plafond.", "[NARRATEUR] Le plafond est noir de suie.")
         self.assertEqual(guide.helped(self.meta()), 1)
 
@@ -245,7 +256,7 @@ class SoulTests(GuideScene):
     def test_he_who_needs_help_speaks_first(self) -> None:
         lise = self.npc("Lise", motivations="Retrouver son frère.", knows=self.KNOWS)
         p = self.plan(lise, "Bonjour.")
-        self.assertEqual(len(p["give"]), 2)
+        self.assertEqual(len(p["give"]), 1)
         self.assertIn("Retrouver son frère", p["mood"])
 
     def test_the_reserved_one_teases_then_gives(self) -> None:
@@ -275,6 +286,37 @@ class SoulTests(GuideScene):
         self.talked(odo, closed=1, told=[0, 1])
         self.assertTrue(self.plan(odo, "Autre chose ?")["mute"])
 
+    SECRET = "Il a tué le passeur au couteau. Son complice garde la barque volée dans la crique. La clé du cadenas pend à sa ceinture."
+
+    async def test_one_lucky_roll_is_not_the_whole_story(self) -> None:
+        odo = self.npc("Odo", motivations="Garder sa place.", knows=self.KNOWS, secrets=self.SECRET, crack_condition="Intimidation DD 14")
+        self.talked(odo)
+        won = ["🎲 Jet de Intimidation pour Lyana : RÉUSSITE."]
+        p = self.plan(odo, "Parle !", won)
+        self.assertEqual((p["avow"], p["whole"], p["end"]), ("Il a tué le passeur au couteau.", False, ""))
+        before = self.snap()
+        said = [{"role": "npc", "speaker_id": odo["id"], "text": "Oui, j'ai tué le passeur, au couteau."}]
+        topics.record(self.engine, before, said, won, [], {}, {odo["id"]: p})
+        # Le dé ne vaut qu'une fois : demander la suite ne suffit pas, il faut encore le faire plier.
+        self.assertFalse(self.plan(odo, "Et ensuite ?")["secret"])
+        p = self.plan(odo, "Parle !", won)
+        self.assertIn("complice", p["avow"])
+        topics.record(self.engine, self.snap(), [{**said[0], "text": "Mon complice garde la barque volée dans la crique."}], won, [], {}, {odo["id"]: p})
+        p = self.plan(odo, "Parle !", won)
+        self.assertEqual((p["whole"], p["end"]), (True, "last"))
+
+    def test_trust_lets_the_rest_follow(self) -> None:
+        odo = self.npc("Odo", motivations="Garder sa place.", knows=self.KNOWS, secrets=self.SECRET, crack_condition="Le rassurer")
+        self.talked(odo, bared=1, trust=True)
+        self.assertIn("complice", self.plan(odo, "Et ensuite, que s'est-il passé ?")["avow"])
+        self.assertFalse(self.plan(odo, "Belle soirée.")["secret"])
+
+    def test_only_the_one_who_was_swayed_confesses(self) -> None:
+        odo = self.npc("Odo", secrets=self.SECRET, crack_condition="Persuasion DD 14")
+        for facts, expected in ((["Jet de Persuasion pour Lyana : RÉUSSITE.", "🗨️ Mira se laisse convaincre."], False),
+                                (["Jet de Perception pour Lyana : RÉUSSITE."], False), (["🗨️ Odo se laisse convaincre."], True)):
+            self.assertEqual(self.plan(odo, "Alors ?", facts)["secret"], expected, facts)
+
     def test_the_right_question_gets_the_answer(self) -> None:
         odo = self.npc("Odo", motivations="Garder sa place.", knows=self.KNOWS)
         self.talked(odo)
@@ -284,6 +326,9 @@ class SoulTests(GuideScene):
         odo = self.npc("Odo", motivations="Garder sa place.", knows=self.KNOWS, secrets="Il a ouvert le grenier.", crack_condition="Lui offrir du tabac")
         self.talked(odo)
         mood = self.plan(odo, "Tu caches quelque chose.")["mood"]
+        self.assertIn("Tu caches quelque chose", mood)
+        self.assertNotIn("tabac", mood)  # Ce qui le ferait parler ne se devine qu'après un vrai refus.
+        mood = self.plan(odo, "Allez, parle !", ["🗨️ Odo ne marche pas."])["mood"]
         self.assertIn("lui offrir du tabac", mood)
         self.assertNotIn("ouvert le grenier", mood)
 
@@ -297,7 +342,7 @@ class SoulTests(GuideScene):
         roy = {"name": "Roy", "relation": 0, "personality": "Doux. Prend congé : « Allez voir Jeremy. »"}
         step = {"who": "Hans Clock", "where": "Mairie de Lochen"}
         self.assertEqual(topics.stock({"npc": roy, "step": step, "names": ["Jeremy Wurst"]}), "Allez voir Jeremy.")
-        self.assertTrue(topics.stock({"npc": {**roy, "personality": ""}, "step": step}).endswith("Allez voir Hans Clock, à la Mairie de Lochen."))
+        self.assertTrue(topics.stock({"npc": {**roy, "personality": ""}, "step": step}).endswith("Hans Clock en sait peut-être plus que moi."))
 
     def test_no_dice_when_the_right_words_were_said(self) -> None:
         odo = self.npc("Odo", secrets="Il a ouvert le grenier.", crack_condition="Lui promettre la sécurité de sa famille, Persuasion DD 25")

@@ -111,8 +111,8 @@ def test_story_director_nodes_clocks_and_secrets() -> None:
             director_events=["[HORLOGE] Un cri retentit dehors !"],
         )
         assert "DIRECTEUR D'HISTOIRE" in prompt
-        # Sans raison de parler, le secret reste hors du prompt : seul ce qui le ferait céder y est.
-        assert "[CACHE]: il cache quelque chose" in prompt and "[CRAQUAGE]:" not in prompt
+        # Sans raison de parler, le secret reste hors du prompt, et ce qui le ferait céder aussi.
+        assert "[CACHE]: quelque chose" in prompt and "[CRAQUAGE]:" not in prompt
         assert "ÉVÉNEMENT OBLIGATOIRE" in prompt
 
 

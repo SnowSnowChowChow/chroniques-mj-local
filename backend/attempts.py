@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import combat_intent, consequences, party, souls
+from . import combat_intent, consequences, party, souls, talking
 from .database import new_id
 from .story_director import affirmed_clauses, home
 
@@ -112,8 +112,10 @@ def haggles(text: str, heard: str = "") -> bool:
                for c in [*combat_intent.affirmed_clauses(text), *re.findall(r"\bet\s+si\b[^.!]*", text, re.I)])
 
 
-def facing(snapshot: dict[str, Any]) -> dict[str, Any] | None:
-    """Celui à qui l'on parle sans le nommer : le dernier PNJ d'ici à avoir parlé, ou le seul présent."""
+def facing(snapshot: dict[str, Any], hero_id: str = "") -> dict[str, Any] | None:
+    """Celui à qui l'on parle sans le nommer : celui de sa conversation, le dernier PNJ d'ici à avoir parlé, ou le seul présent."""
+    if hero_id and (mate := talking.partner(snapshot, hero_id)):
+        return mate
     present = snapshot.get("present_npcs") or []
     here = snapshot["campaign"].get("current_location_id", "") if snapshot.get("campaign") else ""
     for m in reversed((snapshot.get("messages") or [])[-8:]):
@@ -409,7 +411,7 @@ def resolve(engine: Any, campaign_id: str, hero: dict[str, Any], a: Attempt, tex
             db.update_npc(fresh["id"], {"relation": int(fresh["relation"]) + 4})
             found = engine.director.discover_clue(campaign_id, str(clue["id"]))[1] if clue else []
             return [], [f"🗨️ {fresh['name']} se laisse convaincre : c'est ce qu'il fallait lui dire.", *found, *_stands_down(db, campaign_id, fresh, text)], (
-                f"{fresh['name']} répond de vive voix et dit ce qu'il cachait.")
+                f"{fresh['name']} répond de vive voix et lâche une partie de ce qu'il cachait.")
     roll, fact = engine.execute_skill_check(campaign_id, hero["id"], a.stat, a.skill, a.dc, reason=a.reason)
     won = bool(roll.get("success"))
     facts, order = [fact], ""

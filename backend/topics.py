@@ -1,7 +1,8 @@
 """Fin naturelle des dialogues.
 
-Le moteur suit ce que chaque PNJ a déjà livré de sa fiche. Dès qu'il a lâché son secret, ou qu'il n'a plus rien à apprendre,
-il prend congé dans la même réplique et oriente vers la suite. Du neuf rouvre la conversation.
+Le moteur suit ce que chaque PNJ a déjà livré de sa fiche : une information à la fois, et le secret par morceaux, un par vraie
+raison de parler. Dès que tout le secret est dit, ou qu'il n'a plus rien à apprendre, il prend congé dans la même réplique.
+Du neuf rouvre la conversation.
 """
 from __future__ import annotations
 
@@ -34,18 +35,48 @@ _KIND = re.compile(r"\b(?:jure|promet\w*|promesse|juger\w*|juge\s+pas|rassur\w*|
                    r"(?:vais|allons|veux|voulons|peux|pouvons|on\s+va)\s+(?:\w+\s+)?(?:t['’]|vous\s+)?(?:aider|protéger))", re.I)
 
 
-def _won_over(facts: list[str] | None) -> bool:
-    """Un jet réussi pour le convaincre. Un prix bien négocié n'achète que la chose : il ne fait pas avouer."""
-    return any("RÉUSSITE" in f for f in facts or []) and not any(f.startswith(("🪙", "🤝")) for f in facts or [])
+_SOCIAL = ("persuasion", "intimidation", "tromperie", "représentation")
+
+
+def _won_over(npc: dict[str, Any], facts: list[str] | None) -> bool:
+    """Un jet réussi pour le convaincre, lui. Un prix bien négocié n'achète que la chose, et bien fouiller la salle ne fait avouer personne."""
+    facts = facts or []
+    if any(f.startswith(("🪙", "🤝")) for f in facts):
+        return False
+    swayed = [f for f in facts if f.startswith("🗨️") and "se laisse convaincre" in f]
+    if swayed:
+        return any(npc["name"] in f for f in swayed)
+    condition = (npc.get("crack_condition") or "").casefold()
+    for f in facts:
+        skill = re.search(r"jet d[e'’]\s*([^\W\d_]+)", f, re.I)
+        if "RÉUSSITE" in f and skill and (skill[1].casefold() in _SOCIAL or skill[1].casefold() in condition):
+            return True
+    return False
+
+
+def parts(npc: dict[str, Any]) -> list[str]:
+    """Son secret en morceaux, un par phrase, trois au plus. Une phrase trop courte pour être une révélation suit la précédente."""
+    out: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+", (npc.get("secrets") or "").strip()):
+        if out and (len(_ideas(sentence)) < 3 or len(out) >= 3):
+            out[-1] += " " + sentence
+        elif sentence:
+            out.append(sentence)
+    return out
 
 
 def may_crack(npc: dict[str, Any], text: str, facts: list[str] | None = None) -> bool:
     """Le joueur a-t-il fait de quoi obtenir ce secret : un jet réussi, une vraie confiance, ou ce que la condition demande ?"""
-    condition = npc.get("crack_condition") or ""
-    if npc.get("secret_revealed") or _won_over(facts):
+    if npc.get("secret_revealed") or _won_over(npc, facts):
         return True
+    return _deserved(npc, text)
+
+
+def _deserved(npc: dict[str, Any], text: str) -> bool:
+    """Sans dé : sa confiance gagnée, ou ce qu'il attendait. Même confiant, il faut lui avoir demandé quelque chose."""
+    condition = npc.get("crack_condition") or ""
     level = re.search(r"relation\s*(?:>=?|≥)\s*(\d+)", condition, re.I)
-    if int(npc.get("relation", 0)) >= (int(level[1]) if level else 30):
+    if int(npc.get("relation", 0)) >= (int(level[1]) if level else 30) and souls.asking(text):
         return True
     wanted = _ideas(condition) - _ideas(npc["name"])
     gestures = {"offrir": r"\b(?:offr|pai|donn)\w*", "promet": r"\b(?:prome|jure)\w*"}
@@ -71,7 +102,8 @@ def _news(snapshot: dict[str, Any], db: Any, npc_id: str) -> list[int]:
 
 def _state(snapshot: dict[str, Any], db: Any, npc: dict[str, Any]) -> dict[str, Any]:
     saved = ((snapshot["campaign"].get("director_meta") or {}).get("talk") or {}).get(npc["id"]) or {}
-    state = {"told": [], "heard": [], "turns": 0, "idle": 0, "closed": 0, "news": None, "owed": 0, "given": [], **copy.deepcopy(saved)}
+    state = {"told": [], "heard": [], "turns": 0, "idle": 0, "closed": 0, "news": None, "owed": 0, "given": [], "bared": 0, "trust": False,
+             **copy.deepcopy(saved)}
     if state["news"] is not None and state["news"] != _news(snapshot, db, npc["id"]):
         # Du neuf : il y réagit vraiment une fois, puis reprend sa phrase s'il n'a toujours rien à apprendre.
         state.update(turns=min(state["turns"], 1), idle=min(state["idle"], SPIN - 1), closed=0)
@@ -120,23 +152,18 @@ def _about(text: str, known: list[str], npc: dict[str, Any]) -> bool:
 
 
 def stock(p: dict[str, Any]) -> str:
-    """Sa phrase de fin, toujours la même : ce qu'il dit pour prendre congé, puis où aller. Écrite par le jeu, jamais par le modèle."""
+    """Sa phrase de fin, toujours la même. Écrite par le jeu, jamais par le modèle. Celle de l'auteur se suffit ; à défaut, il laisse une
+    piste, pas une consigne : c'est au groupe de décider où aller."""
     npc, step = p["npc"], p.get("step") or {}
     own = " ".join(q.strip() for q in re.findall(r"«([^»]+)»", farewell(npc)))
-    line = own or "J'ai dit tout ce que je savais."
+    if own:
+        return own
+    line = "J'ai dit tout ce que je savais."
     if step and int(npc.get("relation", 0)) >= 0:
-        low = line.casefold()
-        names = [w for w in (step.get("who") or "", step.get("where") or "") if w]
-        # Sa phrase envoie déjà quelque part : on n'en ajoute pas une deuxième, qui la contredirait.
-        if not any(re.search(rf"\b{re.escape(w.casefold())}", low) for n in [*names, *p.get("names", ())]
-                   for w in re.findall(r"\w{5,}|[A-ZÀ-Ý]\w{3}\b", n)):
-            tu = guide.familiar(npc)
-            if step.get("who") and step.get("where"):
-                line += f" {'Va' if tu else 'Allez'} voir {step['who']}, {guide.to(step['where'])}."
-            elif step.get("where"):
-                line += f" {'Va' if tu else 'Allez'} plutôt {guide.to(step['where'])}."
-            else:
-                line += f" {'Parle' if tu else 'Parlez'} plutôt à {step['who']}."
+        if step.get("who"):
+            line += f" {step['who']} en sait peut-être plus que moi."
+        elif step.get("where"):
+            line += f" Il reste sûrement des choses à voir {guide.to(step['where'])}."
     return line
 
 
@@ -145,7 +172,8 @@ def plan(engine: Any, snapshot: dict[str, Any], npc: dict[str, Any], facts: list
     ou 'closed' (il a déjà pris congé).
 
     `line` : la phrase que le jeu lui fait dire. `mute` : elle suffit, le modèle n'est pas consulté.
-    `give` : ce qu'il livre à cette réplique. `secret` : on a fait de quoi l'obtenir, il l'avoue. `mood` : comment il se tient.
+    `give` : ce qu'il livre à cette réplique. `secret` : on a fait de quoi l'obtenir, il en avoue un morceau, `avow`. `whole` : c'est le
+    dernier. `mood` : comment il se tient.
     """
     state = _state(snapshot, engine.db, npc)
     known = items(npc)
@@ -153,22 +181,30 @@ def plan(engine: Any, snapshot: dict[str, Any], npc: dict[str, Any], facts: list
     left = [k for i, k in enumerate(known) if i not in state["told"]]
     if (snapshot["campaign"].get("director_meta") or {}).get("ending"):
         known, left = [], []  # L'affaire est réglée : il réagit à la fin, il ne ressort plus les pistes du début.
-    fighting = bool((snapshot.get("combat") or {}).get("active")) or npc["id"] in engine.captives(snapshot["campaign"]["id"])
-    won = _won_over(facts)
+    fighting = bool((snapshot.get("combat") or {}).get("active"))
+    held = npc["id"] in engine.captives(snapshot["campaign"]["id"])  # Un prisonnier avoue, mais il ne prend pas congé.
+    won = _won_over(npc, facts)
     about = [k for k in left if _about(text, [k], npc)] if text else []
     hides = bool(npc.get("secrets")) and not npc.get("secret_revealed")
     # Un indice trouvé à ce tour a pu percer son secret : il doit quand même le dire de sa bouche.
     pierced = any(f.startswith("🗝️ Secret percé") and npc["name"] in f for f in facts or [])
-    secret = bool(npc.get("secrets")) and not fighting and bool(state["owed"] or pierced or hides and may_crack(npc, text, facts))
+    earned = pierced or hides and (state["owed"] or may_crack(npc, text, facts) or state["trust"] and souls.asking(text))
+    secret = bool(npc.get("secrets")) and not fighting and bool(earned)
+    whole = parts(npc)
+    bared = min(int(state["bared"]), max(0, len(whole) - 1))
+    # Un dé ou une bonne raison ne vaut qu'un morceau : la suite se gagne en continuant à lui parler.
+    avow = (" ".join(whole[bared:]) if pierced else whole[bared]) if secret and whole else ""
+    last = bool(secret) and (pierced or bared >= len(whole) - 1)
     shut = bool(state["closed"]) and not won
     give, teased = souls.share(npc, state, left, about, text, won)
     if secret:
         give, teased = [], ""  # Son aveu suffit : le reste attendra qu'on le lui demande.
     elif shut:
-        give = (about + [k for k in left if k not in about])[:3] if about or souls.asking(text) else []  # Il finit en une fois.
+        give = (about + [k for k in left if k not in about])[:2] if about or souls.asking(text) else []  # Il finit en une fois.
+    hears = souls.informs(text) and not secret and state["idle"] < SPIN + 2  # On lui apprend quelque chose : il y réagit avant tout.
     bare = not npc.get("secrets") or bool(npc.get("secret_revealed"))
     end = ""
-    if fighting:
+    if fighting or held or hears or secret and not last:
         pass
     elif secret or give and (shut or len(give) == len(left) and bare and (souls.asking(text) or state["turns"] >= 1)):
         end = "last"
@@ -180,10 +216,11 @@ def plan(engine: Any, snapshot: dict[str, Any], npc: dict[str, Any], facts: list
     if end:
         teased = ""
     p = {"npc": npc, "told": told, "left": left, "end": end, "step": next_step(engine, snapshot, npc) if end else {}, "line": "", "mute": False,
-         "give": give, "secret": secret,
+         "give": give, "secret": secret, "avow": avow, "whole": last, "bared": whole[:bared], "deserved": bool(state["trust"]) or _deserved(npc, text),
          "names": [n["name"] for n in snapshot["npcs"] if n["id"] != npc["id"]] + [l["name"] for l in snapshot["locations"]
                                                                                    if l["id"] != snapshot["campaign"].get("current_location_id")],
-         "mood": souls.manner(npc, state, teased, hides and not secret, text, any("ne marche pas" in f for f in facts or []))}
+         "mood": souls.manner(npc, state, teased, hides and not secret, text,
+                              any("ne marche pas" in f and npc["name"] in f for f in facts or []), bool(state["bared"]))}
     if end:
         p["line"] = stock(p)
         spoken = told + ([npc["secrets"]] if npc.get("secret_revealed") and npc.get("secrets") else [])
@@ -196,16 +233,16 @@ def weighty(facts: list[str] | None) -> bool:
     return any(f.startswith(("🎲", "🗨️", "⚖️", "🎁", "🪙", "🤝", "🔎", "😠")) or "ÉCHEC" in f or "RÉUSSITE" in f for f in facts or [])
 
 
-def confesses(npc: dict[str, Any], line: str) -> bool:
-    """Ses paroles reprennent-elles l'essentiel de son secret ?"""
-    secret = _ideas(npc.get("secrets") or "") - _ideas(npc["name"])
+def confesses(npc: dict[str, Any], line: str, part: str = "") -> bool:
+    """Ses paroles reprennent-elles l'essentiel de son secret, ou de ce morceau ?"""
+    secret = _ideas(part or npc.get("secrets") or "") - _ideas(npc["name"])
     return bool(secret) and len(secret & _ideas(line)) >= min(len(secret), max(3, 0.3 * len(secret)))
 
 
 def delivered(p: dict[str, Any], line: str, some: bool = False) -> bool:
     """A-t-il vraiment dit tout ce qu'il avait à dire (`some` : au moins une partie) ? Sinon il ne prend pas congé : l'information serait perdue."""
     if p["secret"]:
-        return confesses(p["npc"], line)
+        return confesses(p["npc"], line, p["avow"])
     said, mine = _ideas(line), _ideas(p["npc"]["name"])
     return (any if some else all)(len((_ideas(k) - mine) & said) >= max(1, 0.35 * len(_ideas(k) - mine)) for k in p["give"])
 
@@ -253,7 +290,11 @@ def prompt(engine: Any, snapshot: dict[str, Any], facts: list[str], text: str = 
         elif p["told"]:
             line += f" {NOTHING_MORE}"
         if p["secret"]:
-            line += f" Il AVOUE maintenant son secret de sa bouche, en deux phrases complètes, avec qui, quoi et pourquoi : {npc['secrets']}"
+            line += f" Il AVOUE maintenant ceci de sa bouche, en une ou deux phrases complètes : {p['avow']}"
+            if not p["whole"]:
+                line += " Il s'arrête là : il ne dit pas le reste."
+        if p["bared"]:
+            line += f" Il a DÉJÀ AVOUÉ : {' '.join(p['bared'])}"
         if p["end"] == "last" and (p["secret"] or p["give"]):
             line += " Puis il se tait : pas d'adieu, pas de question."  # Le jeu ajoute lui-même sa phrase de congé.
         if p["mood"] and (p["told"] or not visible.unnoticed(npc)):
@@ -264,12 +305,12 @@ def prompt(engine: Any, snapshot: dict[str, Any], facts: list[str], text: str = 
 
 
 def record(engine: Any, before: dict[str, Any], messages: list[dict[str, Any]], facts: list[str], rolls: list[dict[str, Any]],
-           plans: dict[str, str], owed: frozenset[str] = frozenset(), gave: dict[str, list[str]] | None = None) -> list[str]:
+           plans: dict[str, str], owed: dict[str, dict[str, Any]] | None = None, gave: dict[str, list[str]] | None = None) -> list[str]:
     """Après le tour : ce qui vient d'être livré, et si l'échange avance encore. Renvoie les PNJ qui ont pris congé.
 
-    `owed` : ceux qui devaient avouer leur secret. Si le modèle l'a oublié, ils l'avoueront à la prochaine question, deux fois au plus.
+    `owed` : les plans de ceux qui devaient avouer. Si le modèle l'a oublié, ils l'avoueront à la prochaine question, deux fois au plus.
     `gave` : ce que chacun devait livrer. Dit à moitié, ou demandé deux fois, c'est dit : il ne tourne pas autour."""
-    db, cid = engine.db, before["campaign"]["id"]
+    db, cid, owed = engine.db, before["campaign"]["id"], owed or {}
     now = engine.get_snapshot(cid)
     speech: dict[str, str] = {}
     for m in messages:
@@ -290,14 +331,16 @@ def record(engine: Any, before: dict[str, Any], messages: list[dict[str, Any]], 
         forced = {i for i in due if i in state["given"] and i not in state["told"] and len(wanted[i] & heard) < 0.35 * len(wanted[i])}
         fresh = moved or len(set(told) - forced) > len(state["told"])  # Une information jamais vraiment dite ne relance pas l'échange.
         end = plans.get(npc["id"], "")
-        silent = npc["id"] in owed and not confesses(npc, speech[npc["id"]])  # Il devait avouer et ne l'a pas fait : il n'est pas quitte.
+        due_now = owed.get(npc["id"])
+        avowed = bool(due_now) and confesses(npc, speech[npc["id"]], due_now["avow"])
+        silent = bool(due_now) and not avowed  # Il devait avouer et ne l'a pas fait : il n'est pas quitte.
         done = bool(end) and not silent and (end == "last" or not moved)
         talk[npc["id"]] = {
             "told": told, "heard": sorted(heard), "turns": state["turns"] + 1, "idle": 0 if fresh else state["idle"] + 1,
             "closed": state["closed"] + 1 if done else 0 if moved or silent else state["closed"], "news": _news(now, db, npc["id"]),
             "given": sorted(due | set(state["given"])),
-            "owed": int(state["owed"]) + 1 if (state["owed"] or npc["id"] in owed) and int(state["owed"]) < 2
-            and not confesses(npc, speech[npc["id"]]) else 0}
+            "bared": int(state["bared"]) + avowed, "trust": bool(state["trust"] or avowed and due_now["deserved"]),
+            "owed": int(state["owed"]) + 1 if (state["owed"] or due_now) and int(state["owed"]) < 2 and not avowed else 0}
         if done:
             left.append(npc["id"])
     if talk:
@@ -330,4 +373,4 @@ def suggestions(offered: list[str], gone: list[dict[str, Any]], steps: list[dict
     names = [w for n in gone for w in (n["name"].casefold(), n["name"].split()[0].casefold())]
     kept = [s for s in offered if not (_ASKING.search(s) and any(re.search(rf"\b{re.escape(w)}\b", s.casefold()) for w in names))]
     ahead = [s["do"] for s in steps if s and s["do"] not in kept]
-    return list(dict.fromkeys(ahead + kept))[:4] if gone else offered
+    return list(dict.fromkeys(kept[:3] + ahead + kept[3:]))[:4] if gone else offered  # Une possibilité parmi d'autres, pas la première.

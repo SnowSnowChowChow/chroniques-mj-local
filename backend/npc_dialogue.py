@@ -97,7 +97,8 @@ def addressed(snapshot, text):
 
 
 def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=(), ending="", past=(), outcome="", deals=(), room="",
-                     scene=(), happened="", hint="", examples=False, secret=False, reported="", mood=""):
+                     scene=(), happened="", hint="", examples=False, secret="", bared=(), reported="", mood=""):
+    # `secret` : le morceau de son secret qu'il avoue maintenant ; `bared` : ceux qu'il a déjà avoués.
     # `left` : ce qu'il livre à cette réplique. `mood` : comment il se tient. Ce qu'il garde pour lui n'est pas dans sa fiche.
     with db.transaction() as conn:
         rows = conn.execute(
@@ -116,22 +117,22 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
     history = [{"personne": rows[i][0], "propos": rows[i][1][:350], "réponse": rows[i][2][:350]}
                for i in sorted(selected, reverse=True)]
     profile = {k: npc[k] for k in ("name", "role", "personality", "motivations", "knows", "mood", "relation")}
-    profile["knows"] = " ".join([*told, *left])
+    profile["knows"] = " ".join([*told, *bared, *left])
     profile["parle"] = manner.of(npc)
     if examples:
         profile["exemples de ton, à ne jamais reprendre tels quels"] = list(manner.lines(npc))
     if npc["secret_revealed"]:
         profile["secret partagé"] = npc["secrets"]
-    elif secret and npc.get("secrets"):
-        profile["ton secret : on t'a donné une vraie raison de le dire, avoue-le clairement"] = npc["secrets"]
     social = social_memory.format_npc_social_knowledge(db, npc["campaign_id"], npc)
     system = (
         "Incarne exclusivement le personnage de la fiche en français oral. Réponds directement en une "
         "ou deux phrases courtes AU DISCOURS DIRECT (1re personne « Je »), sans aucune description d'action "
-        "à la 3e personne, sans didascalie, sans balise ni commentaire. Chaque réplique apporte un renseignement, un but ou une réaction utile, "
-        "jamais une phrase mystérieuse ou vide. DROIT AU BUT : le premier mot porte déjà l'information, une seule information par phrase, quinze mots "
+        "à la 3e personne, sans didascalie, sans balise ni commentaire. Tu réponds D'ABORD à ce qu'on vient de te dire, "
+        "comme dans une vraie conversation : chaque phrase doit se comprendre sans rien deviner, jamais une phrase mystérieuse ou vide. Si on ne te demande "
+        "rien, une réaction simple suffit : ne glisse pas un renseignement sans rapport. DROIT AU BUT : le premier mot porte déjà l'information, une seule information par phrase, quinze mots "
         "par phrase. Aucun préambule (« Voilà », « Franchement », « D'accord », « Je te dis tout »), aucun commentaire sur ce que tu dis, "
-        "n'annonce jamais que tu sais autre chose. Quand l'information est dite, tais-toi. Fais avancer l'échange sans jamais "
+        "n'annonce jamais que tu sais autre chose. Tu racontes ce que tu sais, tu ne dis jamais aux héros où aller ni quoi faire, sauf s'ils te le "
+        "demandent. Quand l'information est dite, tais-toi. Fais avancer l'échange sans jamais "
         "répéter mot pour mot tes répliques précédentes. Tu ne connais que ta fiche, les échanges et les "
         "témoignages/rumeurs ci-dessous. Si tu rapportes une rumeur, cite sa source exacte. Si une promesse "
         "a été rompue ou tes intérêts menacés, réagis librement selon tes motivations sans jamais décider "
@@ -155,7 +156,7 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
     if scene:
         payload["ce qui vient d'être dit devant toi"] = list(scene)
     if reported:
-        payload["LE HÉROS TE RAPPORTE CECI, tu l'apprends maintenant : réagis à ce contenu précis"] = reported
+        payload["LE HÉROS TE RAPPORTE CECI, tu l'apprends maintenant : réagis à ce contenu précis, dis ce que cela change pour toi, sans redire ce que tu savais déjà"] = reported
     if happened:
         payload["CE QUI VIENT DE SE PASSER SOUS TES YEUX, c'est vrai et c'est fait"] = happened
         payload["consigne"] = ("Dis une chose que l'on dit vraiment dans ce cas : une demande, un refus, un ordre, un merci, une insulte. Une phrase, deux au "
@@ -177,8 +178,8 @@ def dialogue_context(db, npc, player, line, *, race="", place="", told=(), left=
         payload["déjà dit, à ne pas redire sauf si on te le redemande"] = list(told)
     if mood and not ending:
         payload["TON ATTITUDE"] = mood
-    if secret and npc.get("secrets") and not ending:
-        payload["TU AVOUES MAINTENANT, à la première personne, en phrases complètes : qui, quoi, pourquoi"] = npc["secrets"]
+    if secret and not ending:
+        payload["TU AVOUES MAINTENANT CECI, à la première personne, en phrases complètes, et rien de plus"] = secret
     if left and not ending:
         payload["À LIVRER : dis maintenant ces informations, en clair, avec les noms exacts, dans tes mots, en phrases complètes même si tu parles mal"] = list(left)
     elif told and not ending and not mood:

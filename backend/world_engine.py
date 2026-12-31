@@ -11,7 +11,7 @@ import random
 import re
 from typing import Any, Callable
 
-from . import atlas, battle_map, belongings, consequences, encounters, ending, guide, hero_art, spellcraft, srd, tv, visible
+from . import atlas, battle_map, belongings, consequences, encounters, ending, guide, hero_art, spellcraft, srd, talking, tv, visible
 from .config import VOICE_SPEAKERS, settings
 from .database import Database, new_id
 from .dice import (
@@ -184,6 +184,7 @@ class WorldEngine:
         snapshot["atlas"] = atlas.public(self, snapshot)
         snapshot["guide"] = guide.public(self, snapshot)
         snapshot["encounters"] = encounters.public(snapshot, self.db)
+        snapshot["talk_to"] = talking.public(snapshot)
         return snapshot
 
     @staticmethod

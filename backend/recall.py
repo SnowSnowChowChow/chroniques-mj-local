@@ -16,7 +16,7 @@ pour pourquoi quand quel quelle quelque quoi rappelle rappelles sans sera sont s
 vers veut veux vois voir vont votre vous aller vais dit dites quelqu est-ce""".split())
 _KIN = (("promi", "promet", "promes", "jure", "engage", "parole"), ("surnom", "appele", "appell", "nomme"),
         ("métier", "profes", "travai"), ("argent", "pièces", "écono"))
-_TELLS = re.compile(r"\b(?:racont\w*|expliqu\w*|rapport\w*|répèt\w*|annonc\w*|transmet\w*|(?:dis|dit|dire)\s+(?:à|au|aux|leur|lui)|(?:lui|leur)\s+(?:dis|dit|dire))\b", re.I)
+_TELLS = re.compile(r"\b(?:inform\w*|pr[ée]v(?:ien|en)\w*|avert\w*|r[ée]v[èée]l\w*|d[ée]nonc\w*|racont\w*|expliqu\w*|rapport\w*|répèt\w*|annonc\w*|transmet\w*|(?:dis|dit|dire)\s+(?:à|au|aux|leur|lui)|(?:lui|leur)\s+(?:dis|dit|dire))\b", re.I)
 
 
 def _stems(text: str) -> set[str]:

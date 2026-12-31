@@ -35,7 +35,7 @@ class PerspectiveTests(unittest.IsolatedAsyncioTestCase):
         self.db.update_npc("npc_bram", {"secrets":"CACHÉ-51", "knows":"CHÊNE-44"})
         self.db.update_campaign(self.cid, {"campaign_recap":"MÉTA-77"})
         with patch.object(llama_service, "chat", AsyncMock(return_value='Reçu. [STATE] {"elapsed_minutes":700}')) as chat:
-            r = await self.turn("Bram, notre code sera TILLEUL-45.")
+            r = await self.turn("Bram, notre code sera TILLEUL-45. Et toi, que sais-tu ?")
             self.assertEqual(r["messages"][0]["speaker_id"], "npc_bram")
             self.assertEqual(r["messages"][0]["text"], "Reçu.")
             prompt = chat.await_args.kwargs["user_prompt"]
