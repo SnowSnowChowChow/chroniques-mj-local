@@ -27,7 +27,7 @@ from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
 from . import tones
 from .tts_service import tts_service
-from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, cyber, ending, guide, manner, names, npc_dialogue, off_game, party,
+from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, cyber, ending, guide, manner, names, npc_dialogue, off_game, party, relecture,
                props, recall, rooms, social_memory, souls, spellcraft, srd, talking, topics, trade, tv, visible, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
@@ -1776,6 +1776,8 @@ MÉCANIQUE : {facts_block}"""
             await _publish_delta((lines or {})[npc_id] + " ")
             stocked.add(npc_id)
 
+        reread = relecture.Reread(system_prompt + user_prompt)
+
         async def tokens():
             if interlocutor and mute and interlocutor["id"] in (lines or {}):
                 await _stock(interlocutor["id"], interlocutor["name"], interlocutor["mood"])
@@ -1787,6 +1789,11 @@ MÉCANIQUE : {facts_block}"""
                 for thinking in (think, 0):
                     answer = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
                                                       max_tokens=100 + 3 * budget.npc_words, temperature=0.55, think=thinking)
+                    if mark := await reread.refused(answer):
+                        second = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
+                                                          max_tokens=100 + 3 * budget.npc_words, temperature=relecture.COOLER, think=thinking)
+                        if second.strip() and await relecture.score(second, reread.known) < mark:
+                            answer = second
                     felt[interlocutor["id"]] = tones.split(answer.strip())[0]
                     line = npc_dialogue.straight(npc_dialogue.spoken_line(blows.latin_only(answer), asked["paroles"],
                                                                           keep=budget.npc_sentences, words=0 if budget.fight else budget.npc_words), before)
@@ -1804,14 +1811,17 @@ MÉCANIQUE : {facts_block}"""
             nonlocal meta_state_raw, meta_memory_raw, meta_suggestions_raw, held_intro
             prompt, thinking = cyber.fit(user_prompt, cyber.world_of(snapshot["campaign"])), think
             while True:
-                source = llama_service.stream_chat(
-                    system_prompt=system_prompt,
-                    user_prompt=prompt,
-                    temperature=float(settings.get("llm_temperature", 0.78)),
-                    # Assez long pour que [STATE], [MEMORY] et [SUGGESTIONS] ne soient pas coupés.
-                    max_tokens=700 if budget.words <= 60 and not budget.free else 900,
-                    think=thinking,
-                )
+                def ask(cooler: float | None, prompt=prompt, thinking=thinking) -> AsyncIterator[str]:
+                    return llama_service.stream_chat(
+                        system_prompt=system_prompt,
+                        user_prompt=prompt,
+                        temperature=cooler or float(settings.get("llm_temperature", 0.78)),
+                        # Assez long pour que [STATE], [MEMORY] et [SUGGESTIONS] ne soient pas coupés.
+                        max_tokens=700 if budget.words <= 60 and not budget.free else 900,
+                        think=thinking,
+                    )
+
+                source = reread.stream(ask)
                 async for token in brevity.formatted(source, budget):
                     yield blows.latin_only(token)
                     if gate.wrong:

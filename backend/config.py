@@ -108,6 +108,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "embed_model": os.environ.get("MJ_EMBED_MODEL", "embeddinggemma-2:270m"),
     "llm_temperature": 0.65,
     # Réflexion cachée du MJ avant chaque réponse, en jetons (62 par seconde environ). 0 : réponse immédiate.
+    # Chaque réponse du MJ est relue avant d'être dite, et refaite une fois si elle est mauvaise.
+    "gm_reread": os.environ.get("MJ_REREAD", "1") == "1",
     "llm_think_tokens": int(os.environ.get("MJ_THINK_TOKENS", "150")),
     # Le modèle traduit d'abord la phrase du joueur en action claire, que les règles lisent sans ambiguïté. Faux : lecture par mots.
     # `gm_cast` : essai où chaque PNJ parle dans une demande à part ; pas meilleur, laissé éteint.

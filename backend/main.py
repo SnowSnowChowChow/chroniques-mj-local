@@ -21,6 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from fastapi.staticfiles import StaticFiles
 
 from . import atlas, cyber, ending, feedback, guide, hero_sheet, llm_health, names, ready_heroes, rooms, srd, talking, tv, visible
+from . import relecture
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
 from .config import (
@@ -546,6 +547,7 @@ async def warmup_models() -> dict[str, Any]:
             await stt_service.warmup()
         except Exception as e:
             logger.warning("Warmup STT échoué: %s", e)
+        await relecture.warmup()
 
     asyncio.create_task(_run())
     return {
