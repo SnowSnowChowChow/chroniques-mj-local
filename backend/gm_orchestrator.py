@@ -27,7 +27,7 @@ from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
 from . import tones
 from .tts_service import tts_service
-from . import (understand, attempts, battle_map, belongings, blows, brevity, combat_intent, consequences, control, cyber, ending, guide, manner, names, npc_dialogue, off_game, party, relecture,
+from . import (understand, attempts, backstage, battle_map, belongings, blows, brevity, combat_intent, consequences, control, cyber, ending, guide, manner, names, npc_dialogue, off_game, party, relecture,
                props, recall, rooms, social_memory, souls, spellcraft, srd, talking, topics, trade, tv, visible, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
@@ -609,7 +609,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                 hurt = (", GRAVEMENT BLESSÉ, il souffre et ne pense plus qu'à ça" if int(n["hp"]) * 3 <= int(n["hp_max"])
                         else ", blessé, il en porte la marque et la douleur")
             npcs_lines.append(
-                f"- {n['name']} ({n['role']}, rel {n['relation']}, {n['mood']}{hurt}) : {n['personality']}. Parle : {manner.of(n)}. "
+                f"- {n['name']} ({n['role']}{', ' + who if (who := backstage.npc(n)) else ''}, rel {n['relation']}, {n['mood']}{hurt}) : {n['personality']}. Parle : {manner.of(n)}. "
                 + ("" if n.get("title", n["role"]) == n["role"] else
                    f"Les joueurs le prennent pour : {n['title']}. Ne le désigne pas autrement. ") +
                 f"Veut: {n['motivations']}.{knows_part}{secret_part}{soc_part}"
@@ -634,7 +634,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
             stats_str = " ".join(f"{k}:{v}" for k, v in (p.get("stats") or {}).items())
             conds = f" [{','.join(p['conditions'])}]" if p.get("conditions") else ""
             players_lines.append(
-                f"- {p['name']} ({p['race']} {p['archetype']} N.{p['level']}) PV {p['hp']}/{p['hp_max']} CA {srd.armor_class(p)} Or {p['gold']}{conds} | {stats_str} | {inv_str}"
+                f"- {p['name']} ({p['race']} {p['archetype']} N.{p['level']}{backstage.hero(p)}) PV {p['hp']}/{p['hp_max']} CA {srd.armor_class(p)} Or {p['gold']}{conds} | {stats_str} | {inv_str}"
                 + (f" | {magic}" if (magic := srd.summary(p)) else "")
             )
 
@@ -791,7 +791,7 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
         owned = ", ".join(str(i.get("name")) for i in (actor or {}).get("inventory") or []) or "rien"
         owned += f" ; {int((actor or {}).get('gold') or 0)} pièces d'or"
         notes = _reality_notes(actor, player_text)
-        ways = [f"{l['id']} = {l['name']}" for l in snapshot["locations"]
+        ways = [f"{l['id']} = {l['name']}" for l in party.nearby(snapshot, player_text)
                 if l["id"] != loc.get("id") and not choices and self.engine.can_travel(camp["id"], l["id"])[0]]
         sealed = [l["name"] for l in snapshot["locations"]
                   if l["id"] != loc.get("id") and self.engine.director.is_sealed(camp["id"], l)]
@@ -819,8 +819,9 @@ Ne fais jamais parler, choisir ou ressentir un personnage joueur à sa place. D�
                "dans move_to_location et ajoute \"new_locations\": [{\"name\": \"Nom court\", \"description\": \"Une phrase.\"}]."
                if combat_intent.moves(player_text) and not combat.get("active") else "")
             + (f"\n🔒 FERMÉ : {' ; '.join(sealed)}. Personne n'y entre et n'en voit l'intérieur ce tour-ci : si le joueur "
-               "s'en approche, il bute sur un obstacle net et tu l'orientes vers un indice encore à découvrir ici." if sealed else "")
-            + (f"\n🔒 Le joueur veut aller ici : {barred}. C'est trop tôt : dis-le nettement, avec la vraie raison, ce qui manque au groupe : "
+               "s'en approche, un obstacle passager l'arrête (quelqu'un, un verrou, un danger), jamais un passage muré ou condamné : on y "
+               "passera plus tard. Oriente-le vers un indice encore à découvrir ici." if sealed else "")
+            + (f"\n🔒 Le joueur veut aller ici : {barred}. C'est trop tôt. Montre-le dans l'histoire, sans parler de tour ni d'option ; il manque encore ceci au groupe : "
                f"« {guide.goal(snapshot)} ». Ne parle pas de route ni de sortie." if (
                    barred := next((n for n in sealed if not goal and guide.goal(snapshot) and combat_intent.moves(player_text)
                                    and tv.plain(re.sub(r"^(?:L['’]|Le |La |Les )", "", n)) in tv.plain(player_text)), "")) else "")
@@ -1239,6 +1240,7 @@ MÉCANIQUE : {facts_block}"""
         npc_citing = False  # guillemets internes à la réplique : « il m'a dit : « … » »
         pending_line = ""
         open_ways = guide.ways(self.engine, snapshot)
+        closed_ways = any(self.engine.director.is_sealed(snapshot["campaign"]["id"], l) for l in snapshot["locations"])
         stocked: set[str] = set()  # les PNJ dont la phrase de fin est déjà dite
         cues: list[dict[str, Any]] = []  # les PNJ que le récit fait réagir, avec leur intention
         felt: dict[str, str] = {}  # ce que chaque PNJ ressent à ce tour : il finit sur le ton où il a commencé
@@ -1415,7 +1417,7 @@ MÉCANIQUE : {facts_block}"""
             m_tag = re.match(r"^([A-ZÀ-Ÿ][\wÀ-ÿ'’ -]{1,38}?)\s*[:|]\s*([\wÀ-ÿ]+)[.!]?\s*$", txt)
             if m_tag and _same_person(m_tag[1], [n["name"] for n in snapshot["npcs"]]) >= 0:
                 return
-            if _not_french(txt):
+            if _not_french(txt) or not (txt := backstage.clean(txt)):
                 return
 
             if npc_dialogue.overrides_player(txt, snapshot["players"]):
@@ -1430,7 +1432,7 @@ MÉCANIQUE : {facts_block}"""
             if not use_narrator and npc_quote_open is None:
                 role = next((n["role"] for n in snapshot["present_npcs"] if n["id"] == declared_speaker["speaker_id"]), "")
                 if _is_npc_stage_narration(txt, declared_speaker["speaker_name"], role) or (
-                        not _RE_SPEECH.search(txt) and blows.names_itself(txt, declared_speaker["speaker_name"])):
+                        not _RE_SPEECH.search(txt) and (blows.names_itself(txt, declared_speaker["speaker_name"]) or backstage.by_role(txt, role))):
                     use_narrator = True
             if not use_narrator and heard and npc_dialogue.echoes(txt, heard):
                 return
@@ -1444,6 +1446,9 @@ MÉCANIQUE : {facts_block}"""
                 txt = watch.fix(txt)
                 if not txt:
                     return
+                if free_way and backstage.stays(txt):
+                    gate.refuse(txt, "le groupe a bien fait le trajet et il est arrivé")
+                    return
                 if free_way and (party.shut(txt) or party._WALL.search(txt)) or party.walled(txt, open_ways):
                     return  # Le jeu tient ce chemin ouvert : ni porte, ni mur inventé.
                 if len(_ideas(txt)) >= 6 and _same_idea(txt, told_before):
@@ -1456,7 +1461,8 @@ MÉCANIQUE : {facts_block}"""
                 return
             if not (txt := ledger.fix(txt, "" if use_narrator else declared_speaker["speaker_id"])):
                 return
-            why = gate.fault(txt, "" if use_narrator else declared_speaker["speaker_id"]) or (use_narrator and ledger.fault(txt)) or ""
+            why = (use_narrator and backstage.leak(txt)) or (closed_ways and backstage.forever(txt) and "ce passage n'est fermé que pour l'instant") or gate.fault(
+                txt, "" if use_narrator else declared_speaker["speaker_id"]) or (use_narrator and ledger.fault(txt)) or ""
             if why:
                 gate.refuse(txt, why)
                 return
@@ -1792,8 +1798,10 @@ MÉCANIQUE : {facts_block}"""
                     if mark := await reread.refused(answer):
                         second = await llama_service.chat(system_prompt=system_prompt, user_prompt=user_prompt,
                                                           max_tokens=100 + 3 * budget.npc_words, temperature=relecture.COOLER, think=thinking)
+                        first = answer
                         if second.strip() and await relecture.score(second, reread.known) < mark:
                             answer = second
+                        relecture.note(first, mark, second, answer)
                     felt[interlocutor["id"]] = tones.split(answer.strip())[0]
                     line = npc_dialogue.straight(npc_dialogue.spoken_line(blows.latin_only(answer), asked["paroles"],
                                                                           keep=budget.npc_sentences, words=0 if budget.fight else budget.npc_words), before)
@@ -3117,6 +3125,9 @@ MÉCANIQUE : {facts_block}"""
             if goal and not wanted and goal["id"] != loc_id and not party._LEAVING.search(spoken) and (
                     party._names_place(spoken, snapshot["locations"]) or {}).get("id") == loc_id:
                 goal = None  # « On va au bar » quand on y est déjà : le récit n'emmène pas le groupe ailleurs.
+                state_patch.pop("move_to_location", None)
+            if goal and not wanted and goal["id"] != loc_id and goal["id"] not in {l["id"] for l in party.nearby(snapshot, spoken)}:
+                goal = None  # « Sortir par le couloir » n'emmène pas à l'autre bout de la ville.
                 state_patch.pop("move_to_location", None)
             if wanted and not had_failed:
                 goal = wanted  # Le trajet demandé a bien lieu : le récit ne peut ni l'oublier ni l'annuler.

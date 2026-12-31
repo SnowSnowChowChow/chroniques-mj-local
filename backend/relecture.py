@@ -8,22 +8,27 @@ tombe en panne, la réponse passe : le jeu ne s'arrête jamais pour ça.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, AsyncIterator, Callable
 
-from .config import MODELS_DIR, settings
+from . import srd
+from .config import DATA_DIR, MODELS_DIR, settings
 
 logger = logging.getLogger("chroniques.relecture")
 LIMIT = 0.5  # au-dessus, la réponse est refusée
 COOLER = 0.4  # température de la seconde tentative
 MODEL = MODELS_DIR / "juge_mj"
+REFUSED = DATA_DIR / "erreurs_mj" / "refusees.jsonl"  # Pour vérifier plus tard si chaque refus était mérité.
 _worker = ThreadPoolExecutor(1, thread_name_prefix="relecture")  # Le correcteur de Windows veut toujours le même fil.
 _speller: Any = None
 _judge: Any = None
+_words = ""
 _META = re.compile(r"\[\s*(?:STATE|MEMORY|SUGGESTIONS?)\b", re.I)
 _DICE = re.compile(r"\[\s*(?:ROLL|JET|COMBAT_)", re.I)
 
@@ -110,6 +115,25 @@ def invented(texts: list[str], known: str, faults: Callable[[str], list[str]]) -
     return out
 
 
+def _game_words() -> str:
+    """Pouvoirs, matériel et drogues du jeu : « taser » et « nanites » sont inconnus de Windows, pas des joueurs."""
+    global _words
+    if not _words:
+        _words = f"{srd.POWERS} {srd.CLASSES}".casefold()
+    return _words
+
+
+def note(first: str, mark: float, second: str, kept: str) -> None:
+    """Garde les deux versions d'une réponse refusée. Une panne d'écriture ne gêne pas la partie."""
+    try:
+        REFUSED.parent.mkdir(parents=True, exist_ok=True)
+        with REFUSED.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"quand": time.strftime("%Y-%m-%d %H:%M:%S"), "note": round(mark, 2), "refusee": spoken(first), "seconde": spoken(second),
+                                  "gardee": "seconde" if kept == second else "refusee"}, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        logger.warning("Réponse refusée non enregistrée : %s", exc)
+
+
 def _load() -> None:
     global _speller, _judge
     if _speller is None:
@@ -132,7 +156,7 @@ def _score(raw: str, known: str) -> float:
     if not texts:
         return 0.0
     try:
-        words = invented(texts, known, _speller.faults) if _speller else []
+        words = invented(texts, f"{known} {_game_words()}", _speller.faults) if _speller else []
         worst = max(_judge.scores(texts)) if _judge else 0.0
     except Exception as exc:
         logger.warning("Relecture impossible, la réponse passe : %s", exc)
@@ -194,12 +218,14 @@ class Reread:
             if mark:
                 # Le moteur ne sert qu'une demande à la fois : la première se termine avant que la seconde commence.
                 draft += "".join([token async for token in source])
+                first, second = draft, ""
                 try:
                     second = "".join([token async for token in ask(COOLER)])
                     if spoken(second) and not _DICE.search(second) and await score(second, self.known) < mark:
                         draft = second
                 except Exception as exc:
                     logger.warning("Seconde tentative impossible, la première est gardée : %s", exc)
+                note(first, mark, second, draft)
             yield draft
             async for token in source:
                 yield token

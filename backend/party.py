@@ -244,6 +244,14 @@ def _names_place(clause: str, places: list[dict[str, Any]]) -> dict[str, Any] | 
     return found[0] if len(found) == 1 else None
 
 
+def nearby(snapshot: dict[str, Any], text: str) -> list[dict[str, Any]]:
+    """Où le MJ peut emmener le groupe de lui-même : les lieux voisins, et celui que le joueur vient de nommer."""
+    here, places = snapshot.get("current_location") or {}, snapshot["locations"]
+    links = set(here.get("connections") or [])
+    named = {l["id"] for c in affirmed_clauses(text or "") if (l := _names_place(c, places))}
+    return [l for l in places if not links or l["id"] in links | named or here.get("id") in (l.get("connections") or [])]
+
+
 def lookalikes(clause: str, places: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Les lieux que ce mot peut désigner tous à la fois : « la salle » quand il y en a trois."""
     said, words = _place_words(clause, places)
