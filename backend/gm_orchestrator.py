@@ -3432,6 +3432,8 @@ MÉCANIQUE : {facts_block}"""
         await _emit({"type": "gm_status", "status": "idle", "detail": "À vous de jouer !"})
         if tip and not tip["npc"]:
             await self._say_off_game(campaign_id, tip["text"], {"question": "", "asked_by": ""}, _emit)
+        elif choices and party.wants_out(player_text):
+            await self._say_off_game(campaign_id, guide.directions(choices), {"question": "", "asked_by": ""}, _emit)
 
         return {
             "player_message": player_msg,
@@ -3642,6 +3644,15 @@ FAITS ÉTABLIS (FLAGS) : {', '.join(flags[-12:]) or 'Aucun'}
                     snapshot, player, "argent, points de vie, inventaire")
 
         return await self._say_off_game(campaign_id, text, asked, _emit)
+
+    async def tell_ways(self, campaign_id: str, emit: EmitFn) -> dict[str, Any]:
+        """« Où peut-on aller ? » : le MJ nomme les passages ouverts, tout de suite et sans jouer de tour."""
+        self._muted.discard(campaign_id)
+        snapshot = self.engine.get_snapshot(campaign_id)
+        exits = guide.ways(self.engine, snapshot)
+        party.show_ways(self.db, campaign_id, snapshot["campaign"]["current_location_id"], exits)
+        await emit({"type": "state_update", "state": self.engine.get_snapshot(campaign_id)})
+        return await self._say_off_game(campaign_id, guide.directions(exits), {"question": "", "asked_by": ""}, emit)
 
     async def _say_off_game(self, campaign_id: str, text: str, asked: dict[str, str], _emit: EmitFn) -> dict[str, Any]:
         """Une carte du MJ, dite à voix haute, qui n'entre pas dans l'histoire."""

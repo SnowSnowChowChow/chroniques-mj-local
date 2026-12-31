@@ -334,10 +334,15 @@ def destination(engine: Any, snapshot: dict[str, Any], text: str) -> dict[str, A
     return None
 
 
+def wants_out(text: str) -> bool:
+    """« On veut changer de lieu » : il demande où aller, sans rien désigner."""
+    return any(re.search(r"\bchang\w*\s+de\s+(?:salle|pièce|endroit|lieu)\b", c, re.I) for c in affirmed_clauses(text))
+
+
 def crossroads(engine: Any, snapshot: dict[str, Any], text: str) -> list[dict[str, Any]]:
     """Plusieurs passages encore inconnus et aucun choix du joueur : le MJ les montre, il ne choisit pas."""
     here = snapshot.get("current_location") or {}
-    if any(re.search(r"\bchang\w*\s+de\s+(?:salle|pièce|endroit|lieu)\b", c, re.I) for c in affirmed_clauses(text)):
+    if wants_out(text):
         # Il veut partir sans dire où : toutes les sorties ouvertes, connues ou non.
         return [l for l in snapshot["locations"] if l["id"] != here.get("id")
                 and (l["id"] in (here.get("connections") or []) or here.get("id") in (l.get("connections") or [])) and not engine.director.is_sealed(snapshot["campaign"]["id"], l)]

@@ -906,6 +906,19 @@ async def campaign_gm_recap(campaign_id: str, mode: str = "manual") -> dict[str,
         )
 
 
+@app.post("/api/campaigns/{campaign_id}/ways")
+async def campaign_ways(campaign_id: str) -> dict[str, Any]:
+    """Le MJ dit où l'on peut aller d'ici. Rien ne se passe dans l'histoire."""
+    camp = _need_campaign(campaign_id)
+    lock = hub.get_turn_lock(campaign_id)
+    if lock.locked():
+        raise HTTPException(status_code=409, detail="Attendez la fin du tour.")
+    if ending.closed(camp) or (camp.get("combat") or {}).get("active"):
+        raise HTTPException(status_code=409, detail="Impossible de partir maintenant.")
+    async with lock:
+        return await gm.tell_ways(campaign_id, lambda evt: hub.broadcast(campaign_id, evt))
+
+
 @app.post("/api/campaigns/{campaign_id}/gm-hint")
 async def campaign_gm_hint(campaign_id: str) -> dict[str, Any]:
     """Génère et lit avec la voix du MJ un indice subtil pour débloquer les joueurs sans spoiler."""

@@ -7,11 +7,11 @@ import tempfile
 import unittest
 from itertools import combinations
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
-from backend import access, atlas, main, party, rooms, tv
+from backend import access, atlas, guide, main, party, rooms, tv
 from backend.config import DATA_DIR
 from backend.database import Database
 from backend.default_campaign import seed_default_fantasy_campaign
@@ -71,6 +71,22 @@ class AtlasTests(unittest.TestCase):
         snap = self.engine.get_snapshot(self.cid)
         self.assertEqual(([w["name"] for w in snap["guide"]["ways"]], snap["guide"]["more"]), (["Le Marché"], False))
         self.assertEqual(self.map()["Le Marché"], "known")
+
+    def test_asking_the_gm_names_the_exits_without_a_turn(self) -> None:
+        for name, value in {"db": self.db, "engine": self.engine}.items():
+            self.enterContext(patch.object(main, name, value))
+            self.enterContext(patch.object(main.gm, name, value))
+        self.enterContext(patch.object(main.gm, "_speak_narrator_card", AsyncMock(return_value="")))
+        self.enterContext(patch.object(access, "table_key", lambda: "cle-de-test-suffisante"))
+        phone = TestClient(main.app, base_url="https://192.168.1.10:8443", client=("192.168.1.50", 5000))
+        phone.get("/?key=cle-de-test-suffisante")
+        before = self.db.count_messages(self.cid)
+        self.assertEqual(phone.post(f"/api/campaigns/{self.cid}/ways").json()["text"], "D'ici, vous pouvez aller : Le Marché.")
+        self.assertEqual(self.map()["Le Marché"], "known")
+        self.assertEqual(self.db.count_messages(self.cid), before)
+        self.db.update_campaign(self.cid, {"combat": {"active": True, "combatants": []}})
+        self.assertEqual(phone.post(f"/api/campaigns/{self.cid}/ways").status_code, 409)
+        self.assertEqual(guide.directions([{"name": n} for n in ("La Cave", "Le Dortoir", "L'Écurie")]), "D'ici, vous pouvez aller : La Cave, Le Dortoir ou L'Écurie.")
 
     def test_the_goal_on_screen_names_its_place(self) -> None:
         self.db.update_campaign(self.cid, {"director_meta": {"goals": [{"flag": "a", "text": "Fouiller la vieille tour"}, {"flag": "b", "text": "Quitter L'Autel"}]}})

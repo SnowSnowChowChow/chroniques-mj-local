@@ -48,6 +48,12 @@ def ways(engine: Any, snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             and not engine.director.is_sealed(snapshot["campaign"]["id"], l)]
 
 
+def directions(places: list[dict[str, Any]]) -> str:
+    """Les passages, dits par le MJ : le récit seul oublie parfois d'en nommer."""
+    names = [l["name"] for l in places]
+    return f"D'ici, vous pouvez aller : {' ou '.join(filter(None, [', '.join(names[:-1]), names[-1]]))}." if names else "Aucun passage ne s'ouvre d'ici pour l'instant."
+
+
 def goal(snapshot: dict[str, Any]) -> str:
     """Le but du moment : le premier objectif du scénario qui n'est pas encore rempli."""
     meta = snapshot["campaign"].get("director_meta") or {}

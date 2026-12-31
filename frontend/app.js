@@ -653,7 +653,7 @@
   }
 
   // Des sorties existent, mais personne ne les a encore nommées : on demande au MJ, sans les dévoiler ici.
-  const askWays = () => sendTextAction("On veut changer de lieu.");
+  const askWays = () => api(`/api/campaigns/${state.campaignId}/ways`, { method: "POST" }).catch((err) => toast(err.message));
 
   function renderAll() {
     if (!state.snapshot) return;
