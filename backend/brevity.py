@@ -164,6 +164,7 @@ def refrains(texts: list[str], known: set[str]) -> list[str]:
     return [g for g, n in sorted(seen.items(), key=lambda kv: -kv[1]) if n >= 2][:5]
 
 
+_SAY = re.compile(r"[?«]|\b(?:dis|dit|cri\w*|hurl\w*|parl\w*|demand\w*|propos\w*|ordonn\w*|supplie\w*|rends?-toi|rendez-vous|salu\w*|appell\w*|promet\w*)\b", re.I)
 _KEY = re.compile(r"(?<!ÉCHEC )CRITIQUE !|VAINCU|INCONSCIENT|Jets d'initiative|entre dans le combat")
 
 
@@ -178,7 +179,9 @@ def _clash(facts: list[str], hits: int, *, busy: bool, events: bool, talking: bo
         sentences, words, why = 2, 36, "un moment fort"
     elif hits > 2 or busy:
         sentences, words, why = 2, 36, "plusieurs actions à résoudre"
-    said = (2, 24) if talking else (1, 12) if why.startswith("fin") or events else (0, 0)
+    # Un ennemi ne parle que si on lui parle ; l'ouverture et la fin du combat laissent un cri.
+    cry = events or why.startswith("fin") or any("Jets d'initiative" in f for f in facts)
+    said = (2, 24) if talking else (1, 12) if cry else (0, 0)
     return Budget(sentences, words, *said, why=why, fight=True)
 
 
@@ -188,7 +191,8 @@ def plan(text: str, facts: list[str], *, fighting: bool = False, events: bool = 
     said, why, room = text or "", [], 0
     hits, parts = len(blows.read(facts)), len(combat_intent.affirmed_clauses(said))
     if (fighting or hits) and not (discovering or arriving or choices):
-        return _clash(facts, hits, busy=parts >= 3 or bool(_READ.search(said) or _LOOK.search(said)), events=events, talking=talking)
+        return _clash(facts, hits, busy=parts >= 3 or bool(_READ.search(said) or _LOOK.search(said)), events=events,
+                      talking=talking or bool(_SAY.search(said)))
     if any(f.startswith(_BIG) for f in facts):
         why, room = ["fin d'un combat ou grand tournant"], 3
     if discovering:
