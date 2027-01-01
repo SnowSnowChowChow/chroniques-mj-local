@@ -2074,7 +2074,7 @@
     try {
       const info = await api("/api/system/info");
       state.system = info;
-      window.Heroes.setRules(info.rules, info.rules_cyber);
+      window.Heroes.setRules(info.rules, info.rules_cyber, info.rules_rats);
       $("memoryMode").textContent = "Dernière recherche mémoire du serveur · " + (info.memory_mode || "en attente");
 
       const pOl = $("pillOllama");

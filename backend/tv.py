@@ -353,6 +353,12 @@ def hero_url(kind: str, hero_id: str) -> str:
 
 # Figurants que l'histoire fait surgir sans prénom : « Premier garde », « Garde1 », « Villageoise ».
 _EXTRAS = (
+    ("trottemenu", r"trottemenus?"),
+    ("invitee", r"invitee|convive masquee|danseuse"),
+    ("invite", r"invites?|convives?|danseur|musicien"),
+    ("servante", r"servante|soubrette|lingere"),
+    ("valet", r"valets?|laquais|majordome|serviteur|cocher"),
+    ("cuisinier", r"cuisiniers?|marmitons?|patissier|rotisseur"),
     ("garde", r"gardes?|soldats?|milicien|sentinelle|patrouilleur"),
     ("brigand", r"brigands?|bandits?|pillards?|voleur|malfrat|contrebandier"),
     ("villageoise", r"villageoise|paysanne|habitante|passante|cliente"),

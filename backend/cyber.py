@@ -7,17 +7,22 @@ from __future__ import annotations
 import re
 from typing import Any, Callable
 
+from . import rats
+
 WORLD = "cyber"
 _GENRE = re.compile(r"cyber\s?-?punk", re.I)
 
 
 def world_of(camp: dict[str, Any] | None) -> str:
-    """« cyber » pour une partie cyberpunk, '' pour toutes les autres."""
-    return WORLD if _GENRE.search(str((camp or {}).get("genre") or "")) else ""
+    """« cyber » pour une partie cyberpunk, « rats » chez les Trottemenus, '' pour toutes les autres."""
+    genre = str((camp or {}).get("genre") or "")
+    return WORLD if _GENRE.search(genre) else rats.WORLD if rats.GENRE.search(genre) else ""
 
 
 def fit(text: str, world: str) -> str:
     """La monnaie et les soins écrits par le moteur, dans les mots de ce monde."""
+    if world == rats.WORLD and text:
+        return rats.fit(text)
     if world != WORLD or not text:
         return text
     text = re.sub(r"\bpi[èe]ces?\s+d['’]or\b", "eurodollars", text)

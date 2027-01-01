@@ -13,7 +13,7 @@ import copy
 import re
 from typing import Any
 
-from . import cyber
+from . import cyber, rats
 from .database import new_id
 from .dice import SKILL_TO_STAT, STAT_NAMES, proficiency_bonus, stat_modifier
 
@@ -260,17 +260,20 @@ SPECIES: dict[str, dict[str, Any]] = {
     "tieffelin": {"name": "Tieffelin", "icon": "😈", "pitch": "Sang infernal : connaît Trait de feu, voit dans le noir.", "powers": ["trait_feu"]},
 }
 
-# Un monde sans magie a ses propres listes, sur les mêmes mécaniques (voir cyber.py).
-_powers, _classes, _species, _CYBER_PACK = cyber.tables(_p, _item, _weapon, _stats, _FULL, _HALF)
-for _id, _power in _powers.items():
-    _power["id"] = _id
-POWERS.update(_powers)
-CLASSES.update(_classes)
-SPECIES.update(_species)
+# Un monde à part a ses propres listes, sur les mêmes mécaniques (voir cyber.py et rats.py).
+_PACKS, _GOLD, _WORDS = {"": _PACK}, {"": START_GOLD}, {"": {}}
+for _book, _tables in ((cyber, cyber.tables(_p, _item, _weapon, _stats, _FULL, _HALF)), (rats, rats.tables(POWERS, _item, _weapon, _stats, _FULL))):
+    _powers, _classes, _species, _PACKS[_book.WORLD] = _tables
+    _GOLD[_book.WORLD], _WORDS[_book.WORLD] = _book.START_GOLD, _book.WORDS
+    for _id, _power in _powers.items():
+        _power["id"] = _id
+    POWERS.update(_powers)
+    CLASSES.update(_classes)
+    SPECIES.update(_species)
 
 
 def world(build: dict[str, Any]) -> str:
-    """Le monde de ce héros : 'cyber', ou '' pour la fantasy."""
+    """Le monde de ce héros : 'cyber', 'rats', ou '' pour la fantasy."""
     return CLASSES.get(build.get("class") or "", {}).get("world", "")
 
 
@@ -514,7 +517,7 @@ def make_hero(choice: dict[str, Any]) -> dict[str, Any]:
             _need(len(picked) == min(count, len(pool)), f"Choisissez exactement {min(count, len(pool))} {what}.")
             magic[key] = picked
 
-    bag = [{**copy.deepcopy(i), "id": new_id("item")} for i in [*kit["items"], *(_CYBER_PACK if c.get("world") else _PACK)]]
+    bag = [{**copy.deepcopy(i), "id": new_id("item")} for i in [*kit["items"], *_PACKS[c.get("world", "")]]]
     bag[0]["equipped"] = True
     for item in bag:
         if item["kind"] == "armor":
@@ -522,7 +525,7 @@ def make_hero(choice: dict[str, Any]) -> dict[str, Any]:
     hp = start_hp(cls, species, stats["CON"])
     return {
         "archetype": c["name"], "race": s["name"], "stats": stats, "proficient_skills": skills, "hp_max": hp, "hp": hp,
-        "ac": _defense(kit, stats), "gold": cyber.START_GOLD if c.get("world") else START_GOLD, "inventory": bag,
+        "ac": _defense(kit, stats), "gold": _GOLD[c.get("world", "")], "inventory": bag,
         "build": {"v": 1, "class": cls, "species": species, "stat": c["stat"], **magic, "used": {}, "effects": [], "focus": None},
     }
 
@@ -592,5 +595,5 @@ def catalog(world: str = "") -> dict[str, Any]:
         } for cid, c in classes.items()],
         "species": [{"id": sid, "name": s["name"], "icon": s["icon"], "pitch": s["pitch"], "skills": s.get("skills", 0), "gift": s.get("gift", []),
                      "hp": s.get("hp", 0)} for sid, s in kinds.items()],
-        "free_skills": FREE_SKILLS, "start_levels": START_LEVELS, "words": cyber.WORDS if world else {},
+        "free_skills": FREE_SKILLS, "start_levels": START_LEVELS, "words": _WORDS[world],
     }

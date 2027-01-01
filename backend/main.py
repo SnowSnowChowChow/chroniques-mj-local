@@ -20,7 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import atlas, cyber, ending, feedback, guide, hero_sheet, llm_health, names, ready_heroes, rooms, srd, talking, tv, visible
+from . import atlas, cyber, rats, ending, feedback, guide, hero_sheet, llm_health, names, ready_heroes, rooms, srd, talking, tv, visible
 from . import relecture
 from .hero_art import studio
 from .access import COOKIE_NAME, DEVICE_COOKIE, AccessMiddleware, table_key, valid_key
@@ -482,6 +482,7 @@ async def get_system_info(request: Request) -> dict[str, Any]:
         "player_templates": PLAYER_TEMPLATES,
         "rules": srd.catalog(),
         "rules_cyber": srd.catalog(cyber.WORLD),
+        "rules_rats": srd.catalog(rats.WORLD),
     }
     if not _is_gm(request):
         # Un téléphone n'a besoin ni des chemins de fichiers du PC, ni des réglages complets.

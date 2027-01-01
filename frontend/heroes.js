@@ -4,7 +4,7 @@ window.Heroes = (() => {
   const COLORS = ["#d48a53", "#6da38c", "#7b9acc", "#e0c36a", "#a3563f", "#7fa650", "#c77bb0", "#9b8ad6"];
   const $ = (id) => document.getElementById(id);
   let app; // { api, state, toast, esc, playerMode, selected, joined, pick, send }
-  let books = {}; // les règles de chaque monde : fantasy et cyberpunk
+  let books = {}; // les règles de chaque monde : fantasy, cyberpunk et Trottemenus
   let rules;
   const WORDS = {
     species: "Votre espèce", class: "Votre classe", small: "Tours de magie, à volonté", spells: "Sorts", magic: "Magie et capacités",
@@ -12,8 +12,11 @@ window.Heroes = (() => {
     remedy: "Potion ou sort d'aide pour", drink: "Je bois une potion de soin !", give: "Je fais boire une potion de soin à", name_hint: "Ex : Goubix",
     look_hint: "Ex : petit et maigre, cheveux roux en bataille, cicatrice sur la joue, long manteau rouge, un corbeau sur l'épaule, sourire moqueur",
   };
-  const neon = () => /cyber\s?-?punk/i.test(app.state.snapshot?.campaign?.genre || "");
-  const words = () => ({ ...WORDS, ...(neon() ? books.cyber?.words : {}) });
+  const world = () => {
+    const genre = app.state.snapshot?.campaign?.genre || "";
+    return /cyber\s?-?punk/i.test(genre) ? "cyber" : /trottemenus?|hommes?[- ]rats?/i.test(genre) ? "rats" : "fantasy";
+  };
+  const words = () => ({ ...WORDS, ...books[world()]?.words });
   let draft;
 
   const sign = (n) => (n >= 0 ? `+${n}` : `${n}`);
@@ -101,7 +104,7 @@ window.Heroes = (() => {
 
   // ---------- Création guidée ----------
   function openCreate() {
-    rules = neon() ? books.cyber : books.fantasy;
+    rules = books[world()];
     if (!rules) return app.toast("Les règles se chargent encore. Réessayez dans un instant.");
     draft = { step: 1, species_id: "", class_id: "", kit: "", name: "", gender: "", look: "", backstory: "",
               avatar_color: COLORS[everyone().length % COLORS.length] };
@@ -324,6 +327,6 @@ window.Heroes = (() => {
     };
   }
 
-  return { init, words, setRules: (fantasy, cyber) => (books = { fantasy, cyber }), openJoin, openCreate, renderJoin, renderStart, renderIdle, remove, portrait,
+  return { init, words, setRules: (fantasy, cyber, rats) => (books = { fantasy, cyber, rats }), openJoin, openCreate, renderJoin, renderStart, renderIdle, remove, portrait,
            sheet, castFromSheet, combatButtons, bindCombat };
 })();

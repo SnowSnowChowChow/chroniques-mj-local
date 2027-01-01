@@ -27,7 +27,7 @@ from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
 from . import tones
 from .tts_service import tts_service
-from . import (understand, attempts, backstage, battle_map, belongings, blows, brevity, calls, combat_intent, consequences, control, cyber, ending, escort, guide, manner, names, npc_dialogue, off_game, party, relecture,
+from . import (understand, attempts, backstage, battle_map, belongings, blows, brevity, calls, combat_intent, consequences, control, cyber, ending, escort, guide, manner, names, npc_dialogue, off_game, party, rats, relecture,
                props, recall, rooms, social_memory, souls, spellcraft, srd, talking, topics, trade, tv, visible, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
@@ -523,7 +523,7 @@ class GMOrchestrator:
 
 UNIVERS : {camp['title']} ({camp['genre']} — {camp['tone']})
 LORE : {camp['world_lore']}
-TRAME SECRÈTE MJ (ne jamais divulguer directement) : {camp['gm_secret_plot']}{NEON if cyber.world_of(camp) else ""}
+TRAME SECRÈTE MJ (ne jamais divulguer directement) : {camp['gm_secret_plot']}{ {cyber.WORLD: NEON, rats.WORLD: rats.GM}.get(cyber.world_of(camp), "") }
 
     FORMAT STRICT (streaming vocal temps réel) :
 {mechanics}
