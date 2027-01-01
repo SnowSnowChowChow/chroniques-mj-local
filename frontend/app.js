@@ -88,11 +88,16 @@
 
   const $ = (id) => document.getElementById(id);
 
-  function toast(msg, duration = 4200) {
+  // Un message répété, ou de même `topic`, remplace le précédent ; un téléphone n'en montre jamais plus de deux, pour laisser lire le récit.
+  function toast(msg, duration = 4200, topic = msg) {
+    const box = $("toastContainer");
+    [...box.children].filter((t) => t.dataset.topic === topic).forEach((t) => t.remove());
+    while (IS_PLAYER_MODE && box.children.length > 1) box.firstElementChild.remove();
     const el = document.createElement("div");
     el.className = "toast";
+    el.dataset.topic = topic;
     el.textContent = msg;
-    $("toastContainer").appendChild(el);
+    box.appendChild(el);
     setTimeout(() => el.remove(), duration);
   }
 
@@ -628,7 +633,7 @@
     const wish = (state.talkWish = { hero: hero.id, npc: npcId, campaign: state.campaignId });
     renderTalk();
     const name = (state.snapshot.talk_to?.people || []).find((p) => p.id === npcId)?.name;
-    toast(name ? `💬 Vous parlez à ${name}. Maintenez « action » et parlez.` : "Vous ne parlez plus à quelqu'un en particulier.");
+    toast(name ? `💬 Vous parlez à ${name}. Maintenez « action » et parlez.` : "Vous ne parlez plus à quelqu'un en particulier.", 2500, "talk");
     try {
       await api(`/api/campaigns/${wish.campaign}/talk`, {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -640,7 +645,7 @@
         talk.chosen = [...(talk.chosen || []).filter((id) => id !== hero.id), ...(npcId ? [hero.id] : [])];
       }
     } catch (err) {
-      toast(err.message);
+      toast(err.message, 4200, "talk");
     }
     if (state.talkWish === wish) state.talkWish = null;
     renderTalk();

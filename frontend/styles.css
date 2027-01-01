@@ -1411,7 +1411,8 @@ input[type="color"] { width: 100%; height: 34px; padding: 2px; border-radius: 8p
   .player-mode .type-btn { display: flex; align-items: center; border-color: var(--border); background: var(--bg-card); }
   .player-mode .input-dock:not(.typing, .reviewing) .text-form { display: none; }
   /* Les messages passent en haut : en bas, ils couvraient les boutons d'action. */
-  .player-mode .toast-container { top: 64px; bottom: auto; }
+  .player-mode .toast-container { top: 64px; bottom: auto; left: 12px; right: 12px; }
+  .player-mode .toast { max-width: none; }
 }
 
 /* ---------- Phrase dictée, à relire avant l'envoi ---------- */

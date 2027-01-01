@@ -4,11 +4,14 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 import test_understand  # noqa: E402
 
-from backend import attempts, brevity, npc_dialogue, recall, souls, talking, topics  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from backend import access, attempts, brevity, main, npc_dialogue, recall, souls, talking, topics  # noqa: E402
 
 
 act = test_understand.act
@@ -44,6 +47,24 @@ class TalkingTests(unittest.TestCase):
         self.assertEqual(self.to("Bon, on fait quoi ?", "Marthe"), "Paul")
         self.hold(self.hero, None)
         self.assertEqual(self.to("Bon, on fait quoi ?", "Marthe"), "Marthe")
+
+    def test_a_players_phone_may_choose(self) -> None:
+        """Avec les droits d'un vrai téléphone : ce qui n'est pas ouvert aux joueurs dans access.py est refusé."""
+        for name, value in {"db": self.db, "engine": self.engine}.items():
+            self.enterContext(patch.object(main, name, value))
+        self.enterContext(patch.object(access, "table_key", lambda: "cle-de-test-suffisante"))
+        phone = TestClient(main.app, base_url="https://192.168.1.10:8443", client=("192.168.1.50", 5000))
+        talk = f"/api/campaigns/{self.cid}/talk"
+        self.assertEqual(phone.post(talk, json={"player_id": self.hero["id"], "npc_id": self.paul["id"]}).status_code, 401)
+        phone.get("/?key=cle-de-test-suffisante")
+        phone.post(f"/api/campaigns/{self.cid}/players/{self.hero['id']}/claim").raise_for_status()
+        answer = phone.post(talk, json={"player_id": self.hero["id"], "npc_id": self.paul["id"]})
+        self.assertEqual((answer.status_code, answer.json()), (200, {"npc_id": self.paul["id"]}))
+        seen = phone.get(f"/api/campaigns/{self.cid}").json()["talk_to"]
+        self.assertEqual((seen["with"][self.hero["id"]], seen["chosen"]), (self.paul["id"], [self.hero["id"]]))
+        self.assertEqual(phone.post(talk, json={"player_id": self.other["id"], "npc_id": self.paul["id"]}).status_code, 403)  # Un autre héros que le sien.
+        self.assertEqual(phone.post(talk, json={"player_id": self.hero["id"], "npc_id": ""}).status_code, 200)
+        self.assertEqual(phone.get(f"/api/campaigns/{self.cid}").json()["talk_to"]["chosen"], [])
 
     def test_two_heroes_two_talks(self) -> None:
         self.hold(self.hero, self.marthe)
