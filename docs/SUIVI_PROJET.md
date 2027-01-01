@@ -8,6 +8,14 @@
 
 ## 1. État actuel (V3.5 — Audit complet et parties libres)
 
+### 1er janvier 2027 — Portraits libres, seule l'espèce est imposée
+
+- **La description passe avant la classe** (`backend/hero_art.py`) : taille, carrure, couleur de tout le corps, habit ou objet décrits remplacent la tenue et l'arme du métier. Un homme-rat assassin
+  de 2 m, ultra musclé et entièrement rose est peint ainsi. Une simple cicatrice garde la tenue du métier. Rien de tout cela n'entre dans l'histoire.
+- **Espèces** : « homme-rat » ajouté partout. Une espèce inventée est traduite pour le peintre (« homme-lézard » essayé).
+- **Toujours habillé** : sans tenue décrite, des habits simples sont nommés un à un, sinon un corps d'une seule couleur est peint nu.
+- **Limite** : un humain entièrement vert prend des oreilles pointues.
+
 ### 28 décembre 2026 (nuit) — Portraits d'après la description du joueur
 
 - **Détail par détail** (`backend/hero_art.py`) : la description de l'onglet de création (500 caractères) est coupée aux virgules, traduite ligne par ligne par le petit modèle de texte du

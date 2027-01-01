@@ -202,6 +202,29 @@ class HeroArtTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("bare-chested", hero_art.read_details("1. always bare-chested", ["toujours torse nu"], True)[0])
         self.assertEqual(["bare-chested"], hero_art.read_details("1. bare-chested", ["torse nu"]))
 
+    def test_the_description_comes_before_the_class(self) -> None:
+        rat = hero(race="Skaven", archetype="Assassin", gender="homme", look="2 m, ultra musclé, entièrement rose",
+                   inventory=[{"name": "Dague", "kind": "weapon", "equipped": True}])
+        told = ["2 meters tall", "ultra muscular", "entirely pink"]
+        for genre in ("", "Comédie chez les Trottemenus"):  # partout, même dans le monde des hommes-rats
+            said = hero_art.order(rat, genre, told)["prompt"]
+            for words in ("rat", "pink fur on the entire head", "towering giant", "enormous thick arms", "wearing clothes", "not a human"):
+                self.assertIn(words, said)
+            for gone in ("brown fur", "wiry", "dagger", "hood", "muted colors"):
+                self.assertNotIn(gone, said)
+        self.assertIn("Holding a dagger", hero_art.order(rat, "", [])["prompt"])  # sans description, l'image habituelle reste
+        orc = hero(race="Orc", look="x")
+        said = hero_art.order(orc, "", ["a huge red mustache", "entirely black suit"])["prompt"]
+        self.assertNotIn("towering", said)
+        self.assertNotIn("the whole body is", said)
+
+    def test_an_invented_species_is_translated_too(self) -> None:
+        painter = FakePainter()
+        painter.describe = lambda ask: "1. orange\n2. lizard man" if "2. Homme-lézard" in ask else ""
+        said = hero_art.commission(painter, hero(race="Homme-lézard", look="orange"))["prompt"]
+        self.assertIn("lizard man", said)
+        self.assertNotIn("Homme", said)
+
     def test_the_blue_background_goes_away(self) -> None:
         picture = Image.new("RGB", (896, 1152), (20, 40, 250))
         ImageDraw.Draw(picture).rectangle((250, 150, 650, 1152), fill=(150, 60, 150))

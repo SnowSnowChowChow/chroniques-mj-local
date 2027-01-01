@@ -27,7 +27,7 @@ from typing import Any, Callable
 import numpy as np
 from PIL import Image
 
-from . import build_images, cyber, tv
+from . import build_images, cyber, rats, tv
 from .config import DB_PATH, settings
 from .database import Database
 from .default_campaign import PLAYER_TEMPLATES
@@ -51,6 +51,8 @@ SPECIES = (
     ("goliath", r"goliath\w*|geante?", "huge muscular goliath with stone-grey skin and dark tribal markings on the face"),
     ("drakeide", r"drakeide\w*|dragon\w*", "dragonborn, a humanoid with a real living dragon head, long scaled snout, scaly skin and reptilian eyes, not a helmet, not a mask"),
     ("tieffelin", r"tieff?elin\w*|tiefling", "tiefling with dusky red skin, curved ram-like horns and glowing eyes"),
+    ("homme rat", r"(?:hommes?|femmes?|peuple) rats?|rate?s?|raton\w*|skaven\w*",
+     "upright humanoid rat with a real animal rat head, long whiskered muzzle, large round rat ears, big front teeth, brown fur, clawed hands"),
     ("humain", r"humain\w*", "human"),
 )
 CLASSES = (
@@ -140,6 +142,24 @@ _HELD = re.compile(r"\b(?:holding|holds|carrying|wielding|in (?:his |her |the |i
 _BARE = re.compile(r"\b(?:bare[- ]?(?:chest|breast|torso)(?:ed)?|(?:chest|torso) (?:bare|exposed|uncovered)|shirtless|without (?:a )?(?:shirt|top))\b", re.I)
 _LOST = re.compile(r"\b(?:missing|lost|without|no|broken|cut|torn)\b", re.I)
 
+# Ce que le joueur dit de la taille, de la carrure ou de la couleur de tout le corps efface l'allure habituelle de l'espèce.
+_BUILD = re.compile(r"\b(?:tall|short|small|tiny|huge|giant|gigantic|towering|massive|big|large|(?:\w+[- ])?muscular|muscled|muscles|buff|brawny|burly|stocky|"
+                    r"thin|slim|skinny|lean|slender|scrawny|gaunt|bony|fat|obese|chubby|plump|round|[\d.,]+ ?(?:m|cm|met(?:er|re)s?|feet|foot))\b", re.I)
+_PART = re.compile(r"\b(?:hair|beard|m(?:o)?ustache|eye\w*|nose|ears?|teeth|tooth|fangs?|tusks?|horns?|tail|hands?|feet|snout|mouth|smile|grin|lips|scars?|hat|hood|"
+                   r"cloak|cape|boots|belt|necklace|rings?|earrings?|glasses|tattoos?|wings?|bag|parrot|on (?:his|her|its|the))\b", re.I)
+_TALL = re.compile(r"\b(?:tall|huge|giant|gigantic|towering|massive|(?:[2-9]|1[.,][89]\d?) ?(?:m|met(?:er|re)s?))\b", re.I)
+_BRAWNY = re.compile(r"\b(?:\w+[- ])?(?:muscular|muscled|muscles|buff|brawny)\b", re.I)
+_SHAPES = (
+    (_BRAWNY, "Bodybuilder physique: enormous thick arms, huge shoulders and neck."),
+    (re.compile(r"\b(?:thin|skinny|slim|lean|slender|scrawny|gaunt|bony)\b", re.I), "Emaciated scrawny body: narrow sloping shoulders, stick-thin arms, hollow cheeks, no muscles at all."),
+    (re.compile(r"\b(?:fat|obese|chubby|plump)\b", re.I), "Very fat round body with a big belly and a double chin."),
+)
+_BUILDS = r"\b(?:slender|stocky broad-shouldered|small middle-aged|small|powerful|huge muscular|wiry|slim|sturdy|thin|big heavy|weathered|elegant)\b "
+_COLOR = (r"(?:(?:bright|dark|light|pale|deep|hot|neon|pastel|midnight|sky|blood|emerald) )?(?:pink|red|orange|yellow|green|blue|turquoise|purple|violet|"
+          r"white|black|gr[ae]y|golden|gold|silver|brown|rainbow)")
+_ALL_OVER = re.compile(rf"\b(?:entirely|completely|fully|totally|wholly|all|solid) (?:in )?({_COLOR})\b|"
+                       rf"\b({_COLOR}) (?:all over|from head to toe|everywhere|(?:entire |whole )?body)\b", re.I)
+
 START_S, EACH_S, WAKE_S = 15.0, 20.0, 12.0  # premières estimations, remplacées par les durées mesurées
 IMAGE_LIMIT_S = 90
 MAX_WAIT_S = 240  # au-delà, la partie passe avant les portraits
@@ -206,12 +226,26 @@ def read_details(text: str, lines: list[str], woman: bool = False) -> list[str]:
     return out
 
 
+def _build(told: list[str]) -> str:
+    """Taille et carrure : « 2 m, ultra musclé », mais pas « énorme moustache »."""
+    return ", ".join(p for p in told if _BUILD.search(p) and not any(x.search(p) for x in (_PART, _DRESSED, _HELD)))
+
+
+def _all_over(told: list[str]) -> str:
+    """« Entièrement rose » → « pink » : la couleur de tout le corps, sauf si le joueur parle de sa tenue."""
+    found = next((m for part in told if not _DRESSED.search(part) and (m := _ALL_OVER.search(part))), None)
+    return (found[1] or found[2]).lower() if found else ""
+
+
 def _body(described: str, told: list[str]) -> str:
     """L'allure de l'espèce, sans les traits que le joueur a décrits lui-même : une peau violette remplace la peau rouge."""
     head, _, rest = described.partition(" with ")
     own = " ".join(part for part in told if not _LOST.search(part)).lower()
     kept = [part for part in re.split(r", | and ", rest) if part
-            and not any(word in part and word in own for word in ("skin", "eyes", "hair", "horn", "ears", "nose", "tusk", "face"))]
+            and not any(word in part and word in own for word in ("skin", "eyes", "hair", "horn", "ears", "nose", "tusk", "face", "fur", "scale", "teeth"))
+            and not (_all_over(told) and re.search(r"\bskin\b|\bfur\b", part))]
+    if _build(told):
+        head = re.sub(_BUILDS, "", head)
     kept = [part for part in told if re.search(r"\bskin\b", part)][:1] + kept  # dite deux fois, la couleur de peau est respectée
     return f"{head} with {', '.join(kept)}" if kept else head
 
@@ -225,18 +259,22 @@ def background(told: str, name: str) -> str:
     return "green" if re.search(r"blue|azure|turquoise|teal", told, re.I) else "blue"
 
 
-def order(player: dict[str, Any], genre: str = "", told: list[str] | None = None) -> dict[str, Any]:
-    """Commande passée au peintre. Ce que le joueur a écrit remplace les traits, la tenue et l'arme habituels."""
+def order(player: dict[str, Any], genre: str = "", told: list[str] | None = None, people: str = "") -> dict[str, Any]:
+    """Commande passée au peintre. Seule l'espèce est imposée : ce que le joueur a écrit passe avant l'image habituelle de sa classe.
+    `people` : en anglais, le nom d'une espèce que le jeu ne connaît pas."""
     future = bool(re.search(rf"\b(?:{tv._FUTURE})", tv.plain(genre)))
     if told is None:
         told = read_details("", details(player), _gender(player) == "woman")
     name, body = _species(player.get("race", ""))
     race, job = _clean(player.get("race"), 40), _clean(player.get("archetype"), 40)
     flat = tv.plain(job)
-    neon = cyber.world_of({"genre": genre})
+    world = cyber.world_of({"genre": genre})
+    neon = world == cyber.WORLD
+    if world == rats.WORLD:
+        name, body = "rat", next((d for words, d in rats.BODIES if re.search(rf"\b(?:{words})\b", tv.plain(race))), "anthropomorphic rat person with brown fur")
     if future and not name:
         name, body, race = "humain", "human", ""
-    outfit = next((d for words, d in (FUTURE_CLASSES if neon else CLASSES) if re.search(rf"\b(?:{words})\b", flat)), "")
+    outfit = next((d for words, d in (FUTURE_CLASSES if neon else rats.OUTFITS if world else CLASSES) if re.search(rf"\b(?:{words})\b", flat)), "")
     if future and not neon or not outfit:
         outfit = f"an adventurer whose trade is « {job or 'aventurier'} », dressed accordingly"
     bag = player.get("inventory") or []
@@ -244,25 +282,50 @@ def order(player: dict[str, Any], genre: str = "", told: list[str] | None = None
     weapon = next((w for words, w in WEAPONS if re.search(rf"\b(?:{words})\b", held)), "")
     armor = next((_clean(i.get("name"), 40) for i in bag if i.get("kind") == "armor"), "")
     look, past = ", ".join(told), _clean(player.get("backstory"), 240)
-    kin = re.split(r" with |, ", body)[0].split()[-1] + " " if name not in ("", "humain") else ""
-    parts = [f"One single adult {_gender(player)} {kin}hero, {_body(body, told) or f'of the species « {race} »'}."]
-    if look:
-        skin = re.search(r"[\w-]+(?: \w+)? skin", body)  # répétée avec le reste, sinon un orc décrit sans sa peau devient humain
-        if skin and not re.search(r"\b(?:scales?|fur)\b", look, re.I):
-            own = next((part for part in told if re.search(r"\bskin\b", part, re.I)), skin[0].removeprefix("with "))
+    kin = "rat-folk " if name == "rat" else re.split(r" with |, ", body)[0].split()[-1] + " " if name not in ("", "humain") else ""
+    parts = [f"One single adult {_gender(player)} {kin}hero, {_body(body, told) or f'of the species « {people or race} »'}."]
+    color, build = _all_over(told), _build(told)
+    bare = look and not _DRESSED.search(look) and (color or _BRAWNY.search(build))  # la tenue laisse voir ce que le joueur a demandé
+    if color:
+        hide = {"homme rat": "fur", "rat": "fur", "drakeide": "scales"}.get(name, "skin")
+        look = f"the whole body is {color}: {color} {hide} on the entire head, face, ears, neck, arms and hands, {look}"
+    elif look:
+        hide = "fur" if name in ("homme rat", "rat") else "skin"
+        skin = re.search(rf"[\w-]+(?: \w+)? {hide}\b", body)  # répétée avec le reste, sinon un orc décrit sans sa peau devient humain
+        if skin and (hide == "fur" or not re.search(r"\b(?:scales?|fur)\b", look, re.I)):
+            own = next((part for part in told if re.search(rf"\b{hide}\b", part, re.I) and not _DRESSED.search(part)), skin[0].removeprefix("with ").removeprefix("teeth, "))
             look = f"inhuman {own} covering the whole face, neck and hands, {look}"
-        parts.append(f"Most important, exact appearance, every detail clearly visible: {look}.")
+    if look:
+        parts.append(f"Most important, exact appearance, every detail clearly visible, even if unusual or absurd: {look}.")
+    if _TALL.search(build):
+        parts.append("A towering giant seen from slightly below, filling the frame.")
+    for words, body_shape in _SHAPES:
+        if words.search(build):
+            parts.append(body_shape)
+    if build and _gender(player) == "woman":  # sinon une géante musclée est peinte en homme
+        parts.append("Clearly female, with a feminine face.")
     dressed = _DRESSED.search(look)
-    if not dressed:
+    # Une cicatrice ou des yeux verts ne changent pas la tenue du métier ; un corps, un objet ou un habit décrit la remplace.
+    free = bool(build or color or dressed or _HELD.search(look))
+    if free and not dressed:  # décrit sans tenue : habits simples nommés un à un (sinon il est peint nu), le métier n'est qu'une touche
+        top = ("street jacket without sleeves over a dark top" if bare else "street jacket over a dark top") if neon else \
+            "closed sleeveless leather vest" if bare else "linen shirt under a worn leather vest"
+        parts.append(f"Always wearing clothes of another color than the body: a plain {top}, thick dark trousers and a wide belt, "
+                     f"with one small accessory that hints at the trade of {outfit.split(' in ')[0].split(' with ')[0]}.")
+    elif not dressed:
         parts.append(f"Dressed as {outfit}" + (f", with {armor}." if armor else "."))
-    if weapon and not _HELD.search(look):
+    if weapon and not free:
         parts.append(f"Holding {weapon} low in front of the body, below the shoulders.")
     if past and not look:
         parts.append(f"Background in French, only for mood and attitude: {past}.")
+    if kin:
+        parts.append(f"Unmistakably {'an' if kin[0] in 'aeiou' else 'a'} {kin.strip()}, not a human.")
     parts.append("Fully clothed with the chest covered, head and face fully visible.")
-    green_job = not dressed and re.search(r"\b(?:druid\w*|rodeu\w*)\b", flat)
+    green_job = not free and re.search(r"\b(?:druid\w*|rodeu\w*)\b", flat)
     key = background(f"{'green ' if green_job else ''}{look}", name)
-    style = STYLE.format(world="Cyberpunk, neon-lit, high-tech science-fiction" if neon else "Dark science-fiction" if future else "Dark fantasy", key=key)
+    style = STYLE.format(world="Cyberpunk, neon-lit, high-tech science-fiction" if neon else "Dark science-fiction" if future else "Whimsical storybook fantasy comedy" if world else "Dark fantasy", key=key)
+    if look:  # des couleurs ternes contrediraient un héros rose vif
+        style = style.replace("muted colors", "true vivid colors for everything described")
     return {"prompt": " ".join(parts).replace("  ", " ") + " " + style, "key": key}
 
 
@@ -351,13 +414,16 @@ def finish(picture: Image.Image, key: str, stem: str) -> None:
 def commission(painter: Any, player: dict[str, Any], genre: str = "") -> dict[str, Any]:
     """Lit la description du joueur, puis rédige la commande. Sans lecture possible, les mots courants sont traduits un à un."""
     lines = details(player)
-    said = ""
-    if lines:
+    said, race = "", _clean(player.get("race"), 40)
+    foreign = [race] if race and not _species(race)[0] else []  # espèce inventée : traduite elle aussi
+    if lines or foreign:
         try:
-            said = painter.describe(brief(player, lines))
+            said = painter.describe(brief(player, lines + foreign))
         except (OSError, RuntimeError, ValueError) as exc:
             logger.warning("Description de %s non lue : %s", player.get("name", ""), exc)
-    return order(player, genre, read_details(said, lines, _gender(player) == "woman"))
+    woman = _gender(player) == "woman"
+    people = re.search(rf"(?m)^\s*{len(lines) + 1}[.)] *(.+?)\s*$", str(said or "")) if foreign else None
+    return order(player, genre, read_details(said, lines, woman), _clean(people[1], 60) if people else "")
 
 
 def paint_hero(painter: Any, item: dict[str, Any], seed: int, stem: str) -> None:
@@ -712,7 +778,7 @@ def presets() -> list[tuple[str, dict[str, Any]]]:
     try:
         from .ready_heroes import READY_HEROES, sheet
 
-        heroes += [sheet(h) for h in [*READY_HEROES, *cyber.READY_HEROES]]
+        heroes += [sheet(h) for h in [*READY_HEROES, *cyber.READY_HEROES, *rats.READY_HEROES]]
     except ImportError:
         pass
     if DB_PATH.is_file():
@@ -738,7 +804,7 @@ def main() -> int:
         for n, (stem, who) in enumerate(todo, 1):
             began = time.time()
             painter.open()
-            item = commission(painter, who, "Cyberpunk" if str(who.get("class_id", "")).startswith("cy_") else "")
+            item = commission(painter, who, {"cy_": "Cyberpunk", "ra_": "Trottemenus"}.get(str(who.get("class_id", ""))[:3], ""))
             paint_hero(painter, item, zlib.crc32(stem.encode()) + (int(began) if args.redo else 0), stem)
             print(f"[{n}/{len(todo)}] {stem} {who.get('name', '')} ({time.time() - began:.0f} s)", flush=True)
     finally:
