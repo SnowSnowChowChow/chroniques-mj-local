@@ -44,6 +44,10 @@ class Table(unittest.TestCase):
     def meaning(self, text, *acts):
         return understand.read({"sens": "s", "actions": list(acts)}, self.snap, self.hero, text)
 
+    def test_a_hero_strikes_with_the_weapon_in_hand(self):
+        self.assertEqual("J'attaque Paul.", self.meaning("Je frappe Paul.", act("frapper", "Paul", "poing")).text)
+        self.assertIn("poing", self.meaning("Je frappe Paul du poing.", act("frapper", "Paul", "poing")).text)
+
     def test_every_deed_is_read_by_the_rules(self):
         people = self.snap["present_npcs"]
         for text, record, gesture in (

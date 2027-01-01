@@ -13,7 +13,8 @@ START_GOLD = 30
 GM = ("\nMONDE : les héros sont des Trottemenus, des hommes-rats d'un mètre vingt qui vivent sous la ville des humains. Leurs tours sont des bricolages, "
       "de la cuisine, du théâtre et de la poudre aux yeux : raconte-les ainsi. Comédie d'infiltration : les personnages prennent tout très au sérieux, c'est "
       "la situation qui est drôle. Jamais de clin d'œil au joueur, jamais de blague expliquée. Un mensonge énorme dit avec aplomb peut marcher. "
-      "Un déguisement tient tant que personne ne touche la queue, le museau ou les oreilles d'un héros.")
+      "Un déguisement tient tant que personne ne touche la queue, le museau ou les oreilles d'un héros. Les autres gens sont humains, sauf ceux que leur fiche dit Trottemenus : ne donne jamais un pelage ou un museau à un humain. "
+      "Les bagarres sont burlesques : pas de sang ni de plaie, un adversaire battu est assommé, coincé ou en fuite.")
 
 
 def tables(powers: dict[str, dict[str, Any]], _item: Callable, _weapon: Callable, _stats: Callable, full: dict) -> tuple[dict, dict, dict, list]:
@@ -146,15 +147,15 @@ BODIES = (
     (r"rat des champs", "sturdy anthropomorphic rat person with warm sandy brown fur, a cream belly and hazel eyes"),
     (r"rat de bibliotheque", "thin anthropomorphic rat person with neat silver grey fur, long white whiskers and bright eyes"),
     (r"(?:gros )?rat de cuisine", "big heavy anthropomorphic rat person with thick chestnut fur, round cheeks and small eyes"),
-    (r"rat de salon", "elegant anthropomorphic rat person with glossy white and honey fur, a pink nose and dark eyes"),
+    (r"rat de salon", "elegant anthropomorphic rat person with glossy white fur with pale beige ears, a pink nose and dark eyes"),
 )
 OUTFITS = (
-    (r"chapardeur\w*", "a sneaky burglar in a patched brown leather waistcoat with many pockets, rolled sleeves and a neckerchief"),
-    (r"bravache\w*", "a boastful duellist in a dented copper breastplate made from a cooking pot, ragged lace collar and a feathered hat"),
-    (r"gros bras", "a hulking cooper in a sleeveless canvas shirt, wide belt and rope wraps on the forearms"),
-    (r"bricoleur\w*", "a reckless tinkerer in a scorched apron, brass goggles on the forehead and a satchel of homemade firecrackers"),
-    (r"marmiton\w*", "a tavern cook in a thick stained leather apron and headscarf, spoons and spice pouches hanging from the belt"),
-    (r"cabotin\w*", "a theatrical actor in a worn burgundy velvet doublet with mismatched ribbons and a short cape"),
+    (r"chapardeur\w*", "a sneaky burglar in a long-sleeved white shirt, patched brown leather waistcoat with many pockets, dark trousers and a neckerchief"),
+    (r"bravache\w*", "a boastful duellist in a puffy long-sleeved shirt, blue trousers, a dented copper breastplate made from a cooking pot, ragged lace collar and a feathered hat"),
+    (r"gros bras", "a hulking cooper in a thick buttoned blue canvas shirt, suspenders, brown trousers, wide belt and rope wraps on the forearms"),
+    (r"bricoleur\w*", "a reckless tinkerer in a long-sleeved yellow shirt, scorched leather apron, brass goggles on the forehead and a satchel of homemade firecrackers"),
+    (r"marmiton\w*", "a tavern cook in a dark red long-sleeved wool garment, thick stained leather apron and headscarf, spoons and spice pouches hanging from the belt"),
+    (r"cabotin\w*", "a theatrical actor in a worn long-sleeved burgundy velvet doublet, black trousers with mismatched ribbons and a short cape"),
 )
 
 
@@ -163,16 +164,16 @@ def _hero(name: str, class_id: str, species_id: str, gender: str, color: str, lo
 
 
 READY_HEROES = [
-    _hero("Rognure", "ra_chapardeur", "ra_grenier", "femme", "#9aa7b5", "Pelage gris pâle, grandes oreilles rondes, gilet de cuir brun à poches, foulard rouge, sourire en coin.",
+    _hero("Rognure", "ra_chapardeur", "ra_grenier", "femme", "#9aa7b5", "Pelage gris pâle, grandes oreilles rondes, chemise blanche à manches longues, gilet de cuir brun à poches, pantalon sombre, foulard rouge, sourire en coin.",
           "Elle n'a jamais rien volé. Les choses la suivent, c'est différent."),
-    _hero("Balthazar", "ra_bravache", "ra_cale", "homme", "#d48a53", "Pelage noir, cicatrice sur le museau, plastron de cuivre cabossé, grand chapeau à plume blanche, pose héroïque.",
+    _hero("Balthazar", "ra_bravache", "ra_cale", "homme", "#d48a53", "Pelage noir, cicatrice sur le museau, chemise bouffante crème à manches longues, plastron de cuivre cabossé, pantalon bleu, grand chapeau à plume blanche, pose héroïque.",
           "Vainqueur de quarante duels. Il est seul à tenir le compte."),
-    _hero("Tartine", "ra_grosbras", "ra_cuisine", "femme", "#c9a06a", "Très grande et large, pelage châtain épais, chemise de toile sans manches, cordes aux avant-bras, regard doux.",
+    _hero("Tartine", "ra_grosbras", "ra_cuisine", "femme", "#c9a06a", "Très grande et large, pelage châtain épais, grosse chemise de toile bleue boutonnée, bretelles, pantalon brun, large ceinture, cordes autour des avant-bras, regard doux.",
           "Elle s'excuse toujours avant de frapper. Parfois après, quand elle est pressée."),
-    _hero("Mèche", "ra_bricoleur", "ra_egout", "homme", "#e0c36a", "Maigre, pelage brun roussi par endroits, lunettes de cuivre sur le front, tablier brûlé, une moustache plus courte que l'autre.",
+    _hero("Mèche", "ra_bricoleur", "ra_egout", "homme", "#e0c36a", "Maigre, pelage brun roussi par endroits, lunettes de cuivre sur le front, chemise jaune à manches longues, tablier de cuir brûlé, une moustache plus courte que l'autre.",
           "Sa dernière invention a très bien marché. C'était un tabouret."),
-    _hero("Mijote", "ra_marmiton", "ra_champs", "femme", "#6da38c", "Ronde, pelage blond sable, foulard à carreaux sur la tête, tablier de cuir taché, louche en fonte à la main, air sévère.",
+    _hero("Mijote", "ra_marmiton", "ra_champs", "femme", "#6da38c", "Ronde, pelage beige, foulard à carreaux sur la tête, robe de laine rouge sombre à manches longues, tablier de cuir taché, louche en fonte à la main, air sévère.",
           "Elle a nourri tout le quartier pendant la grande crue. Personne n'a jamais retrouvé le chien du notaire."),
-    _hero("Floridor", "ra_cabotin", "ra_salon", "homme", "#b0587a", "Pelage blanc et miel, pourpoint de velours bordeaux, rubans dépareillés, petite cape, patte sur le cœur.",
+    _hero("Floridor", "ra_cabotin", "ra_salon", "homme", "#b0587a", "Pelage blanc, oreilles beiges, pourpoint de velours bordeaux à manches longues, col blanc plissé, rubans dépareillés, pantalon noir, petite cape, patte sur le cœur.",
           "Il a joué tous les grands rôles, souvent le même soir, souvent devant personne."),
 ]

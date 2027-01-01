@@ -178,7 +178,10 @@ def _phrase(act: Act, hero: dict[str, Any], snapshot: dict[str, Any], text: str)
     fighting = bool((snapshot.get("combat") or {}).get("active"))
     if act.kind == "frapper":
         weapon = combat_intent.weapon_named(f"{what} {text}", hero.get("inventory") or [])
-        bare = combat_intent.improvised(text) or re.search(r"poing|pied|t[êe]te|gifle|coude|genou", what, re.I)
+        # « Je frappe Roque » : le modèle répond parfois « poing » sans qu'on l'ait dit. Le héros se bat alors avec son arme.
+        fist = re.compile(r"poing|pied|t[êe]te|gifle|coude|genou", re.I)
+        plain = re.search(r"\b(?:attaqu|frapp|cogn|charg|bless|tu(?:e|er)\b|bondi)\w*", text, re.I) and not fist.search(text)
+        bare = combat_intent.improvised(text) or fist.search(what) and not plain
         tail = f" avec {weapon}" if weapon else " d'un coup de poing" if bare else ""
         foes = [c for c in (snapshot.get("combat") or {}).get("combatants") or [] if c["kind"] == "enemy"]
         if not who and combat_intent._best(text, foes):

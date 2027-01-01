@@ -207,6 +207,13 @@ class BrawlTests(Room):
         for fighting in (False, True):
             self.assertEqual(combat_intent.read("J'attaque le plus proche avec mes dagues.", foes, fighting=fighting), ("attack", foes[0]))
 
+    async def test_a_thing_put_somewhere_is_not_a_blow(self) -> None:
+        people = [{"id": "m", "name": "Marthe", "role": "Aubergiste"}]
+        for said in ("J'attrape un gros fromage et je l'enfonce dans la bouche du tuyau.", "Je ramasse une pierre et je la lance dans l'eau."):
+            self.assertEqual(combat_intent.read(said, people, "m"), ("", None), said)
+        for said in ("Je ramasse une pierre et je la lance sur elle.", "Je prends mon couteau et je le plante dans sa gorge.", "J'attrape Marthe et je la jette dans l'eau."):
+            self.assertEqual(combat_intent.read(said, people, "m")[1], people[0], said)
+
     async def test_an_apology_ends_a_tavern_brawl(self) -> None:
         await self.brawl()
         await self.says("Bon ok on arrête, on se calme. Désolé madame.")

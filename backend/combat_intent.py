@@ -270,10 +270,25 @@ def fallen(text: str, combatants: list[dict[str, Any]]) -> dict[str, Any] | None
     return None
 
 
+# « J'attrape un fromage et je l'enfonce dans la bouche de bronze » : « l' » est le fromage, pas celui qui vient de parler.
+_TAKES = re.compile(r"\b(?:attrap|pren|ramass|saisi|soul[eè]v|empoign|arrach|d[ée]croch|récup[eè]r|agripp)\w*\s+(?:(?:un|une|le|la|les|mon|ma|mes|du|des|ce|cet|cette|ces)\s|l['’])", re.I)
+_PUTS = re.compile(r"\b(?:l[ea]s?\s+|l['’])(?:enfonc|lanc|balanc|jet|plant|mets?|coinc|plaqu|cogn|tir)\w*\b", re.I)
+_ON_SOMEONE = re.compile(r"\b(?:lui|elle|eux|elles|toi|vous|sa|son|ses)\b", re.I)
+
+
+def _about_a_thing(clause: str, context: str, candidates: list[dict[str, Any]]) -> bool:
+    put = _PUTS.search(clause)
+    before = f"{context} {clause[:put.start()]}" if put else ""
+    return bool(_TAKES.search(before) and not _ON_SOMEONE.search(clause[put.start():])
+                and not any(_best(before, candidates, field) for field in ("name", "role")) and not someone(before, candidates))
+
+
 def _target(clause: str, verb: str, candidates: list[dict[str, Any]], speaker_id: str,
             held: set[str], context: str = "") -> dict[str, Any] | None:
     another = bool(_ANOTHER.search(clause))
     found = _best(clause, candidates)
+    if not found and _about_a_thing(clause, context, candidates):
+        return None
     pronoun = re.search(_PRONOUN + rf"(?:{verb})", clause, re.I) or re.search(rf"\b(?:{verb})" + _BODY, clause, re.I)
     pronoun = pronoun or re.search(r"\b(?:sa|son)\s+(?:t[êe]te|cr[âa]ne|gueule|gorge|nuque)", clause, re.I)
     if not found and pronoun and context:
