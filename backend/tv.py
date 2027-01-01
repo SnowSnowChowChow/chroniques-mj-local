@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketState
 
-from . import battle_map, visible
+from . import battle_map, calls, visible
 from .config import CERTS_DIR, DATA_DIR, FRONTEND_DIR, VOICE_SPEAKERS, get_lan_ip, settings
 from .voice_bank import voice_bank
 
@@ -571,6 +571,8 @@ class Screens:
         elif kind == "message" and (evt.get("message") or {}).get("role") == "player":
             # Le héros qui vient d'agir passe au premier plan, face à celui qui lui répondra.
             out.append({"type": "hero", "id": str(evt["message"].get("speaker_id") or "")})
+            if calls.hung_up(str(evt["message"].get("text") or "")):
+                out.append({"type": "hangup"})
         elif kind == "mechanics" and evt.get("rolls"):
             out.append({"type": "rolls", "rolls": [
                 {k: r.get(k) for k in ("label", "expression", "total", "dc", "success",
@@ -585,13 +587,16 @@ class Screens:
     def _speech(self, evt: dict[str, Any], key: str, seconds: float) -> dict[str, Any]:
         speaker_id = str(evt.get("speaker_id") or "")
         name = str(evt.get("speaker_name") or "")
-        return {"type": "speech", "key": key, "seconds": round(seconds, 3), "text": str(evt.get("text") or ""),
+        ended = {"hangup": True} if calls.hung_up(str(evt.get("text") or "")) else {}
+        return {**ended, "type": "speech", "key": key, "seconds": round(seconds, 3), "text": str(evt.get("text") or ""),
                 "speaker": self._speaker(speaker_id, name)}
 
     def _speaker(self, speaker_id: str, name: str) -> dict[str, Any] | None:
         """Fiche visuelle de celui qui parle. None pour le narrateur, qui n'a pas de visage."""
         if not name or speaker_id in ("narrator", "gm", "") and plain(name) in ("maitre du jeu", "narrateur", "mj"):
             return None
+        if heard := calls.kind(speaker_id):
+            return {**person(speaker_id, name, "", {"phone": "Au téléphone", "speaker": "Haut-parleur"}[heard]), "image": "", "cutout": "", "call": heard}
         npc = (self.find_npc(speaker_id) if speaker_id else None) or {}
         genre = self.genre(self.campaign_id or self.latest())
         return person(speaker_id, name, genre, npc.get("title", visible.title(npc)), color=npc.get("avatar_color", ""),

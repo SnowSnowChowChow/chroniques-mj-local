@@ -106,6 +106,7 @@
   // ===================== PERSONNAGES PRÉSENTS =====================
   // Le moteur dit qui est là ; ils restent à l'écran tant qu'il ne les fait pas partir, qu'ils parlent ou non.
   const HOLD = 4; // secondes pendant lesquelles celui qui se tait garde le premier plan
+  const CALL = 60; // un appel sans un mot depuis une minute est fini, même si personne n'a raccroché
   const MOST = { heroes: 8, npcs: 6 };
   const stage = {
     actors: new Map(), // identifiant → figure affichée
@@ -135,6 +136,11 @@
       this.spoke.set(known.id, now);
     },
 
+    /** On a raccroché : l'appareil quitte l'écran une fois la dernière phrase dite. */
+    hangUp() {
+      for (const g of this.guests.values()) if (g.person.call) g.leaving = true;
+    },
+
     /** Au-delà de quelques têtes, on garde ceux qui ont parlé le plus récemment, sans changer l'ordre des autres. */
     keep(list, most) {
       if (list.length <= most) return list;
@@ -149,7 +155,7 @@
       const pending = new Set(lines.filter((l) => l.speaker).map((l) => this.find(l.speaker)?.id));
       const place = `${view.campaign.id}|${view.place.id}`;
       for (const [id, g] of this.guests) {
-        const moved = place !== this.place || (g.leaving && now - this.spoke.get(id) > HOLD);
+        const moved = place !== this.place || (now - this.spoke.get(id) > (g.leaving ? HOLD : g.person.call ? CALL : Infinity));
         const back = view.cast.npcs.some((p) => p.id === id || p.name === g.person.name);
         if (back || (moved && !pending.has(id))) this.guests.delete(id);
       }
@@ -239,7 +245,7 @@
 
     /** Les images se décodent une par une : le Fire Stick n'a qu'un gigaoctet. L'ancienne reste visible en attendant. */
     paint(a, p, width) {
-      const key = `${p.cutout || p.image || JSON.stringify(p.look)}|${sceneKey}|${width}`;
+      const key = `${p.call ? `${p.call}${p.name}` : p.cutout || p.image || JSON.stringify(p.look)}|${sceneKey}|${width}`;
       if (a.painted === key) return;
       a.painted = key;
       this.work = (this.work || Promise.resolve()).then(async () => {
@@ -247,12 +253,12 @@
         const light = await placeLight();
         for (const [src, cut] of [[p.cutout, true], [p.image, false], ["", false]]) {
           if (!src && src !== "") continue;
-          const url = src || svgUrl(window.TvArt.portrait(p.look, p.color));
+          const url = src || svgUrl(p.call ? window.TvArt.device(p.call, p.name) : window.TvArt.portrait(p.look, p.color));
           try {
             const img = new Image();
             img.src = url;
             await img.decode();
-            if (a.painted === key) (cut ? this.standing : this.medal).call(this, a, img, width, light, p.color);
+            if (a.painted === key) (p.call ? this.device : cut ? this.standing : this.medal).call(this, a, img, width, light, p.color);
             return;
           } catch { /* image absente ou illisible : on essaie la suivante */ }
           finally { if (!src) URL.revokeObjectURL(url); }
@@ -307,6 +313,15 @@
       g.stroke();
       this.shade(a, w, h);
       a.el.style.setProperty("--head", (100 * (cy - r)) / h);
+    },
+
+    /** Une voix au téléphone ou dans un haut-parleur : l'appareil, sans cadre ni visage. */
+    device(a, img, w) {
+      const h = Math.round((w * 9) / 7);
+      const side = w * 0.86;
+      this.sheet(a.lit, w, h).drawImage(img, (w - side) / 2, h * 0.1, side, side);
+      this.shade(a, w, h);
+      a.el.style.setProperty("--head", 13);
     },
 
     sheet(canvas, w, h) {
@@ -606,7 +621,8 @@
     else if (evt.type === "options") { state.options = evt; apply(); }
     else if (evt.type === "view") { state.view = evt.view; chart.quietSince = performance.now() / 1000; chart.note(evt.view); apply(); }
     else if (evt.type === "hero") { stage.hero = evt.id; stage.waiting = true; tick(); }
-    else if (evt.type === "speech") { stage.waiting = false; hear(evt); tick(); }
+    else if (evt.type === "speech") { stage.waiting = false; hear(evt); if (evt.hangup) stage.hangUp(); tick(); }
+    else if (evt.type === "hangup") stage.hangUp();
     else if (evt.type === "stop") { voice?.stop(); lines = []; tick(); }
     else if (evt.type === "rolls") rollDice(evt.rolls);
     else if (evt.type === "atlas") chart.ask();

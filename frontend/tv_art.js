@@ -207,6 +207,37 @@
       <path d="M232 604q68 40 136 0l-12 30-16-15-17 24-23-21-23 21-17-24-16 15Z" fill="#d9d0bb"/>`;
   }
 
+  /** Quelqu'un que l'on entend sans le voir : l'appareil, et le nom de celui qui parle. */
+  function device(kind, name = "") {
+    const safe = (s) => String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const lines = [];
+    for (const word of String(name).split(/\s+/)) {
+      const last = lines[lines.length - 1];
+      if (last && (last + word).length < 13) lines[lines.length - 1] = `${last} ${word}`; else lines.push(word);
+    }
+    const shown = lines.slice(0, 3);
+    const size = Math.min(40, 400 / Math.max(8, ...shown.map((l) => l.length)));
+    const bars = (x, y, n, gap) => Array.from({ length: n }, (_, i) => {
+      const h = 14 + 46 * Math.abs(Math.sin(i * 1.7 + 0.6));
+      return `<rect x="${x + i * gap}" y="${y - h / 2}" width="${gap * 0.5}" height="${h}" rx="${gap * 0.25}" fill="#7fe3d4"/>`;
+    }).join("");
+    const waves = (x, side) => [0, 1, 2].map((i) => `<path d="M${x + side * i * 24} ${300 - 44 - i * 22}q${side * (22 + i * 8)} ${44 + i * 22} 0 ${88 + i * 44}"
+      fill="none" stroke="#7fe3d4" stroke-width="9" stroke-linecap="round" opacity="${0.9 - i * 0.27}"/>`).join("");
+    const body = kind === "speaker"
+      ? `<rect x="190" y="110" width="220" height="380" rx="26" fill="#23262f" stroke="#59606f" stroke-width="8"/>
+         <circle cx="300" cy="205" r="46" fill="#12141a" stroke="#59606f" stroke-width="8"/><circle cx="300" cy="205" r="15" fill="#59606f"/>
+         <circle cx="300" cy="365" r="86" fill="#12141a" stroke="#59606f" stroke-width="10"/><circle cx="300" cy="365" r="52" fill="#1b1e27"/><circle cx="300" cy="365" r="24" fill="#59606f"/>`
+      : `<g transform="rotate(-4 300 300)"><rect x="165" y="40" width="270" height="520" rx="42" fill="#15171e" stroke="#69707f" stroke-width="8"/>
+         <rect x="183" y="60" width="234" height="480" rx="28" fill="url(#lueur)"/><rect x="262" y="72" width="76" height="12" rx="6" fill="#15171e"/>
+         <text x="300" y="130" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="21" fill="#a9c7d6">Appel en cours</text>
+         ${shown.map((l, i) => `<text x="300" y="${215 + (i - (shown.length - 1) / 2) * size * 1.15}" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif"
+            font-weight="700" font-size="${size}" fill="#fff">${safe(l)}</text>`).join("")}
+         ${bars(208, 345, 12, 15.6)}
+         <circle cx="300" cy="462" r="40" fill="#d8453f"/><path d="M276 470q24-20 48 0l-4 11-13-4v-8q-7-2-14 0v8l-13 4z" fill="#fff"/></g>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600"><defs><linearGradient id="lueur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16414f"/><stop offset="1" stop-color="#0c1620"/></linearGradient></defs>${waves(470, 1)}${waves(130, -1)}${body}</svg>`;
+  }
+
   function portrait(look, color = "#d4a853") {
     const r = random(look.seed || 1);
     const s = SPECIES[look.species] || SPECIES.humain;
@@ -484,5 +515,5 @@
       <defs><radialGradient id="vig" cx="50%" cy="46%" r="75%"><stop offset="0.5" stop-color="#05060b" stop-opacity="0"/><stop offset="1" stop-color="#05060b" stop-opacity="0.72"/></radialGradient></defs><rect width="${W}" height="${H}" fill="url(#vig)"/></svg>`;
   }
 
-  window.TvArt = { scene, portrait, scenes: Object.keys(SCENES), species: [...Object.keys(SPECIES), "bete"] };
+  window.TvArt = { scene, portrait, device, scenes: Object.keys(SCENES), species: [...Object.keys(SPECIES), "bete"] };
 })();

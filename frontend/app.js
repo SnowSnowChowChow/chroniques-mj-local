@@ -1013,7 +1013,7 @@
       return known;
     }
     const cls = m.role === "player" ? "msg-player" : m.role === "npc" ? "msg-npc" : "msg-narrator";
-    const icon = m.role === "player" ? "🛡️" : m.role === "npc" ? "🎭" : "📖";
+    const icon = m.role === "player" ? "🛡️" : m.role === "npc" ? ({ tel_: "📞", son_: "📢" })[String(m.speaker_id).slice(0, 4)] || "🎭" : "📖";
     const card = document.createElement("div");
     card.className = `msg-card ${cls}`;
     card.dataset.mid = m.id;

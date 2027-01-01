@@ -27,7 +27,7 @@ from .llama_service import ModelDown, llama_service
 from .memory import MemoryManager
 from . import tones
 from .tts_service import tts_service
-from . import (understand, attempts, backstage, battle_map, belongings, blows, brevity, combat_intent, consequences, control, cyber, ending, escort, guide, manner, names, npc_dialogue, off_game, party, relecture,
+from . import (understand, attempts, backstage, battle_map, belongings, blows, brevity, calls, combat_intent, consequences, control, cyber, ending, escort, guide, manner, names, npc_dialogue, off_game, party, relecture,
                props, recall, rooms, social_memory, souls, spellcraft, srd, talking, topics, trade, tv, visible, witness)
 from .story_director import affirmed_clauses, home
 from .voice_bank import voice_bank
@@ -1702,6 +1702,11 @@ MÉCANIQUE : {facts_block}"""
                 rest = m.group(3)
                 rest = rest + gap if rest else ""
                 role, sp_id, sp_name = self._resolve_speaker_identity(snapshot, raw_name)
+                if sp_id.startswith("tmp_"):  # Un inconnu au téléphone n'a pas de visage.
+                    recent = self.db.list_messages(campaign_id, limit=8)
+                    sp_id = calls.voice_of(
+                        sp_id, sp_name, " ".join([*(m["text"] for m in saved_messages), cur_msg["text"] if cur_msg else "", pending_line]),
+                        next((m["text"] for m in reversed(recent) if m["role"] == "player"), ""), recent)
                 gone = any(c["id"] == sp_id and (not c.get("alive", True) or int(c["hp"]) <= 0)
                            for c in (snapshot.get("combat") or {}).get("combatants") or [])
                 if role == "npc" and (gone or any(n["id"] == sp_id and (not n["is_alive"] or
